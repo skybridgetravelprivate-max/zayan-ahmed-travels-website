@@ -239,8 +239,8 @@ export class ReservationService {
     if (paid.minus(tot.net).greaterThan("0.5")) throw new BadRequestException("Paid amount exceeds selling total.");
     if (tot.cost.isNegative() || tot.net.isNegative()) throw new BadRequestException("Financial totals cannot be negative.");
     const first = input.segments[0];
-    const checkIn = new Date(first.checkIn);
-    const checkOut = new Date(input.segments[input.segments.length - 1].checkOut);
+    const checkIn = new Date(Math.min(...input.segments.map(segment => new Date(segment.checkIn).getTime())));
+    const checkOut = new Date(Math.max(...input.segments.map(segment => new Date(segment.checkOut).getTime())));
     const nights = nightsBetween(checkIn, checkOut);
     if (nights <= 0) throw new BadRequestException("Invalid stay dates.");
 
