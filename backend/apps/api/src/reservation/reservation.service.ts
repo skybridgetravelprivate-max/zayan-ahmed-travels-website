@@ -6,7 +6,7 @@ import { SequenceService } from "../common/sequence.service";
 import { AuditService } from "../common/audit.service";
 import { AuthUser, assertCan } from "../auth/auth.types";
 import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere } from "../auth/record-scope";
-import { AccountingService } from "../finance/accounting.service";
+import { AccountingService, GL } from "../finance/accounting.service";
 import { assertHotelRoomLinks } from "./hotel-links";
 import { money, MoneyInput } from "../finance/money";
 
@@ -63,6 +63,18 @@ export function nightsBetween(checkIn: Date, checkOut: Date) {
 
 export function datesOverlap(aIn: Date, aOut: Date, bIn: Date, bOut: Date) {
   return aIn < bOut && bIn < aOut;
+}
+
+// Room prices cover the whole stay. Preserve explicit segment suppliers,
+// using the booking supplier only for segments without their own supplier.
+function supplierCosts(segments: { supplierId?: string | null; rooms: { supplierCost?: MoneyInput }[] }[], fallback?: string | null) {
+  const amounts = new Map<string, Prisma.Decimal>();
+  for (const segment of segments) {
+    const key = segment.supplierId || fallback || "";
+    const cost = segment.rooms.reduce((sum, room) => sum.plus(money(room.supplierCost ?? 0)), new Prisma.Decimal(0));
+    if (cost.greaterThan(0)) amounts.set(key, (amounts.get(key) ?? new Prisma.Decimal(0)).plus(cost));
+  }
+  return [...amounts].sort(([a], [b]) => a.localeCompare(b));
 }
 
 @Injectable()
@@ -245,6 +257,9 @@ export class ReservationService {
               (input.agentId || existing.agentId) !== existing.agentId) {
             throw new BadRequestException("Posted reservation amounts and parties cannot be changed.");
           }
+          const previousCosts = supplierCosts(existing.staySegments, existing.supplierId);
+          const nextCosts = supplierCosts(input.segments, input.supplierId || first.supplierId || existing.supplierId);
+          if (JSON.stringify(previousCosts) !== JSON.stringify(nextCosts)) throw new BadRequestException("Posted reservation supplier liabilities cannot be changed.");
           if (existing.cancelledAt) throw new BadRequestException("Reservation is cancelled.");
           await assertPeopleLinks(tx, user, input);
           for (const segment of input.segments) for (const room of segment.rooms) await assertPeopleLinks(tx, user, room);
@@ -324,16 +339,23 @@ export class ReservationService {
           memo: `Hotel ${row.bookingNumber}`,
           db: tx,
         });
-        await this.accounting.postCost({
-          userId: user.id,
-          module: "reservation",
-          sourceId: row.id,
-          amount: tot.cost,
-          supplierId: input.supplierId || first.supplierId,
-          branchId: input.branchId,
-          memo: `Hotel cost ${row.bookingNumber}`,
-          db: tx,
-        });
+        if (tot.cost.greaterThan(0)) {
+          const costs = supplierCosts(input.segments, input.supplierId || first.supplierId);
+          const ids = costs.map(([id]) => id).filter(Boolean);
+          if (ids.length) {
+            const suppliers = await tx.$queryRaw<{ id: string; status: string; deletedAt: Date | null }[]>(Prisma.sql`SELECT id, status, "deletedAt" FROM "Supplier" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
+            if (suppliers.length !== ids.length || suppliers.some(supplier => supplier.status !== "ACTIVE" || supplier.deletedAt)) throw new BadRequestException("Hotel suppliers must be active and available.");
+          }
+          const cogs = await this.accounting.accountByCode(GL.COGS, tx);
+          const ap = await this.accounting.accountByCode(GL.AP, tx);
+          // One COST source journal: separate postCost calls would deduplicate
+          // later suppliers and silently omit their liabilities.
+          await this.accounting.postJournal({
+            userId: user.id, module: "reservation", sourceId: row.id, kind: "COST",
+            date: new Date(), branchId: row.branchId, memo: `Hotel cost ${row.bookingNumber}`, db: tx,
+            lines: [{ accountId: cogs.id, debit: tot.cost, credit: 0 }, ...costs.map(([supplierId, amount]) => ({ accountId: ap.id, debit: 0, credit: amount, partyType: "supplier", partyId: supplierId || undefined }))],
+          });
+        }
         await this.audit.log({ userId: user.id, action: "create", entity: "HotelBooking", entityId: row.id, after: row, ipAddress: ip, db: tx });
         return row.id;
       };
