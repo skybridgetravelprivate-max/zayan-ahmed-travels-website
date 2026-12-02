@@ -7,6 +7,7 @@ type Report = { key: string; label: string; group: string };
 type Result = { rows: Record<string, unknown>[]; total: number; page: number; pageSize: number; dateBasis?: string };
 const control = "rounded border border-line bg-white px-3 py-2";
 const dated = (key: string) => !["receivables", "receivables-summary"].includes(key);
+const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance"].includes(key);
 const cell = (value: unknown) => value === null || value === undefined ? "—" : ["string", "number", "boolean"].includes(typeof value) ? String(value) : "—";
 
 async function read(path: string) {
@@ -49,16 +50,21 @@ export function AccountingReports() {
     const form = new FormData(event.currentTarget);
     const chosenFrom = String(form.get("from") || ""), chosenTo = String(form.get("to") || "");
     if (!catalog.some(r => r.key === selected)) return;
-    if (["upcoming-flights", "nearby-transport"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for scheduled services."); return; }
-    if (dated(selected) && selected !== "trial-balance" && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
+    if (["upcoming-flights", "nearby-transport", "period-trial-balance"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
+    if (dated(selected) && !cutoff(selected) && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
     const query = new URLSearchParams();
+    if (selected === "head-wise-trial-balance") {
+      const headId = String(form.get("headId") || "");
+      if (!headId || !chosenTo) { setError("Select an account head and end date."); return; }
+      query.set("headId", headId);
+    }
     if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(selected)) {
       const field = selected === "account-ledger" ? "accountId" : "partyId";
       const accountId = String(form.get(field) || "");
       if (!accountId) { setError("Select a ledger account."); return; }
       query.set(field, accountId);
     }
-    if (dated(selected)) { if (chosenFrom && selected !== "trial-balance") query.set("from", chosenFrom); if (chosenTo) query.set("to", chosenTo); }
+    if (dated(selected)) { if (chosenFrom && !cutoff(selected)) query.set("from", chosenFrom); if (chosenTo) query.set("to", chosenTo); }
     setFrom(chosenFrom); setTo(chosenTo);
     void run(selected, query.toString());
   }
@@ -70,8 +76,9 @@ export function AccountingReports() {
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => setSelected(e.target.value)} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
       {selected === "account-ledger" && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {["customer-ledger", "supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected === "customer-ledger" ? "Ledger customer" : "Ledger supplier", reference: selected === "customer-ledger" ? "customers" : "suppliers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
-      {dated(selected) && <>{selected !== "trial-balance" && <label className="grid gap-1">From<input name="from" type="date" className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : "To"}<input name="to" type="date" className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
+      {dated(selected) && <>{!cutoff(selected) && <label className="grid gap-1">From<input name="from" type="date" className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : selected === "head-wise-trial-balance" ? "Through date (UTC)" : "To"}<input name="to" type="date" className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
       <button className={control} disabled={loading || !selected}>Run report</button>
     </form>
     {!dated(selected) && <p>Receivables show the current outstanding position; date filters do not apply.</p>}

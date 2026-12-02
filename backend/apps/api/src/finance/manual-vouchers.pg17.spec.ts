@@ -89,6 +89,15 @@ test("PG17 manual vouchers serialize retries, preserve exact cents and roll back
     assert.equal(ledger.totals.debit, "0.20");
     assert.equal((await reports.run("account-ledger", { accountId: ledgerAccount.id, from: "2035-01-04", to: "2035-01-04" })).rows[0].balance, "0.60");
     await assert.rejects(reports.run("account-ledger", {}), { status: 400 });
+    const head = await db.chartOfAccount.create({ data: { code: "VH-" + tag, name: "Synthetic account head", type: "ASSET", isPosting: false } });
+    await db.chartOfAccount.update({ where: { id: ledgerAccount.id }, data: { parentId: head.id } });
+    await accounting.postJournal({ userId: user.id, date: new Date("2035-01-02T23:59:59.999Z"), memo: "Synthetic last millisecond", lines: [{ accountId: ledgerAccount.id, debit: "0.05", credit: "0" }, { accountId: b.id, debit: "0", credit: "0.05" }] });
+    const period = await reports.run("period-trial-balance", { from: "2035-01-02", to: "2035-01-02" });
+    const movement = period.rows.find(row => String(row.account).startsWith(ledgerAccount.code));
+    assert.equal(movement?.openingBalance, "0.10"); assert.equal(movement?.debit, "0.25"); assert.equal(movement?.closingBalance, "0.35");
+    const headed = await reports.run("head-wise-trial-balance", { headId: head.id, to: "2035-01-02" });
+    assert.equal(headed.rows.length, 1); assert.equal(headed.rows[0].closingBalance, "0.35");
+    await assert.rejects(reports.run("period-trial-balance", { to: "2035-01-02" }), { status: 400 });
   } finally { await db.$disconnect(); }
 });
 

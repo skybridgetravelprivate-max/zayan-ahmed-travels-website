@@ -135,7 +135,7 @@ jobs:
           npm run test:document-backup --prefix backend
 
       - name: Verify root dependency audit
-        run: npm audit --audit-level=moderate --legacy-peer-deps
+        run: npm audit --include=dev --audit-level=moderate --legacy-peer-deps
 
       - name: Verify backend dependency audit
-        run: npm audit --prefix backend --audit-level=moderate --legacy-peer-deps
+        run: npm audit --prefix backend --include=dev --audit-level=moderate --legacy-peer-deps

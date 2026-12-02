@@ -4,6 +4,7 @@ import { PrismaService } from "../common/prisma.service";
 import { AccountingService } from "../finance/accounting.service";
 import { upcomingServices } from "./upcoming-services";
 import { accountLedger } from "./account-ledger";
+import { periodTrialBalance } from "./period-trial-balance";
 
 function cityKey(city?: string | null, name?: string | null) {
   const blob = `${city || ""} ${name || ""}`.toLowerCase();
@@ -39,6 +40,8 @@ const CATALOG = [
   { key: "receivables", label: "Accounts Receivable", group: "Financial" },
   { key: "receivables-summary", label: "Accounts Receivable Summary", group: "Financial" },
   { key: "trial-balance", label: "Trial Balance", group: "Financial" },
+  { key: "head-wise-trial-balance", label: "Head-wise trial balance", group: "Financial" },
+  { key: "period-trial-balance", label: "Period trial balance", group: "Financial" },
   { key: "profit-loss", label: "Profit/Loss", group: "Financial" },
   { key: "account-ledger", label: "Account ledger", group: "Financial" },
   { key: "customer-ledger", label: "Customer ledger", group: "Financial" },
@@ -72,7 +75,9 @@ export class ReportsService {
     const pageSize = Math.min(maxPageSize, Math.max(1, Number(q.pageSize || (isCsv ? 50000 : 50))));
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) throw new BadRequestException("Use positive whole-number pagination");
     let rows: Record<string, unknown>[] = [];
-    if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(key)) {
+    if (["head-wise-trial-balance", "period-trial-balance"].includes(key)) {
+      rows = await periodTrialBalance(this.prisma, key, q);
+    } else if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(key)) {
       rows = await accountLedger(this.prisma, q, key);
     } else if (key === "upcoming-flights" || key === "nearby-transport") {
       rows = await upcomingServices(this.prisma, key, q);
@@ -116,7 +121,7 @@ export class ReportsService {
     const start = (page - 1) * pageSize;
     return {
       key,
-      dateBasis: key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined,
+      dateBasis: ["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined,
       total: rows.length,
       page,
       pageSize,
