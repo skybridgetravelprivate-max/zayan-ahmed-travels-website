@@ -177,7 +177,7 @@ export const MANAGEMENT: Record<string, ModuleSpec> = {
     title: "Tickets",
     group: "Flights",
     fields:
-      "ticketNumber customerId passengerId airlineId pnrId flightNumber sector departureAt arrivalAt cabin baggage currency fare tax cost discount net profit paidAmount branchId status",
+      "ticketNumber entryVoucherId customerId passengerId airlineId pnrId flightNumber sector departureAt arrivalAt cabin baggage currency fare tax cost discount net profit paidAmount branchId status",
   },
   "ticket-refunds": {
     title: "Ticket refunds",
@@ -292,6 +292,12 @@ export const MANAGEMENT: Record<string, ModuleSpec> = {
     fields:
       "receiptNo customerId bookingId ticketSaleId hotelBookingId transportBookingId starBookingId serviceInvoiceId date amount method branchId notes journalId",
     superOnly: true,
+  },
+  "entry-vouchers": {
+    title: "Ticket vouchers",
+    group: "Flights",
+    fields: "voucherNumber kind date branchId createdById notes createdAt",
+    create: false,
   },
   "service-invoices": {
     title: "General invoices",

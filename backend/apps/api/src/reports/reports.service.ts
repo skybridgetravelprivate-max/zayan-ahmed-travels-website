@@ -2,6 +2,8 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { AccountingService } from "../finance/accounting.service";
+import { upcomingServices } from "./upcoming-services";
+import { accountLedger } from "./account-ledger";
 
 function cityKey(city?: string | null, name?: string | null) {
   const blob = `${city || ""} ${name || ""}`.toLowerCase();
@@ -38,6 +40,11 @@ const CATALOG = [
   { key: "receivables-summary", label: "Accounts Receivable Summary", group: "Financial" },
   { key: "trial-balance", label: "Trial Balance", group: "Financial" },
   { key: "profit-loss", label: "Profit/Loss", group: "Financial" },
+  { key: "account-ledger", label: "Account ledger", group: "Financial" },
+  { key: "customer-ledger", label: "Customer ledger", group: "Financial" },
+  { key: "supplier-ledger", label: "Supplier ledger", group: "Financial" },
+  { key: "upcoming-flights", label: "Upcoming ticket departures", group: "Scheduled services" },
+  { key: "nearby-transport", label: "Upcoming transport", group: "Scheduled services" },
 ];
 
 @Injectable()
@@ -65,7 +72,11 @@ export class ReportsService {
     const pageSize = Math.min(maxPageSize, Math.max(1, Number(q.pageSize || (isCsv ? 50000 : 50))));
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) throw new BadRequestException("Use positive whole-number pagination");
     let rows: Record<string, unknown>[] = [];
-    if (key.startsWith("ksa-") || key.startsWith("makkah-") || key.startsWith("madinah-")) {
+    if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(key)) {
+      rows = await accountLedger(this.prisma, q, key);
+    } else if (key === "upcoming-flights" || key === "nearby-transport") {
+      rows = await upcomingServices(this.prisma, key, q);
+    } else if (key.startsWith("ksa-") || key.startsWith("makkah-") || key.startsWith("madinah-")) {
       rows = await this.ksa(key, q);
     } else if (key === "occ-makkah" || key === "occ-madinah") {
       rows = await this.occupancySummary(key === "occ-makkah" ? "Makkah" : "Madinah", q);
@@ -105,7 +116,7 @@ export class ReportsService {
     const start = (page - 1) * pageSize;
     return {
       key,
-      dateBasis: key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined,
+      dateBasis: key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined,
       total: rows.length,
       page,
       pageSize,

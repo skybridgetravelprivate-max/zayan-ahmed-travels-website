@@ -1,0 +1,101 @@
+"use client";
+
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import Link from "next/link";
+import { ReferenceInput } from "./ManagementWorkspace";
+import { canonicalMoney } from "@/lib/staff-management";
+import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
+import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
+
+type Row = { id: number; net: string; cost: string; flights: { id: number }[] };
+type Confirmation = { id: string; voucherNumber: string; tickets: { id: string; ticketNumber: string; net: string; cost: string }[] };
+const control = "w-full rounded border border-line bg-white px-3 py-2";
+const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
+const subscribe = (changed: () => void) => { window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); };
+const referenceField = (name: string, label: string, reference: string, required = false) => ({ name, label, reference, required, nullable: !required, type: "String" });
+function requiresSupplier(cost: string) { try { return moneyCents(cost || "0") > BigInt(0); } catch { return true; } }
+function confirmation(raw: unknown): Confirmation {
+  const value = raw as Confirmation;
+  if (!value || typeof value.id !== "string" || typeof value.voucherNumber !== "string" || !Array.isArray(value.tickets) || !value.tickets.length || value.tickets.length > 25 || value.tickets.some(t => !t || typeof t.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(t.id) || typeof t.ticketNumber !== "string" || typeof t.net !== "string" || typeof t.cost !== "string")) throw new Error("Ticket confirmation could not be verified. Check saved submission.");
+  return value;
+}
+
+export function TicketVoucher({ username }: { username: string }) {
+  const [revision, setRevision] = useState(0);
+  return <TicketVoucherForm key={revision} username={username} fresh={() => setRevision(v => v + 1)} />;
+}
+function TicketVoucherForm({ username, fresh }: { username: string; fresh: () => void }) {
+  const [rows, setRows] = useState<Row[]>([{ id: 0, net: "", cost: "", flights: [] }]);
+  const serial = useRef(1), flightSerial = useRef(0), pending = useRef(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [saved, setSaved] = useState<Confirmation | null>(null), [uncertain, setUncertain] = useState(false);
+  const scope = `ticket-voucher:${username}`;
+  const savedKey = useSyncExternalStore(subscribe, () => { try { return savedReceiptRetryKey(localStorage, scope) || ""; } catch { return "!unavailable"; } }, () => "!loading");
+  const blocked = savedKey.startsWith("!");
+  let selling = BigInt(0), buying = BigInt(0), valid = true;
+  try { for (const row of rows) { if (!row.net || !row.cost) valid = false; selling += moneyCents(row.net); buying += moneyCents(row.cost); } } catch { valid = false; }
+  const change = (id: number, field: "net" | "cost", value: string) => setRows(old => old.map(row => row.id === id ? { ...row, [field]: value } : row));
+  async function recover() {
+    if (busy) return; setBusy(true); setError("");
+    try {
+      const key = savedReceiptRetryKey(localStorage, scope);
+      if (!key) throw new Error("No saved submission is available.");
+      const response = await fetch(`/api/v1/workflows/ticket-vouchers/submission/${encodeURIComponent(key)}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error("Ticket voucher remains unconfirmed. Preserve and retry its original details.");
+      setSaved(confirmation(await response.json())); clearReceiptRetry(localStorage, scope); setUncertain(false);
+    } catch (e) { setError(e instanceof Error ? e.message : "Ticket recovery is unavailable."); } finally { setBusy(false); }
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (pending.current || busy || saved || !valid) return;
+    const form = new FormData(event.currentTarget); if (form.get("review") !== "yes") return;
+    pending.current = true; setBusy(true); setError("");
+    try {
+      const text = (name: string) => String(form.get(name) || "");
+      const optional = (name: string) => text(name) || undefined;
+      const instant = (name: string) => text(name) ? new Date(text(name) + "Z").toISOString() : undefined;
+      const payload = { date: text("date"), branchId: optional("branchId"), notes: text("notes"), tickets: rows.map(row => ({ flights: row.flights.length ? row.flights.map(leg => ({ flightNumber: text(`leg_${row.id}_${leg.id}_number`), from: text(`leg_${row.id}_${leg.id}_from`), to: text(`leg_${row.id}_${leg.id}_to`), departureAt: instant(`leg_${row.id}_${leg.id}_departure`), arrivalAt: instant(`leg_${row.id}_${leg.id}_arrival`) })) : undefined, ticketNumber: text(`ticket_${row.id}`), customerId: text(`customer_${row.id}`), supplierId: optional(`supplier_${row.id}`), passengerId: optional(`passenger_${row.id}`), pnrId: optional(`pnr_${row.id}`), airlineId: optional(`airline_${row.id}`), sector: optional(`sector_${row.id}`), flightNumber: optional(`flight_${row.id}`), departureAt: instant(`departure_${row.id}`), arrivalAt: instant(`arrival_${row.id}`), cabin: optional(`cabin_${row.id}`), baggage: optional(`baggage_${row.id}`), fare: canonicalMoney(text(`fare_${row.id}`) || "0"), tax: canonicalMoney(text(`tax_${row.id}`) || "0"), discount: canonicalMoney(text(`discount_${row.id}`) || "0"), net: canonicalMoney(row.net), cost: canonicalMoney(row.cost) })) };
+      const key = await receiptRetryKey(localStorage, scope, payload); setUncertain(true);
+      const response = await fetch("/api/v1/workflows/ticket-vouchers", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(35000) });
+      if ([400, 404].includes(response.status)) { clearReceiptRetry(localStorage, scope); setUncertain(false); throw new Error("Voucher rejected without saving any tickets. Check active accounts, branch links, ticket numbers and amounts."); }
+      if (!response.ok) throw new Error("Voucher was not confirmed. Check saved submission before starting another voucher.");
+      setSaved(confirmation(await response.json())); clearReceiptRetry(localStorage, scope); setUncertain(false);
+    } catch (e) { setError(e instanceof Error && /receipt/i.test(e.message) ? "An earlier ticket voucher needs its original details or saved-submission review." : e instanceof Error ? e.message : "Ticket voucher was not confirmed."); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  return <section className="space-y-4"><header><h1>Multi-ticket voucher</h1><p>PKR tickets saved together in one transaction. Customer selling and supplier buying are independent final amounts. Tickets are issued unpaid; record and review receipts from the saved ticket records. Voucher date is UTC; flight date/time inputs below are UTC.</p></header>
+    {error && <p role="alert">{error}</p>}{savedKey === "!unavailable" && <p role="alert">Submission recovery storage is unavailable. Review ticket history before posting.</p>}
+    {(uncertain || (savedKey && !blocked)) && !saved && <button className={button} disabled={busy} onClick={() => void recover()}>Check saved submission</button>}
+    {saved && <div className="rounded border border-line bg-white p-4"><p role="status">Voucher {saved.voucherNumber}: {saved.tickets.length} tickets confirmed.</p><Link className="underline" href={`/admin/manage/entry-vouchers?record=${encodeURIComponent(saved.id)}`}>Review saved voucher {saved.voucherNumber}</Link><ul>{saved.tickets.map(t => <li key={t.id}><Link className="underline" href={`/admin/manage/tickets?record=${encodeURIComponent(t.id)}`}>Review ticket {t.ticketNumber}</Link></li>)}</ul><button type="button" className={button} onClick={fresh}>Start another voucher</button></div>}
+    <form onSubmit={submit}><fieldset disabled={busy || !!saved || blocked} className="space-y-4"><legend className="sr-only">Ticket voucher details</legend>
+      <div className="grid gap-3 sm:grid-cols-2"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={referenceField("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
+      {rows.map((row, i) => <fieldset className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3" key={row.id}><legend>Ticket {i + 1}</legend>
+        <label>Ticket number<input name={`ticket_${row.id}`} className={control} maxLength={300} required /></label>
+        <ReferenceInput field={referenceField(`customer_${row.id}`, `Customer for ticket ${i + 1}`, "customers", true)} value="" disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`supplier_${row.id}`, `Supplier for ticket ${i + 1}`, "suppliers", requiresSupplier(row.cost))} value="" disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`passenger_${row.id}`, `Passenger for ticket ${i + 1}`, "passengers")} value="" disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`pnr_${row.id}`, `PNR for ticket ${i + 1}`, "pnr")} value="" disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`airline_${row.id}`, `Airline for ticket ${i + 1}`, "airlines")} value="" disabled={busy || !!saved} />
+        {[['sector','Sector'],['flight','Flight number'],['cabin','Cabin'],['baggage','Baggage']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} className={control} maxLength={300} /></label>)}
+        <label>Departure (UTC)<input name={`departure_${row.id}`} type="datetime-local" className={control} /></label><label>Final arrival (UTC)<input name={`arrival_${row.id}`} type="datetime-local" className={control} /></label>
+        {[['fare','Fare component'],['tax','Tax component'],['discount','Discount']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} inputMode="decimal" className={control} /></label>)}
+        <label>Customer final selling<input className={control} inputMode="decimal" required value={row.net} onChange={e => change(row.id, "net", e.target.value)} /></label><label>Supplier final buying<input className={control} inputMode="decimal" required value={row.cost} onChange={e => change(row.id, "cost", e.target.value)} /></label>
+        <fieldset className="space-y-3 sm:col-span-2 xl:col-span-3"><legend>Flight itinerary for ticket {i + 1}</legend>
+          {row.flights.map((leg, index) => <fieldset key={leg.id} className="grid gap-3 rounded border border-line p-3 sm:grid-cols-2 xl:grid-cols-3"><legend>Flight {index + 1}</legend>
+            <label>Flight number<input name={`leg_${row.id}_${leg.id}_number`} className={control} maxLength={40} required /></label>
+            <label>From airport code<input name={`leg_${row.id}_${leg.id}_from`} className={control} pattern="[A-Za-z0-9]{2,8}" maxLength={8} required /></label>
+            <label>To airport code<input name={`leg_${row.id}_${leg.id}_to`} className={control} pattern="[A-Za-z0-9]{2,8}" maxLength={8} required /></label>
+            <label>Flight departure (UTC)<input name={`leg_${row.id}_${leg.id}_departure`} type="datetime-local" className={control} required /></label>
+            <label>Flight arrival (UTC)<input name={`leg_${row.id}_${leg.id}_arrival`} type="datetime-local" className={control} required /></label>
+            <button type="button" className={button} onClick={() => setRows(old => old.map(r => r.id === row.id ? { ...r, flights: r.flights.filter(f => f.id !== leg.id) } : r))}>Remove flight {index + 1} from ticket {i + 1}</button>
+          </fieldset>)}
+          <button type="button" className={button} disabled={row.flights.length >= 20} onClick={() => { const id = flightSerial.current++; setRows(old => old.map(r => r.id === row.id ? { ...r, flights: [...r.flights, { id }] } : r)); }}>Add flight to ticket {i + 1}</button>
+        </fieldset>
+        <button type="button" className={button} disabled={rows.length <= 1} onClick={() => setRows(old => old.filter(r => r.id !== row.id))}>Remove ticket {i + 1}</button>
+      </fieldset>)}
+      <button className={button} type="button" disabled={rows.length >= 25} onClick={() => setRows(old => [...old, { id: serial.current++, net: "", cost: "", flights: [] }])}>Add ticket</button>
+      <label className="block">Notes<textarea name="notes" className={control} maxLength={2000} /></label>
+      <p aria-live="polite">{valid ? `Total selling ${formatMoneyCents(selling)} · Total buying ${formatMoneyCents(buying)} · Difference ${formatMoneyCents(selling - buying)}` : "Complete every buying/selling amount with up to two decimal places."}</p>
+      <label className="flex gap-2"><input name="review" value="yes" type="checkbox" required />I reviewed every ticket, branch, customer, supplier and final amount and authorize issuance.</label>
+      <button className={button} disabled={!valid}>Issue ticket voucher</button>
+    </fieldset></form></section>;
+}

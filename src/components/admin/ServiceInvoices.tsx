@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
 import { canonicalMoney } from "@/lib/staff-management";
+import { moneyCents as cents, formatMoneyCents as formatted } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
 
 type Line = { id: number; description: string; qty: string; sell: string; buy: string };
@@ -11,8 +12,6 @@ type Summary = { id: string; invoiceNumber: string; date: string; status: string
 const initial = (): Line[] => [{ id: 0, description: "", qty: "1", sell: "", buy: "" }];
 const control = "w-full rounded border border-line bg-white px-3 py-2";
 const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
-const cents = (text: string) => BigInt(canonicalMoney(text || "0").replace(".", ""));
-const formatted = (value: bigint) => `${value < BigInt(0) ? "-" : ""}${(value < BigInt(0) ? -value : value) / BigInt(100)}.${String((value < BigInt(0) ? -value : value) % BigInt(100)).padStart(2, "0")}`;
 
 export function ServiceInvoices({ username }: { username: string }) {
   const [revision, setRevision] = useState(0);

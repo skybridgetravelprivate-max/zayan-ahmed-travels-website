@@ -1,3 +1,4 @@
+import { storedFlightLegs } from "../workflows/flight-legs";
 import { websiteImage } from "../website/website-image";
 import {
   BadRequestException,
@@ -464,6 +465,7 @@ export class PdfController {
       include: { customer: true, passenger: true, airline: true, pnr: { select: { pnr: true } } },
     });
     if (!t) throw new NotFoundException();
+    const itinerary = storedFlightLegs(t.sectors);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, t.ticketNumber || t.id, m, (doc) => {
       doc.fontSize(16).text(`Ticket Invoice ${t.ticketNumber || t.id}`);
@@ -473,6 +475,11 @@ export class PdfController {
         ["Airline", t.airline?.name || t.flightNumber || "-"],
         ["Sector", t.sector || "-"],
         ["Currency", t.currency],
+      ]);
+      for (const [index, leg] of itinerary.entries()) this.pdf.writeKV(doc, [
+        [`Flight ${index + 1}`, `${leg.flightNumber} | ${leg.from} -> ${leg.to}`],
+        ["Departure (UTC)", leg.departureAt.replace("T", " ").replace(".000Z", " UTC")],
+        ["Arrival (UTC)", leg.arrivalAt.replace("T", " ").replace(".000Z", " UTC")],
       ]);
       this.pdf
         .customerLines(m, [

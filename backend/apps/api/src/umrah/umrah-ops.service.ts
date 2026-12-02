@@ -21,7 +21,8 @@ import {
 import { AccountingService } from "../finance/accounting.service";
 import { assertBookablePackage } from "./package-catalog";
 
-const money = (n: number) => new Prisma.Decimal(Number(n || 0).toFixed(2));
+import { bookingTotals } from "./booking-totals";
+import { packageSubmission, postPackageVoucher } from "./package-vouchers";
 
 export const UMRAH_LIFECYCLE = [
   "Draft",
@@ -50,42 +51,12 @@ export class UmrahOpsService {
     private accounting: AccountingService,
   ) {}
 
-  private totals(input: {
-    cost?: number;
-    sellingPrice?: number;
-    discount?: number;
-    tax?: number;
-    commission?: number;
-    paid?: number;
-  }) {
-    const cost = Number(input.cost || 0);
-    const selling = Number(input.sellingPrice || 0);
-    const discount = Number(input.discount || 0);
-    const tax = Number(input.tax || 0);
-    const commission = Number(input.commission || 0);
-    const paid = Number(input.paid || 0);
-    if (
-      ![cost, selling, discount, tax, commission, paid].every(
-        (n) => Number.isFinite(n) && n >= 0,
-      )
-    )
-      throw new BadRequestException("Invalid financial amounts");
-    const net = selling - discount + tax;
-    if (cost < 0 || net < 0)
-      throw new BadRequestException("Financial totals cannot be negative.");
-    if (paid - net > 0.5)
-      throw new BadRequestException("Paid amount exceeds selling total.");
-    return {
-      cost,
-      selling,
-      discount,
-      tax,
-      commission,
-      paid,
-      net,
-      profit: net - cost - commission,
-      balance: Math.max(net - paid, 0),
-    };
+  packageVoucher(user: AuthUser, body: unknown, key: unknown) {
+    return postPackageVoucher(this.prisma, this.seq, this.audit, this.accounting, user, body, key);
+  }
+
+  packageSubmission(user: AuthUser, key: unknown) {
+    return packageSubmission(this.prisma, user, key);
   }
 
   async save(
@@ -152,17 +123,8 @@ export class UmrahOpsService {
       if (existing.iataLocked && body.iataCode !== existing.iataCode)
         throw new ForbiddenException("IATA is locked");
     }
-    const tot = this.totals(
-      body as {
-        cost?: number;
-        sellingPrice?: number;
-        discount?: number;
-        tax?: number;
-        commission?: number;
-        paid?: number;
-      },
-    );
-    if (tot.paid !== Number(existing?.paid ?? 0))
+    const tot = bookingTotals(body);
+    if (!tot.paid.equals(existing?.paid ?? 0))
       throw new ForbiddenException(
         "Use the receipt workflow to record payments",
       );
@@ -222,15 +184,15 @@ export class UmrahOpsService {
         ? new Date(String(body.departureDate))
         : null,
       returnDate: body.returnDate ? new Date(String(body.returnDate)) : null,
-      cost: money(tot.cost),
-      sellingPrice: money(tot.selling),
-      discount: money(tot.discount),
-      tax: money(tot.tax),
-      commission: money(tot.commission),
-      net: posted && existing ? existing.net : money(tot.net),
-      paid: money(tot.paid),
-      balance: posted && existing ? existing.balance : money(tot.balance),
-      profit: posted && existing ? existing.profit : money(tot.profit),
+      cost: tot.cost,
+      sellingPrice: tot.selling,
+      discount: tot.discount,
+      tax: tot.tax,
+      commission: tot.commission,
+      net: posted && existing ? existing.net : tot.net,
+      paid: tot.paid,
+      balance: posted && existing ? existing.balance : tot.balance,
+      profit: posted && existing ? existing.profit : tot.profit,
       workflowStep: String(body.workflowStep || "Draft"),
       notes: (body.notes as string) || null,
       iataCode: (body.iataCode as string) || null,
@@ -281,7 +243,7 @@ export class UmrahOpsService {
         userId: user.id,
         module: "umrah",
         sourceId: row.id,
-        amount: Number(row.net),
+        amount: row.net,
         customerId: row.customerId,
         branchId: row.branchId,
         memo: `Umrah ${row.bookingNumber}`,
@@ -291,7 +253,7 @@ export class UmrahOpsService {
         userId: user.id,
         module: "umrah",
         sourceId: row.id,
-        amount: Number(row.cost),
+        amount: row.cost,
         branchId: row.branchId,
         memo: `Umrah cost ${row.bookingNumber}`,
       });

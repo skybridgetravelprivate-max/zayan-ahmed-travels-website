@@ -38,6 +38,10 @@ function redactSecrets(value: unknown): unknown {
   delete out.passwordHash;
   delete out.refreshTokenHash;
   delete out.tokenHash;
+  delete out.fingerprint;
+  delete out.submissionFingerprint;
+  delete out.requestHash;
+  delete out.packageSubmissionHash;
   for (const key of Object.keys(out)) out[key] = redactSecrets(out[key]);
   return out;
 }
@@ -228,6 +232,12 @@ export class ResourcesService {
       "dir",
       "password",
       "passwordHash",
+      "fingerprint",
+      "submissionFingerprint",
+      "requestHash",
+      "packageSubmissionHash",
+      "refreshTokenHash",
+      "tokenHash",
       "OR",
       "AND",
       "NOT",

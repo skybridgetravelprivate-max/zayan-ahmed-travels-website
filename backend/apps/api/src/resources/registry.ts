@@ -9,6 +9,7 @@ export type ResourceMeta = {
 };
 
 export const RESOURCES: Record<string, ResourceMeta> = {
+  "entry-vouchers": { model: "entryVoucher", permission: "ticket", search: ["voucherNumber", "notes"], branchField: "branchId", defaultSort: "date" },
   leads: { model: "lead", permission: "lead", search: ["fullName", "mobile", "email", "cnic", "leadNumber"], number: { field: "leadNumber", key: "lead", prefix: "ZAT-LD" }, branchField: "branchId" },
   customers: { model: "customer", permission: "customer", search: ["fullName", "phone", "email", "cnic", "customerNumber"], number: { field: "customerNumber", key: "customer", prefix: "ZAT-CUS" }, branchField: "branchId" },
   passengers: { model: "passenger", permission: "passenger", search: ["fullName", "passportNumber", "cnic", "mobile"] },

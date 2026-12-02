@@ -14,6 +14,7 @@ const profile: Record<string, { title: string; group: string }> = {
   "bank-accounts": { title: "Bank accounts", group: "Accounts" },
   "cash-accounts": { title: "Cash accounts", group: "Accounts" },
   quotations: { title: "Quotations", group: "Travel invoices" },
+  "entry-vouchers": { title: "Ticket voucher groups", group: "Travel invoices" },
   tickets: { title: "Full ticket vouchers", group: "Travel invoices" },
   "ticket-refunds": { title: "Refunded tickets", group: "Travel invoices" },
   "ticket-reissues": { title: "Ticket reissues", group: "Travel invoices" },

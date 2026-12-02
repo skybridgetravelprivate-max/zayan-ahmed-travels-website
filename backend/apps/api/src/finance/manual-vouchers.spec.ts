@@ -24,3 +24,10 @@ test("cash voucher preserves gross equal payment/receipt legs and exact cents", 
   assert.throws(() => cashVoucherInput({ ...valid, lines: [{ accountId: "cash", debit: "1", credit: "0" }] }, "cash"));
   assert.throws(() => cashVoucherInput({ ...valid, lines: [{ accountId: "expense", debit: "1", credit: "1" }] }, "cash"));
 });
+
+test("bank entry expands payment and receipt against bank without using cash", () => {
+  const result = cashVoucherInput({ date: "2035-01-02", memo: "Synthetic bank", lines: [{ accountId: "expense", debit: "0.10", credit: "0" }, { accountId: "equity", debit: "0", credit: "0.20" }] }, "bank", "bank");
+  assert.deepEqual(result.lines.filter(l => l.accountId === "bank").map(l => [l.debit, l.credit]), [["0.00", "0.10"], ["0.20", "0.00"]]);
+  assert.ok(result.lines.every(l => l.accountId !== "cash"));
+  assert.throws(() => cashVoucherInput({ ...valid, lines: [{ accountId: "bank", debit: "1", credit: "0" }] }, "bank", "bank"));
+});
