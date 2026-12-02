@@ -22,6 +22,32 @@ test("PG17 hotel room operations preserve scope, state, capacity and occupancy",
   const seq=new SequenceService(db as never),audit=new AuditService(db as never),accounting=new AccountingService(db as never,seq,audit),svc=new ReservationService(db as never,seq,audit,accounting),controller=new ReservationController(svc);
   const make=(rooms:Record<string,unknown>[])=>svc.save(actor,{branchId:branch.id,customerId:customer.id,segments:[{hotelId:hotel.id,checkIn:"2044-03-01",checkOut:"2044-03-03",rooms}]} as never);
   const room=(guest:number,extra={})=>({occupancy:1,passengerIds:[guests[guest].id],...extra});
+  await t.test("hotel invoice retries create one multi-row booking with exact nightly totals",async()=>{
+   for(const [code,type] of [["1300","ASSET"],["2100","LIABILITY"],["4300","REVENUE"],["5100","EXPENSE"]] as const) await db.chartOfAccount.upsert({where:{code},update:{},create:{code,name:`Synthetic hotel ${code}`,type}});
+   const suppliers=await Promise.all([1,2].map(i=>db.supplier.create({data:{name:`Synthetic nightly supplier ${i}`}})));
+   const input={date:"2044-02-27",branchId:branch.id,customerId:customer.id,stays:suppliers.map((supplier,i)=>({hotelId:hotel.id,supplierId:supplier.id,checkIn:"2044-02-28",nights:2,rooms:i?1:2,occupancy:2,buyingPerNight:i?"0.20":"0.10",sellingPerNight:"0.30"}))};
+   const key=randomUUID(),before=await db.hotelBooking.count();
+   const results=await Promise.all(Array.from({length:4},()=>svc.createInvoice(actor,input,key)));
+   assert.equal(new Set(results.map(row=>row.id)).size,1);assert.equal(await db.hotelBooking.count(),before+1);
+   assert.equal(results[0].cost.toFixed(2),"0.80");assert.equal(results[0].net.toFixed(2),"1.80");assert.equal(results[0].paid.toFixed(2),"0.00");
+   const booking=await svc.get(actor,results[0].id);assert.equal(booking.staySegments.length,2);assert.equal(booking.staySegments.flatMap(segment=>segment.rooms).length,3);
+   const journals=await db.journalEntry.findMany({where:{module:"reservation",sourceId:booking.id},include:{lines:true}});
+   assert.equal(journals.length,2);assert.ok(journals.every(entry=>entry.date.toISOString()==="2044-02-27T00:00:00.000Z"));
+   assert.deepEqual(journals.flatMap(entry=>entry.lines).filter(line=>line.partyType==="supplier").map(line=>line.credit.toFixed(2)).sort(),["0.40","0.40"]);
+   await assert.rejects(svc.createInvoice(actor,{...input,notes:"Changed"},key),{status:409});
+   assert.equal((await svc.invoiceSubmission(actor,key)).id,booking.id);
+   await assert.rejects(svc.invoiceSubmission({...actor,id:randomUUID()},key),{status:404});
+   const denied={...actor,isSuperAdmin:false,branchIds:[],defaultBranchId:undefined,permissions:["hotel.booking"]};
+   await assert.rejects(svc.createInvoice(denied,input,randomUUID()),{status:404});
+   const failing=new ReservationService(db as never,seq,{log:async(input:Parameters<AuditService["log"]>[0])=>{if(input.action==="SUBMIT_HOTEL_INVOICE") throw new Error("Synthetic invoice audit failure");return audit.log(input);}} as never,accounting);
+   const journalCount=await db.journalEntry.count();
+   await assert.rejects(failing.createInvoice(actor,input,randomUUID()),/Synthetic invoice audit failure/);
+   assert.equal(await db.hotelBooking.count(),before+1);assert.equal(await db.journalEntry.count(),journalCount);
+   const proof=await db.auditLog.findFirstOrThrow({where:{entity:"hotelInvoice",entityId:booking.id}});
+   await db.auditLog.delete({where:{id:proof.id}});
+   await assert.rejects(svc.createInvoice(actor,input,key),{status:409});
+   assert.equal(await db.hotelBooking.count(),before+1);
+  });
   await t.test("multi-supplier stay posts exact separate liabilities and cancellation offsets",async()=>{
    for(const [code,type] of [["1300","ASSET"],["2100","LIABILITY"],["4300","REVENUE"],["5100","EXPENSE"]] as const) await db.chartOfAccount.upsert({where:{code},update:{},create:{code,name:`Synthetic hotel ${code}`,type}});
    const suppliers=await Promise.all([1,2].map(i=>db.supplier.create({data:{name:`Synthetic hotel supplier ${i}`}})));

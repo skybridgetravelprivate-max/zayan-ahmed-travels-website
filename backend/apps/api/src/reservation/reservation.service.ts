@@ -1,5 +1,6 @@
 import { ReceiptOperations } from "../finance/receipt-operations";
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { SequenceService } from "../common/sequence.service";
@@ -9,6 +10,8 @@ import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere
 import { AccountingService, GL } from "../finance/accounting.service";
 import { assertHotelRoomLinks } from "./hotel-links";
 import { money, MoneyInput } from "../finance/money";
+import { submissionId } from "../common/submission-id";
+import { hotelInvoiceInput } from "./hotel-invoice-input";
 
 export type StayRoomInput = {
   id?: string;
@@ -181,7 +184,49 @@ export class ReservationService {
     if (conflicts.length) throw new BadRequestException(conflicts[0]);
   }
 
-  async save(user: AuthUser, input: ReservationInput, ip?: string, transaction?: Prisma.TransactionClient, requestKey?: string): Promise<Awaited<ReturnType<ReservationService["get"]>>> {
+  async invoiceSubmission(user: AuthUser, key: unknown, db: Prisma.TransactionClient | PrismaService = this.prisma) {
+    assertCan(user, "hotel.booking");
+    const id = submissionId("hotel-invoice", [user.id], key);
+    const proof = await db.auditLog.findUnique({ where: { id } });
+    if (!proof || proof.userId !== user.id || proof.entity !== "hotelInvoice" || proof.entityId !== "hi_" + id.split(":")[1]) throw new NotFoundException("Hotel invoice submission not found");
+    const booking = await this.get(user, proof.entityId, db);
+    await assertPeopleLinks(db, user, booking);
+    await assertPeopleLinksInBranch(db, booking, booking.branchId);
+    return { id: booking.id, bookingNumber: booking.bookingNumber, cost: booking.cost, net: booking.net, paid: booking.paid, balance: booking.balance };
+  }
+
+  async createInvoice(user: AuthUser, raw: unknown, key: unknown, ip?: string) {
+    assertCan(user, "hotel.booking");
+    const input = hotelInvoiceInput(raw), branchId = input.branchId || user.defaultBranchId;
+    if (!branchId) throw new BadRequestException("Select an invoice branch");
+    assertBranch(user, branchId);
+    const id = submissionId("hotel-invoice", [user.id], key);
+    const bookingId = "hi_" + id.split(":")[1];
+    const fingerprint = createHash("sha256").update(JSON.stringify({ date: input.date, branchId, customerId: input.customerId, notes: input.notes, stays: input.stays })).digest("hex");
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 22))::text`;
+      const proof = await tx.auditLog.findUnique({ where: { id } });
+      if (proof) {
+        if ((proof.after as { fingerprint?: string } | null)?.fingerprint !== fingerprint) throw new ConflictException("Hotel invoice submission changed; review the saved invoice");
+        return this.invoiceSubmission(user, key, tx);
+      }
+      if (await tx.hotelBooking.findUnique({ where: { id: bookingId } }) || await tx.journalEntry.findFirst({ where: { module: "reservation", sourceId: bookingId } })) throw new ConflictException("Hotel invoice evidence requires review; do not post again");
+      await tx.$queryRaw`SELECT id FROM "Branch" WHERE id = ${branchId} FOR SHARE`;
+      const branch = await tx.branch.findUnique({ where: { id: branchId } });
+      if (!branch || branch.status !== "ACTIVE") throw new NotFoundException("Invoice branch unavailable");
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR SHARE`;
+      const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
+      if (!customer || customer.deletedAt) throw new NotFoundException("Invoice customer unavailable");
+      const hotels = [...new Set(input.stays.map(row => row.hotelId))].sort();
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Hotel" WHERE id IN (${Prisma.join(hotels)}) ORDER BY id FOR SHARE`);
+      if (await tx.hotel.count({ where: { id: { in: hotels }, deletedAt: null, status: "ACTIVE" } }) !== hotels.length) throw new NotFoundException("Invoice hotel unavailable");
+      const booking = await this.save(user, { ...input.reservation, branchId }, ip, tx, undefined, new Date(input.date + "T00:00:00.000Z"), bookingId);
+      await this.audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_HOTEL_INVOICE", entity: "hotelInvoice", entityId: booking.id, after: { fingerprint, date: input.date, stays: input.stays }, ipAddress: ip });
+      return this.invoiceSubmission(user, key, tx);
+    }, { maxWait: 10000, timeout: 30000 });
+  }
+
+  async save(user: AuthUser, input: ReservationInput, ip?: string, transaction?: Prisma.TransactionClient, requestKey?: string, postingDate?: Date, creationId?: string): Promise<Awaited<ReturnType<ReservationService["get"]>>> {
     if (!input.id && input.paid !== undefined && !money(input.paid).isZero()) {
       const result = await new ReceiptOperations(this.prisma, this.seq, this.audit, this.accounting).initial(user, { ...input }, requestKey, "hotelBookingId", input.paid,
         tx => this.save(user, { ...input, paid: 0, paymentMethod: undefined }, ip, tx));
@@ -302,6 +347,7 @@ export class ReservationService {
         const bookingNumber = await this.seq.next("htl-bk", "HTL", tx);
         const row = await tx.hotelBooking.create({
           data: {
+            id: creationId,
             bookingNumber,
             kind: input.kind || "RESERVATION",
             type: "DEFINITE",
@@ -337,6 +383,7 @@ export class ReservationService {
           customerId: input.customerId,
           branchId: input.branchId || user.defaultBranchId,
           memo: `Hotel ${row.bookingNumber}`,
+          date: postingDate,
           db: tx,
         });
         if (tot.cost.greaterThan(0)) {
@@ -352,7 +399,7 @@ export class ReservationService {
           // later suppliers and silently omit their liabilities.
           await this.accounting.postJournal({
             userId: user.id, module: "reservation", sourceId: row.id, kind: "COST",
-            date: new Date(), branchId: row.branchId, memo: `Hotel cost ${row.bookingNumber}`, db: tx,
+            date: postingDate || new Date(), branchId: row.branchId, memo: `Hotel cost ${row.bookingNumber}`, db: tx,
             lines: [{ accountId: cogs.id, debit: tot.cost, credit: 0 }, ...costs.map(([supplierId, amount]) => ({ accountId: ap.id, debit: 0, credit: amount, partyType: "supplier", partyId: supplierId || undefined }))],
           });
         }
