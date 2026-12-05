@@ -1988,6 +1988,7 @@ model Expense {
 
 model ServiceInvoice {
   id            String               @id @default(cuid())
+  kind          String               @default("GENERAL")
   invoiceNumber String               @unique
   customerId    String?
   customer      Customer?            @relation(fields: [customerId], references: [id])
@@ -2017,6 +2018,7 @@ model ServiceInvoice {
 
 model ServiceInvoiceLine {
   id          String         @id @default(cuid())
+  visaDetails Json?
   invoiceId   String
   invoice     ServiceInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   serviceId   String?

@@ -23,7 +23,7 @@ const profile: Record<string, { title: string; group: string }> = {
   "ticket-groups": { title: "Group seat inventory", group: "Group tickets" },
   "hotel-bookings": { title: "Hotel invoices", group: "Travel invoices" },
   "hotel-vouchers": { title: "Hotel vouchers", group: "Travel invoices" },
-  "visa-applications": { title: "Visa invoices", group: "Travel invoices" },
+  "visa-applications": { title: "Visa applications", group: "Travel invoices" },
   "transport-bookings": { title: "Transport invoices", group: "Travel invoices" },
   "transport-vouchers": { title: "Transport vouchers", group: "Travel invoices" },
   "umrah-bookings": { title: "Package bookings", group: "Packages" },
