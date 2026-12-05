@@ -5,6 +5,7 @@ import { AccountingService } from "../finance/accounting.service";
 import { upcomingServices } from "./upcoming-services";
 import { accountLedger } from "./account-ledger";
 import { periodTrialBalance } from "./period-trial-balance";
+import { balanceSheet, dailyControlFlow, financialReportBasis } from "./financial-position";
 
 function cityKey(city?: string | null, name?: string | null) {
   const blob = `${city || ""} ${name || ""}`.toLowerCase();
@@ -43,6 +44,9 @@ const CATALOG = [
   { key: "head-wise-trial-balance", label: "Head-wise trial balance", group: "Financial" },
   { key: "period-trial-balance", label: "Period trial balance", group: "Financial" },
   { key: "profit-loss", label: "Profit/Loss", group: "Financial" },
+  { key: "balance-sheet", label: "Balance sheet", group: "Financial" },
+  { key: "daily-cash-flow", label: "Daily cash flow", group: "Financial" },
+  { key: "daily-bank-flow", label: "Daily bank flow", group: "Financial" },
   { key: "account-ledger", label: "Account ledger", group: "Financial" },
   { key: "customer-ledger", label: "Customer ledger", group: "Financial" },
   { key: "supplier-ledger", label: "Supplier ledger", group: "Financial" },
@@ -75,7 +79,11 @@ export class ReportsService {
     const pageSize = Math.min(maxPageSize, Math.max(1, Number(q.pageSize || (isCsv ? 50000 : 50))));
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) throw new BadRequestException("Use positive whole-number pagination");
     let rows: Record<string, unknown>[] = [];
-    if (["head-wise-trial-balance", "period-trial-balance"].includes(key)) {
+    if (key === "balance-sheet") {
+      rows = await balanceSheet(this.prisma, q);
+    } else if (["daily-cash-flow", "daily-bank-flow"].includes(key)) {
+      rows = await dailyControlFlow(this.prisma, key, q);
+    } else if (["head-wise-trial-balance", "period-trial-balance"].includes(key)) {
       rows = await periodTrialBalance(this.prisma, key, q);
     } else if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(key)) {
       rows = await accountLedger(this.prisma, q, key);
@@ -112,21 +120,22 @@ export class ReportsService {
     for (const r of rows) {
       totals.debit = new Prisma.Decimal(totals.debit).plus(String(r.debit ?? 0)).toFixed(2);
       totals.credit = new Prisma.Decimal(totals.credit).plus(String(r.credit ?? 0)).toFixed(2);
-      totals.sale = new Prisma.Decimal(totals.sale).plus(String(r.sale ?? r.amount ?? 0)).toFixed(2);
+      if (key !== "balance-sheet") totals.sale = new Prisma.Decimal(totals.sale).plus(String(r.sale ?? r.amount ?? 0)).toFixed(2);
       totals.rooms += Number(r.rooms || 0);
       totals.pax += Number(r.pax || 0);
       totals.count += Number(r.count || r.bookings || 1);
     }
     if (isCsv && rows.length > maxPageSize) throw new BadRequestException("Export exceeds 50000 rows; narrow the report filters");
     const start = (page - 1) * pageSize;
+    const positionDifference = key === "balance-sheet" ? String(rows.find(row => row.section === "SUMMARY" && row.account === "Difference")?.amount) : undefined;
     return {
       key,
-      dateBasis: ["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined,
+      dateBasis: financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
       total: rows.length,
       page,
       pageSize,
       totals,
-      check: { ...totals, tbBalanced: new Prisma.Decimal(totals.debit).equals(totals.credit) },
+      check: { ...totals, tbBalanced: new Prisma.Decimal(totals.debit).equals(totals.credit), ...(positionDifference === undefined ? {} : { positionDifference, positionBalanced: new Prisma.Decimal(positionDifference).isZero() }) },
       rows: rows.slice(start, start + pageSize),
     };
   }
