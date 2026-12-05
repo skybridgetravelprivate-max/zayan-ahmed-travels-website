@@ -122,6 +122,7 @@ jobs:
           npm run test:manual:pg17 --prefix backend
           npm run test:operations:pg17 --prefix backend
           npm run test:hotel:pg17 --prefix backend
+          node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/reports/financial-position.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/hardening.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/workflows/visa-journey.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/workflows/ticket-journey.pg17.spec.ts

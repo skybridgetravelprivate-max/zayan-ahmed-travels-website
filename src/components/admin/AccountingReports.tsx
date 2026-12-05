@@ -4,10 +4,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ReferenceInput } from "./ManagementWorkspace";
 
 type Report = { key: string; label: string; group: string };
-type Result = { rows: Record<string, unknown>[]; total: number; page: number; pageSize: number; dateBasis?: string };
+type Result = { rows: Record<string, unknown>[]; total: number; page: number; pageSize: number; dateBasis?: string; check?: { positionBalanced?: boolean; positionDifference?: string } };
 const control = "rounded border border-line bg-white px-3 py-2";
 const dated = (key: string) => !["receivables", "receivables-summary"].includes(key);
-const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance"].includes(key);
+const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance", "balance-sheet"].includes(key);
 const cell = (value: unknown) => value === null || value === undefined ? "—" : ["string", "number", "boolean"].includes(typeof value) ? String(value) : "—";
 
 async function read(path: string) {
@@ -50,7 +50,8 @@ export function AccountingReports() {
     const form = new FormData(event.currentTarget);
     const chosenFrom = String(form.get("from") || ""), chosenTo = String(form.get("to") || "");
     if (!catalog.some(r => r.key === selected)) return;
-    if (["upcoming-flights", "nearby-transport", "period-trial-balance"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
+    if (["upcoming-flights", "nearby-transport", "period-trial-balance", "daily-cash-flow", "daily-bank-flow"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
+    if (selected === "balance-sheet" && !chosenTo) { setError("Select a balance sheet cutoff date."); return; }
     if (dated(selected) && !cutoff(selected) && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
     const query = new URLSearchParams();
     if (selected === "head-wise-trial-balance") {
@@ -88,6 +89,7 @@ export function AccountingReports() {
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>{activeReport?.label || "Report"}</h2><a className={`${control} underline`} href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=csv`}>Export CSV</a></div>
       <p>{result.total} rows · Page {result.page} of {Math.max(1, Math.ceil(result.total / result.pageSize))}. Values use the report&apos;s existing accounting basis.</p>
       {typeof result.dateBasis === "string" && <p>{result.dateBasis}</p>}
+      {result.check?.positionBalanced === false && <p role="alert">The posted ledger does not reconcile. Difference: {result.check.positionDifference}. Review the underlying journals before using this balance sheet.</p>}
       {!result.rows.length ? <p>No records match this report.</p> : <div className="relative overflow-x-auto rounded border border-line bg-white"><table className="w-full text-left text-sm"><caption className="sr-only">{activeReport?.label || "Report results"}</caption><thead><tr>{columns.map(key => <th className="border-b border-line p-3" key={key}>{key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ")}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{columns.map(key => <td className="border-b border-line p-3" key={key}>{cell(row[key])}</td>)}</tr>)}</tbody></table></div>}
       <nav aria-label="Report pagination" className="flex gap-3"><button className={control} disabled={loading || result.page <= 1} onClick={() => void run(applied.key, applied.query, result.page - 1)}>Previous</button><button className={control} disabled={loading || result.page * result.pageSize >= result.total} onClick={() => void run(applied.key, applied.query, result.page + 1)}>Next</button></nav>
     </div>}
