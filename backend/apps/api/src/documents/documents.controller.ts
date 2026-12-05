@@ -1,4 +1,5 @@
 import { storedFlightLegs } from "../workflows/flight-legs";
+import { transportInvoiceDetails } from "../workflows/transport-invoices";
 import { websiteImage } from "../website/website-image";
 import {
   BadRequestException,
@@ -627,6 +628,23 @@ export class PdfController {
           );
       },
     );
+  }
+
+  @Get("transport-invoice/:id")
+  async transportInvoice(@Param("id") id: string, @Query("mode") mode: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
+    await authorizeDocumentOwner(this.prisma, req.user, "transportInvoice", id);
+    const invoice = await transportInvoiceDetails(this.prisma, req.user, id);
+    const customers = await this.prisma.customer.findMany({ where: { id: { in: [...new Set(invoice.bookings.map(row => row.customerId).filter((v): v is string => !!v))] } }, select: { id: true, fullName: true } });
+    const m = this.pdf.parseMode(mode);
+    return this.pdf.pipeA4(res, invoice.invoiceNumber, m, doc => {
+      doc.fontSize(16).text(`Transport Invoice ${invoice.invoiceNumber}`);
+      this.pdf.writeKV(doc, [["Entry date (UTC)", invoice.date.toISOString().slice(0, 10)], ["Currency", "PKR"]]);
+      for (const row of invoice.bookings) {
+        this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Customer", customers.find(customer => customer.id === row.customerId)?.fullName || "-"], ["Trip (UTC)", row.tripDate.toISOString().slice(0, 16).replace("T", " ")], ["Route", `${row.pickup || "-"} → ${row.dropoff || "-"}`], ["Passengers", String(row.paxCount)], ["Vehicle", row.vehicleType || "-"], ["Driver", row.driverName || "-"], ["Driver contact", row.driverContact || "-"]]);
+        this.pdf.customerLines(m, [{ label: "Selling", value: row.sellingPrice.toFixed(2) }, { label: "Paid", value: row.paid.toFixed(2) }, { label: "Balance", value: row.sellingPrice.minus(row.paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
+      }
+      if (invoice.notes) doc.text(invoice.notes);
+    });
   }
 
   @Get("salary-slip/:id")

@@ -1,0 +1,87 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { ReferenceInput } from "./ManagementWorkspace";
+import { canonicalMoney } from "@/lib/staff-management";
+import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
+import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
+
+type Row = { id: number; buy: string; sell: string };
+type Saved = { id: string; invoiceNumber: string; bookings: { id: string; bookingNumber: string }[] };
+type History = { id: string; invoiceNumber: string; date: string; _count: { bookings: number } };
+const control = "w-full rounded border border-line bg-white px-3 py-2";
+const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
+function requiresSupplier(value: string) { try { return moneyCents(value) > BigInt(0); } catch { return true; } }
+const ref = (name: string, label: string, reference: string, required = false) => ({ name, label, reference, required, nullable: !required, type: "String" });
+function verified(raw: unknown): Saved {
+  const value = raw as Saved;
+  if (!value || typeof value.id !== "string" || typeof value.invoiceNumber !== "string" || !Array.isArray(value.bookings) || !value.bookings.length || value.bookings.some(row => typeof row.id !== "string" || typeof row.bookingNumber !== "string")) throw new Error("Invoice confirmation could not be verified. Check saved submission.");
+  return value;
+}
+export function TransportInvoice({ username }: { username: string }) {
+  const [revision, setRevision] = useState(0);
+  return <TransportInvoiceForm key={revision} username={username} onNew={() => setRevision(v => v + 1)} />;
+}
+function TransportInvoiceForm({ username, onNew }: { username: string; onNew: () => void }) {
+  const [rows, setRows] = useState<Row[]>([{ id: 0, buy: "", sell: "" }]);
+  const next = useRef(1), posting = useRef(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState<Saved | null>(null);
+  const [history, setHistory] = useState<History[]>([]), [page, setPage] = useState(1), [historyError, setHistoryError] = useState("");
+  const scope = `transport-invoice:${username}`;
+  const load = useCallback(async (page: number) => {
+    setHistoryError("");
+    try {
+      const response = await fetch(`/api/v1/workflows/transport-invoices?page=${page}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error("Transport invoice history is unavailable or view permission is missing.");
+      const data: unknown = await response.json();
+      if (!Array.isArray(data) || data.some(row => !row || typeof row.id !== "string" || typeof row.invoiceNumber !== "string" || typeof row.date !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(row.date) || !Number.isSafeInteger(row._count?.bookings))) throw new Error("Invoice history could not be verified.");
+      setHistory(data); setPage(page);
+    } catch (e) { setHistoryError(e instanceof Error ? e.message : "History unavailable."); }
+  }, []);
+  useEffect(() => { void load(1); }, [load]);
+  let buying = BigInt(0), selling = BigInt(0), valid = true;
+  try { for (const row of rows) { if (!row.buy || !row.sell) valid = false; buying += moneyCents(row.buy); selling += moneyCents(row.sell); } } catch { valid = false; }
+  const update = (id: number, key: "buy" | "sell", value: string) => setRows(rows => rows.map(row => row.id === id ? { ...row, [key]: value } : row));
+  async function recover() {
+    setBusy(true); setError("");
+    try {
+      const key = savedReceiptRetryKey(localStorage, scope);
+      if (!key) throw new Error("No pending transport invoice is saved in this browser.");
+      const response = await fetch(`/api/v1/workflows/transport-invoices/submission/${encodeURIComponent(key)}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error("Invoice is not confirmed. Preserve and retry its original details.");
+      setSaved(verified(await response.json())); clearReceiptRetry(localStorage, scope); await load(1);
+    } catch (e) { setError(e instanceof Error ? e.message : "Recovery unavailable."); } finally { setBusy(false); }
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (busy || posting.current || saved || !valid) return;
+    const form = new FormData(event.currentTarget), text = (name: string) => String(form.get(name) || "");
+    if (text("review") !== "yes") return;
+    posting.current = true; setBusy(true); setError("");
+    try {
+      const payload = { date: text("date"), branchId: text("branchId") || undefined, notes: text("notes"), trips: rows.map(row => ({ customerId: text(`customer_${row.id}`), supplierId: text(`supplier_${row.id}`) || undefined, vehicleId: text(`vehicle_${row.id}`) || undefined, driverId: text(`driver_${row.id}`) || undefined, pickup: text(`pickup_${row.id}`), dropoff: text(`dropoff_${row.id}`), route: text(`route_${row.id}`), tripDate: text(`date_${row.id}`), tripTime: text(`time_${row.id}`), paxCount: Number(text(`pax_${row.id}`)), cost: canonicalMoney(row.buy), sellingPrice: canonicalMoney(row.sell) })) };
+      const key = await receiptRetryKey(localStorage, scope, payload);
+      const response = await fetch("/api/v1/workflows/transport-invoices", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(40000) });
+      if ([400, 404].includes(response.status)) { clearReceiptRetry(localStorage, scope); throw new Error("Invoice rejected without posting. Check branches, active accounts, dates and vehicle capacity."); }
+      if (!response.ok) throw new Error("Invoice was not confirmed. Keep its original details and check saved submission before retrying.");
+      setSaved(verified(await response.json())); clearReceiptRetry(localStorage, scope); await load(1);
+    } catch (e) { setError(e instanceof Error ? e.message : "Invoice was not confirmed."); } finally { posting.current = false; setBusy(false); }
+  }
+  async function open(id: string) {
+    setBusy(true); setError("");
+    try {
+      if (savedReceiptRetryKey(localStorage, scope)) throw new Error("Resolve the pending invoice with its original details or saved-submission check first.");
+      const response = await fetch(`/api/v1/workflows/transport-invoices/${encodeURIComponent(id)}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error("Invoice details are unavailable.");
+      setSaved(verified(await response.json()));
+    } catch (e) { setError(e instanceof Error ? e.message : "Invoice details unavailable."); } finally { setBusy(false); }
+  }
+  return <section className="space-y-4"><header><h1>Transport invoice</h1><p>Save up to 25 trips together. Each trip has its own customer, supplier and final PKR buying/selling amounts. Times are UTC. All trips post together or none do. Record receipts separately against the saved trips.</p></header>
+    {error && <p role="alert">{error}</p>}<button className={button} type="button" disabled={busy || !!saved} onClick={() => void recover()}>Check saved submission</button>
+    {saved && <section className="space-y-3 rounded border border-line bg-white p-4"><p role="status">Transport invoice {saved.invoiceNumber} confirmed.</p><a className="mr-4 underline" href={`/api/v1/pdf/transport-invoice/${encodeURIComponent(saved.id)}?mode=INCLUDED`} target="_blank" rel="noreferrer">Invoice PDF</a><a className="underline" href={`/api/v1/pdf/transport-invoice/${encodeURIComponent(saved.id)}?mode=EXCLUDED`} target="_blank" rel="noreferrer">PDF without prices</a><ul>{saved.bookings.map(row => <li key={row.id}><Link className="underline" href={`/admin/manage/transport-bookings?record=${encodeURIComponent(row.id)}`}>Review trip {row.bookingNumber}</Link></li>)}</ul><button className={button} type="button" onClick={onNew}>Start another invoice</button></section>}
+    <form onSubmit={submit}><fieldset className="space-y-4" disabled={busy || !!saved}><legend className="sr-only">Transport invoice details</legend><div className="grid gap-3 sm:grid-cols-2"><label>Entry date (UTC)<input className={control} name="date" type="date" required /></label><ReferenceInput field={ref("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
+      {rows.map((row, index) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-4"><legend>Trip {index + 1}</legend><ReferenceInput field={ref(`customer_${row.id}`, "Customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={ref(`supplier_${row.id}`, "Supplier", "suppliers", requiresSupplier(row.buy))} value="" disabled={busy || !!saved} /><ReferenceInput field={ref(`vehicle_${row.id}`, "Vehicle", "vehicles")} value="" disabled={busy || !!saved} /><ReferenceInput field={ref(`driver_${row.id}`, "Driver", "drivers")} value="" disabled={busy || !!saved} />{[["pickup", "Pickup"], ["dropoff", "Drop-off"], ["route", "Route"]].map(([key, label]) => <label key={key}>{label}<input className={control} name={`${key}_${row.id}`} maxLength={200} required={key !== "route"} /></label>)}<label>Trip date (UTC)<input className={control} name={`date_${row.id}`} type="date" required /></label><label>Trip time (UTC)<input className={control} name={`time_${row.id}`} type="time" required /></label><label>Passengers<input className={control} name={`pax_${row.id}`} type="number" min={1} max={2147483647} step={1} defaultValue={1} required /></label><label>Buying<input className={control} inputMode="decimal" value={row.buy} onChange={e => update(row.id, "buy", e.target.value)} required /></label><label>Selling<input className={control} inputMode="decimal" value={row.sell} onChange={e => update(row.id, "sell", e.target.value)} required /></label><button className={button} type="button" disabled={rows.length === 1} onClick={() => setRows(rows => rows.filter(r => r.id !== row.id))}>Remove trip {index + 1}</button></fieldset>)}
+      <button className={button} type="button" disabled={rows.length >= 25} onClick={() => setRows(rows => [...rows, { id: next.current++, buy: "", sell: "" }])}>Add trip</button><label className="block">Notes<input className={control} name="notes" maxLength={2000} /></label><p aria-live="polite">{valid ? `Buying ${formatMoneyCents(buying)} · Selling ${formatMoneyCents(selling)} · Profit ${formatMoneyCents(selling - buying)} PKR` : "Complete buying and selling amounts with up to two decimal places."}</p><label className="flex gap-2"><input type="checkbox" name="review" value="yes" required />I reviewed all trips, accounts and amounts and authorize posting.</label><button className={button} disabled={!valid}>Post transport invoice</button></fieldset></form>
+    <section className="space-y-2"><h2>Transport invoice history</h2>{historyError && <p role="alert">{historyError}</p>}<button className={button} type="button" disabled={busy} onClick={() => void load(page)}>Reload invoices</button><ul>{history.map(row => <li key={row.id}><button className="underline" type="button" disabled={busy} onClick={() => void open(row.id)}>{row.invoiceNumber} · {row.date.slice(0, 10)} · {row._count.bookings} trips</button></li>)}</ul><nav aria-label="Invoice pages"><button className={button} type="button" disabled={busy || page === 1} onClick={() => void load(page - 1)}>Previous</button><span className="px-3">Page {page}</span><button className={button} type="button" disabled={busy || history.length < 50} onClick={() => void load(page + 1)}>Next</button></nav></section>
+  </section>;
+}

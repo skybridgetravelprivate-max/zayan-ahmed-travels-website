@@ -118,3 +118,22 @@ test("visa financial invoice prints passenger snapshots in both price modes with
     assert.ok(output.every(value => !value.includes("98765.43")));
   }
 });
+
+
+test("grouped transport PDF scopes trips and hides supplier cost in both modes", async () => {
+  const { Prisma } = await import("@prisma/client");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [];
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const invoice = { id: "group", branchId: "a", invoiceNumber: "TRI-SYNTHETIC", date: new Date("2035-01-01"), notes: "", bookings: [1, 2].map(i => ({ id: "trip" + i, bookingNumber: "TRN-SYNTHETIC-" + i, branchId: "a", customerId: "customer", tripDate: new Date("2035-01-02T23:59:00Z"), pickup: "Airport", dropoff: "Hotel", paxCount: 2, vehicleType: "Synthetic vehicle", sellingPrice: new Prisma.Decimal("123.45"), paid: new Prisma.Decimal(0), cost: new Prisma.Decimal("987654.32") })) };
+    const db = { transportInvoice: { findUnique: async () => invoice }, customer: { findUnique: async () => ({ branchId: "a", leadId: null }), findMany: async () => [{ id: "customer", fullName: "Synthetic customer" }] } };
+    await new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["a"] } } as never);
+    assert.ok(output.includes("TRN-SYNTHETIC-1") && output.includes("TRN-SYNTHETIC-2"));
+    assert.ok(output.includes("PKR") && output.includes("2035-01-02 23:59"));
+    assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.ok(output.every(value => !value.includes("987654.32")));
+    await assert.rejects(new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["foreign"] } } as never));
+  }
+});

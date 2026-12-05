@@ -267,6 +267,7 @@ model Branch {
   serviceInvoices   ServiceInvoice[]
   complaints        Complaint[]
   entryVouchers EntryVoucher[]
+  transportInvoices TransportInvoice[]
 }
 
 model Currency {
@@ -347,6 +348,7 @@ model User {
   leadNotes         LeadNote[]
   communications    Communication[]
   entryVouchers EntryVoucher[]
+  transportInvoices TransportInvoice[]
 }
 
 model UserRole {
@@ -1562,6 +1564,7 @@ model Supplier {
   drivers       Driver[]
   starBookings  StarBooking[]
   serviceInvoices ServiceInvoice[]
+  transportBookings TransportBooking[]
 
   @@index([kind])
   @@index([name])
@@ -1735,6 +1738,10 @@ model Driver {
 }
 
 model TransportBooking {
+  invoiceId String?
+  invoice TransportInvoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  supplierId String?
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   id            String             @id @default(cuid())
   bookingNumber String             @unique
   customerId    String?
@@ -1774,6 +1781,8 @@ model TransportBooking {
   @@index([umrahBookingId])
   @@index([hotelBookingId])
   @@index([tripDate])
+  @@index([invoiceId])
+  @@index([supplierId])
   receipts Receipt[]
 
 }
@@ -2226,4 +2235,20 @@ model EntryVoucher {
   tickets TicketSale[]
   @@index([branchId, date])
   @@index([createdById])
+}
+
+
+model TransportInvoice {
+  id String @id @default(cuid())
+  invoiceNumber String @unique
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  date DateTime
+  notes String?
+  fingerprint String
+  createdAt DateTime @default(now())
+  bookings TransportBooking[]
+  @@index([branchId, date])
 }

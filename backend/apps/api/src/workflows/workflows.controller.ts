@@ -1,4 +1,5 @@
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
+import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
 import { issueTicket } from "./ticket-issuance";
 import { ReceiptOperations } from "../finance/receipt-operations";
 import { assertBaseCurrency } from "../finance/base-currency";
@@ -602,6 +603,35 @@ export class WorkflowsController {
     });
     await this.audit.log({ userId: req.user.id, action: "ALLOCATE", entity: "starBooking", entityId: id, after: rec });
     return rec;
+  }
+
+  @Post("transport-invoices")
+  @RequirePermission("transport.create")
+  transportInvoice(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return postTransportInvoice(this.prisma, this.seq, this.accounting, this.audit, req.user, body, key);
+  }
+
+  @Get("transport-invoices/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("transport.create")
+  transportInvoiceRecovery(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return transportInvoiceSubmission(this.prisma, req.user, key);
+  }
+
+  @Get("transport-invoices")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("transport.view")
+  transportInvoiceList(@Query("page") rawPage: string | undefined, @Req() req: Request & { user: AuthUser }) {
+    const page = Number(rawPage || 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Use a positive invoice page");
+    return this.prisma.transportInvoice.findMany({ where: branchWhere(req.user), orderBy: [{ date: "desc" }, { id: "desc" }], take: 50, skip: (page - 1) * 50, select: { id: true, invoiceNumber: true, date: true, _count: { select: { bookings: true } } } });
+  }
+
+  @Get("transport-invoices/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("transport.view")
+  transportInvoiceGet(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return transportInvoiceDetails(this.prisma, req.user, id);
   }
 
   @Post("transport")

@@ -330,6 +330,7 @@ export class ManagementService {
         "invoiceNumber",
         "code",
         "roomNumber",
+        "plateNumber",
       ];
       const names = candidates.filter((name) =>
         fieldsFor(reference).some((f) => f.name === name),
