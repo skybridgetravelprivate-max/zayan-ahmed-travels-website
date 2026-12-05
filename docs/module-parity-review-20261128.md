@@ -201,7 +201,7 @@ The audit follow-up addressed the previously recorded low-severity development d
 
 ### 2026-12-05 visa financial invoice increment
 
-- Added a typed VISA financial invoice using the shared invoice, exact-price, receipt and PDF services. GENERAL remains the default for all pre-existing invoices; one additive migration adds the kind and nullable passenger snapshot columns without reposting or deleting records.
+- Added a typed VISA financial invoice using the shared invoice, exact-price, receipt and PDF services. GENERAL remains the default for all pre-existing invoices; one additive migration adds the kind and nullable passenger snapshot columns without reposting or deleting records. It also enables RLS and revokes PUBLIC/anon/authenticated/service_role Data API grants on the two invoice tables; the established direct PostgreSQL CRM access remains unchanged.
 - One billing customer and supplier per invoice, up to 50 passenger lines, quantity one each. Required name/passport/country; optional father, phone, visa type/number and ordered travel/exit dates. PKR final buying/selling rates only; this flow does not create or validate an issued visa or mutate application records.
 - Revenue posts to visa account 4500, with matching customer receivable, supplier payable and COGS. Existing review-required cash/bank receipts allocate to this invoice. Actor-scoped retry locks and audit proof prevent duplicate posting; incomplete orphan proofs/journals fail closed for both general and visa invoices.
 - Separate visa/general history and recovery endpoints under existing Super Admin finance authorization. Customer PDF includes saved passenger details and selling prices in included mode, excludes prices in excluded mode, and never prints supplier cost.

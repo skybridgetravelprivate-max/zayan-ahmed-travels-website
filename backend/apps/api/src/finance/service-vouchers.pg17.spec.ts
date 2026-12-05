@@ -18,6 +18,9 @@ test("PG17 service invoice buying, supplier ledger, receipt allocation and retri
   try {
     const [server] = await db.$queryRaw<{ version: number }[]>`SELECT current_setting('server_version_num')::int AS version`;
     assert.ok(server.version >= 170000 && server.version < 180000);
+    const invoiceAccess = await db.$queryRaw<{ relname: string; relrowsecurity: boolean; exposed: boolean }[]>`SELECT c.relname, c.relrowsecurity, EXISTS(SELECT 1 FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a LEFT JOIN pg_roles r ON r.oid=a.grantee WHERE a.grantee=0 OR r.rolname IN ('anon','authenticated','service_role')) AS exposed FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('ServiceInvoice','ServiceInvoiceLine')`;
+    assert.equal(invoiceAccess.length, 2);
+    assert.ok(invoiceAccess.every(row => row.relrowsecurity && !row.exposed));
     for (const [code, type] of [["1100", "ASSET"], ["1300", "ASSET"], ["2100", "LIABILITY"], ["4500", "REVENUE"], ["4600", "REVENUE"], ["5100", "EXPENSE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, name: "Synthetic invoice account", type } });
     const tag = randomUUID();
     const branch = await db.branch.create({ data: { code: tag, name: "Synthetic invoice branch" } });
