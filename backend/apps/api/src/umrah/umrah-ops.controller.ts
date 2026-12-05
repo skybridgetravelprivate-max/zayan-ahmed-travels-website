@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Header, Headers, Param, Post, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { JwtAuthGuard } from "../auth/jwt.guard";
 import { PermissionGuard, RequirePermission } from "../auth/permission.guard";
@@ -9,6 +9,19 @@ import { UmrahOpsService } from "./umrah-ops.service";
 @UseGuards(JwtAuthGuard, PermissionGuard)
 export class UmrahOpsController {
   constructor(private umrah: UmrahOpsService) {}
+
+  @Post("package-vouchers")
+  @RequirePermission("umrah.create")
+  packageVoucher(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return this.umrah.packageVoucher(req.user, body, key);
+  }
+
+  @Get("package-vouchers/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("umrah.create")
+  packageSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return this.umrah.packageSubmission(req.user, key);
+  }
 
   @Get("dashboards")
   @RequirePermission("umrah.view")

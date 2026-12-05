@@ -266,6 +266,7 @@ model Branch {
   starBookings      StarBooking[]
   serviceInvoices   ServiceInvoice[]
   complaints        Complaint[]
+  entryVouchers EntryVoucher[]
 }
 
 model Currency {
@@ -345,6 +346,7 @@ model User {
   employees         Employee?
   leadNotes         LeadNote[]
   communications    Communication[]
+  entryVouchers EntryVoucher[]
 }
 
 model UserRole {
@@ -1068,6 +1070,8 @@ model PackageComponent {
 
 model UmrahBooking {
   id            String             @id @default(cuid())
+  packageComponents Json?
+  packageSubmissionHash String?
   bookingNumber String             @unique
   customerId    String
   customer      Customer           @relation(fields: [customerId], references: [id])
@@ -1627,6 +1631,10 @@ model TicketSale {
   reissuesTo   TicketReissue[] @relation("NewTicket")
   receipts Receipt[]
   @@index([customerId, createdAt])
+
+  entryVoucherId String?
+  entryVoucher EntryVoucher? @relation(fields: [entryVoucherId], references: [id], onDelete: Restrict)
+  @@index([entryVoucherId])
 
 }
 
@@ -2197,4 +2205,23 @@ model AgencyRequest {
   @@index([leadId])
   @@unique([agentId, requestKey])
   @@index([agentId, createdAt])
+}
+
+
+// Durable grouping survives audit retention; legacy tickets remain ungrouped.
+model EntryVoucher {
+  id String @id
+  voucherNumber String @unique
+  kind String
+  date DateTime
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  fingerprint String
+  notes String?
+  createdAt DateTime @default(now())
+  tickets TicketSale[]
+  @@index([branchId, date])
+  @@index([createdById])
 }

@@ -25,6 +25,18 @@ export class ReservationController {
     return this.reservations.list(req.user, q);
   }
 
+  @Get("invoices/submission/:key")
+  @RequirePermission("hotel.booking")
+  invoiceSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return this.reservations.invoiceSubmission(req.user, key);
+  }
+
+  @Post("invoices")
+  @RequirePermission("hotel.booking")
+  createInvoice(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return this.reservations.createInvoice(req.user, body, key, req.ip);
+  }
+
   @Get(":id")
   @RequirePermission("hotel.booking")
   get(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {

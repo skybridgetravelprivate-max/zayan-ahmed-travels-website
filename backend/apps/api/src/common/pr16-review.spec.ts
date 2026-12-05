@@ -153,7 +153,7 @@ test("all workflow source mutations and passenger attachment writes deny foreign
 });
 
 test("reservation edits preserve omitted paid amount and reject replacing started stay history", async () => {
-  const existing = { id: "r", branchId: "a", customerId: "a", cost: 50, sellingPrice: 100, discount: 0, tax: 0, commission: 0, net: 100, paid: 25, staySegments: [] as { rooms: { status: string }[] }[] };
+  const existing = { id: "r", branchId: "a", customerId: "a", cost: 50, sellingPrice: 100, discount: 0, tax: 0, commission: 0, net: 100, paid: 25, staySegments: [{ rooms: [{ status: "ALLOCATED", supplierCost: 50 }] }] as { rooms: { status: string; supplierCost?: number }[] }[] };
   let updated = false;
   const tx = { $queryRaw: async () => [], hotelBooking: { findUnique: async () => existing, update: async ({ data }: { data: { paid: { toNumber(): number }; notes: string } }) => { assert.equal(data.paid.toNumber(), 25); assert.equal(data.notes, "note"); updated = true; return { id: "r" }; } }, customer: { findUnique: async () => ({ branchId: "a" }) }, hotelStayRoom: { findMany: async () => [] }, hotelStaySegment: { deleteMany: async () => ({}), create: async () => ({}) } };
   const svc = new ReservationService({ ...tx, $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(tx) } as never, {} as never, audit as never, {} as never);

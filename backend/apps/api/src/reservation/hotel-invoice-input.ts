@@ -1,0 +1,50 @@
+import { BadRequestException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import { money } from "../finance/money";
+import type { ReservationInput } from "./reservation.service";
+
+function object(raw: unknown, fields: string[]) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadRequestException("Invalid hotel invoice");
+  const value = raw as Record<string, unknown>;
+  if (Object.keys(value).some(key => !fields.includes(key))) throw new BadRequestException("Unsupported hotel invoice field");
+  return value;
+}
+function id(value: unknown, required = true): string | undefined {
+  if (!required && value === undefined) return undefined;
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(value)) throw new BadRequestException("Select a valid hotel invoice reference");
+  return value;
+}
+function day(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw new BadRequestException("Use valid UTC invoice and stay dates");
+  return value;
+}
+function count(value: unknown, max: number) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) throw new BadRequestException(`Use a whole quantity from 1 to ${max}`);
+  return value;
+}
+
+/** Explicit PKR per-room-per-night prices, converted to existing whole-stay room amounts. */
+export function hotelInvoiceInput(raw: unknown) {
+  const input = object(raw, ["date", "branchId", "customerId", "notes", "stays"]);
+  const date = day(input.date), branchId = id(input.branchId, false), customerId = id(input.customerId)!;
+  if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 2000)) throw new BadRequestException("Notes must be at most 2000 characters");
+  if (!Array.isArray(input.stays) || !input.stays.length || input.stays.length > 20) throw new BadRequestException("Use 1–20 hotel rows");
+  const stays = input.stays.map(raw => {
+    const row = object(raw, ["hotelId", "supplierId", "roomTypeId", "checkIn", "nights", "rooms", "occupancy", "buyingPerNight", "sellingPerNight", "confirmationNo"]);
+    const hotelId = id(row.hotelId)!, supplierId = id(row.supplierId, false), roomTypeId = id(row.roomTypeId, false);
+    const checkIn = day(row.checkIn), nights = count(row.nights, 366), rooms = count(row.rooms, 20), occupancy = count(row.occupancy, 20);
+    const buying = money(row.buyingPerNight), selling = money(row.sellingPerNight);
+    if (buying.greaterThan(0) && !supplierId) throw new BadRequestException("Select a supplier for hotel buying costs");
+    if (row.confirmationNo !== undefined && (typeof row.confirmationNo !== "string" || row.confirmationNo.length > 100)) throw new BadRequestException("Confirmation must be at most 100 characters");
+    const checkout = new Date(checkIn + "T00:00:00.000Z"); checkout.setUTCDate(checkout.getUTCDate() + nights);
+    if (checkout.getUTCFullYear() > 9999) throw new BadRequestException("Stay dates exceed the supported calendar");
+    return { hotelId, supplierId, roomTypeId, checkIn, checkOut: checkout.toISOString().slice(0, 10), nights, rooms, occupancy, buyingPerNight: buying.toFixed(2), sellingPerNight: selling.toFixed(2), confirmationNo: typeof row.confirmationNo === "string" ? row.confirmationNo.trim() : "" };
+  });
+  if (stays.reduce((sum, row) => sum + row.rooms, 0) > 100) throw new BadRequestException("Use at most 100 rooms per invoice");
+  const cost = stays.reduce((sum, row) => sum.plus(money(row.buyingPerNight).times(row.nights).times(row.rooms)), new Prisma.Decimal(0));
+  const selling = stays.reduce((sum, row) => sum.plus(money(row.sellingPerNight).times(row.nights).times(row.rooms)), new Prisma.Decimal(0));
+  if (cost.greaterThan("1000000000000") || selling.greaterThan("1000000000000")) throw new BadRequestException("Hotel invoice totals exceed the supported amount");
+  const notes = typeof input.notes === "string" ? input.notes.trim() : "";
+  const reservation: ReservationInput = { branchId, customerId, notes, segments: stays.map(row => ({ hotelId: row.hotelId, supplierId: row.supplierId, checkIn: row.checkIn + "T00:00:00.000Z", checkOut: row.checkOut + "T00:00:00.000Z", confirmationNo: row.confirmationNo || undefined, rooms: Array.from({ length: row.rooms }, () => ({ roomTypeId: row.roomTypeId, occupancy: row.occupancy, supplierCost: money(row.buyingPerNight).times(row.nights).toFixed(2), sellingPrice: money(row.sellingPerNight).times(row.nights).toFixed(2) })) })) };
+  return { date, branchId, customerId, notes, stays, reservation };
+}

@@ -1,14 +1,17 @@
 import { ReceiptOperations } from "../finance/receipt-operations";
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { SequenceService } from "../common/sequence.service";
 import { AuditService } from "../common/audit.service";
 import { AuthUser, assertCan } from "../auth/auth.types";
 import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere } from "../auth/record-scope";
-import { AccountingService } from "../finance/accounting.service";
+import { AccountingService, GL } from "../finance/accounting.service";
 import { assertHotelRoomLinks } from "./hotel-links";
 import { money, MoneyInput } from "../finance/money";
+import { submissionId } from "../common/submission-id";
+import { hotelInvoiceInput } from "./hotel-invoice-input";
 
 export type StayRoomInput = {
   id?: string;
@@ -63,6 +66,18 @@ export function nightsBetween(checkIn: Date, checkOut: Date) {
 
 export function datesOverlap(aIn: Date, aOut: Date, bIn: Date, bOut: Date) {
   return aIn < bOut && bIn < aOut;
+}
+
+// Room prices cover the whole stay. Preserve explicit segment suppliers,
+// using the booking supplier only for segments without their own supplier.
+function supplierCosts(segments: { supplierId?: string | null; rooms: { supplierCost?: MoneyInput }[] }[], fallback?: string | null) {
+  const amounts = new Map<string, Prisma.Decimal>();
+  for (const segment of segments) {
+    const key = segment.supplierId || fallback || "";
+    const cost = segment.rooms.reduce((sum, room) => sum.plus(money(room.supplierCost ?? 0)), new Prisma.Decimal(0));
+    if (cost.greaterThan(0)) amounts.set(key, (amounts.get(key) ?? new Prisma.Decimal(0)).plus(cost));
+  }
+  return [...amounts].sort(([a], [b]) => a.localeCompare(b));
 }
 
 @Injectable()
@@ -169,7 +184,49 @@ export class ReservationService {
     if (conflicts.length) throw new BadRequestException(conflicts[0]);
   }
 
-  async save(user: AuthUser, input: ReservationInput, ip?: string, transaction?: Prisma.TransactionClient, requestKey?: string): Promise<Awaited<ReturnType<ReservationService["get"]>>> {
+  async invoiceSubmission(user: AuthUser, key: unknown, db: Prisma.TransactionClient | PrismaService = this.prisma) {
+    assertCan(user, "hotel.booking");
+    const id = submissionId("hotel-invoice", [user.id], key);
+    const proof = await db.auditLog.findUnique({ where: { id } });
+    if (!proof || proof.userId !== user.id || proof.entity !== "hotelInvoice" || proof.entityId !== "hi_" + id.split(":")[1]) throw new NotFoundException("Hotel invoice submission not found");
+    const booking = await this.get(user, proof.entityId, db);
+    await assertPeopleLinks(db, user, booking);
+    await assertPeopleLinksInBranch(db, booking, booking.branchId);
+    return { id: booking.id, bookingNumber: booking.bookingNumber, cost: booking.cost, net: booking.net, paid: booking.paid, balance: booking.balance };
+  }
+
+  async createInvoice(user: AuthUser, raw: unknown, key: unknown, ip?: string) {
+    assertCan(user, "hotel.booking");
+    const input = hotelInvoiceInput(raw), branchId = input.branchId || user.defaultBranchId;
+    if (!branchId) throw new BadRequestException("Select an invoice branch");
+    assertBranch(user, branchId);
+    const id = submissionId("hotel-invoice", [user.id], key);
+    const bookingId = "hi_" + id.split(":")[1];
+    const fingerprint = createHash("sha256").update(JSON.stringify({ date: input.date, branchId, customerId: input.customerId, notes: input.notes, stays: input.stays })).digest("hex");
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 22))::text`;
+      const proof = await tx.auditLog.findUnique({ where: { id } });
+      if (proof) {
+        if ((proof.after as { fingerprint?: string } | null)?.fingerprint !== fingerprint) throw new ConflictException("Hotel invoice submission changed; review the saved invoice");
+        return this.invoiceSubmission(user, key, tx);
+      }
+      if (await tx.hotelBooking.findUnique({ where: { id: bookingId } }) || await tx.journalEntry.findFirst({ where: { module: "reservation", sourceId: bookingId } })) throw new ConflictException("Hotel invoice evidence requires review; do not post again");
+      await tx.$queryRaw`SELECT id FROM "Branch" WHERE id = ${branchId} FOR SHARE`;
+      const branch = await tx.branch.findUnique({ where: { id: branchId } });
+      if (!branch || branch.status !== "ACTIVE") throw new NotFoundException("Invoice branch unavailable");
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR SHARE`;
+      const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
+      if (!customer || customer.deletedAt) throw new NotFoundException("Invoice customer unavailable");
+      const hotels = [...new Set(input.stays.map(row => row.hotelId))].sort();
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Hotel" WHERE id IN (${Prisma.join(hotels)}) ORDER BY id FOR SHARE`);
+      if (await tx.hotel.count({ where: { id: { in: hotels }, deletedAt: null, status: "ACTIVE" } }) !== hotels.length) throw new NotFoundException("Invoice hotel unavailable");
+      const booking = await this.save(user, { ...input.reservation, branchId }, ip, tx, undefined, new Date(input.date + "T00:00:00.000Z"), bookingId);
+      await this.audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_HOTEL_INVOICE", entity: "hotelInvoice", entityId: booking.id, after: { fingerprint, date: input.date, stays: input.stays }, ipAddress: ip });
+      return this.invoiceSubmission(user, key, tx);
+    }, { maxWait: 10000, timeout: 30000 });
+  }
+
+  async save(user: AuthUser, input: ReservationInput, ip?: string, transaction?: Prisma.TransactionClient, requestKey?: string, postingDate?: Date, creationId?: string): Promise<Awaited<ReturnType<ReservationService["get"]>>> {
     if (!input.id && input.paid !== undefined && !money(input.paid).isZero()) {
       const result = await new ReceiptOperations(this.prisma, this.seq, this.audit, this.accounting).initial(user, { ...input }, requestKey, "hotelBookingId", input.paid,
         tx => this.save(user, { ...input, paid: 0, paymentMethod: undefined }, ip, tx));
@@ -182,8 +239,8 @@ export class ReservationService {
     if (paid.minus(tot.net).greaterThan("0.5")) throw new BadRequestException("Paid amount exceeds selling total.");
     if (tot.cost.isNegative() || tot.net.isNegative()) throw new BadRequestException("Financial totals cannot be negative.");
     const first = input.segments[0];
-    const checkIn = new Date(first.checkIn);
-    const checkOut = new Date(input.segments[input.segments.length - 1].checkOut);
+    const checkIn = new Date(Math.min(...input.segments.map(segment => new Date(segment.checkIn).getTime())));
+    const checkOut = new Date(Math.max(...input.segments.map(segment => new Date(segment.checkOut).getTime())));
     const nights = nightsBetween(checkIn, checkOut);
     if (nights <= 0) throw new BadRequestException("Invalid stay dates.");
 
@@ -245,6 +302,9 @@ export class ReservationService {
               (input.agentId || existing.agentId) !== existing.agentId) {
             throw new BadRequestException("Posted reservation amounts and parties cannot be changed.");
           }
+          const previousCosts = supplierCosts(existing.staySegments, existing.supplierId);
+          const nextCosts = supplierCosts(input.segments, input.supplierId || first.supplierId || existing.supplierId);
+          if (JSON.stringify(previousCosts) !== JSON.stringify(nextCosts)) throw new BadRequestException("Posted reservation supplier liabilities cannot be changed.");
           if (existing.cancelledAt) throw new BadRequestException("Reservation is cancelled.");
           await assertPeopleLinks(tx, user, input);
           for (const segment of input.segments) for (const room of segment.rooms) await assertPeopleLinks(tx, user, room);
@@ -287,6 +347,7 @@ export class ReservationService {
         const bookingNumber = await this.seq.next("htl-bk", "HTL", tx);
         const row = await tx.hotelBooking.create({
           data: {
+            id: creationId,
             bookingNumber,
             kind: input.kind || "RESERVATION",
             type: "DEFINITE",
@@ -322,18 +383,26 @@ export class ReservationService {
           customerId: input.customerId,
           branchId: input.branchId || user.defaultBranchId,
           memo: `Hotel ${row.bookingNumber}`,
+          date: postingDate,
           db: tx,
         });
-        await this.accounting.postCost({
-          userId: user.id,
-          module: "reservation",
-          sourceId: row.id,
-          amount: tot.cost,
-          supplierId: input.supplierId || first.supplierId,
-          branchId: input.branchId,
-          memo: `Hotel cost ${row.bookingNumber}`,
-          db: tx,
-        });
+        if (tot.cost.greaterThan(0)) {
+          const costs = supplierCosts(input.segments, input.supplierId || first.supplierId);
+          const ids = costs.map(([id]) => id).filter(Boolean);
+          if (ids.length) {
+            const suppliers = await tx.$queryRaw<{ id: string; status: string; deletedAt: Date | null }[]>(Prisma.sql`SELECT id, status, "deletedAt" FROM "Supplier" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
+            if (suppliers.length !== ids.length || suppliers.some(supplier => supplier.status !== "ACTIVE" || supplier.deletedAt)) throw new BadRequestException("Hotel suppliers must be active and available.");
+          }
+          const cogs = await this.accounting.accountByCode(GL.COGS, tx);
+          const ap = await this.accounting.accountByCode(GL.AP, tx);
+          // One COST source journal: separate postCost calls would deduplicate
+          // later suppliers and silently omit their liabilities.
+          await this.accounting.postJournal({
+            userId: user.id, module: "reservation", sourceId: row.id, kind: "COST",
+            date: postingDate || new Date(), branchId: row.branchId, memo: `Hotel cost ${row.bookingNumber}`, db: tx,
+            lines: [{ accountId: cogs.id, debit: tot.cost, credit: 0 }, ...costs.map(([supplierId, amount]) => ({ accountId: ap.id, debit: 0, credit: amount, partyType: "supplier", partyId: supplierId || undefined }))],
+          });
+        }
         await this.audit.log({ userId: user.id, action: "create", entity: "HotelBooking", entityId: row.id, after: row, ipAddress: ip, db: tx });
         return row.id;
       };

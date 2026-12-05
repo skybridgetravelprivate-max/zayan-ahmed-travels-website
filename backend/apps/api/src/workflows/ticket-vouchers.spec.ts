@@ -1,0 +1,44 @@
+import { storedFlightLegs } from "./flight-legs";
+import "reflect-metadata";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ticketVoucherInput, ticketVoucherId } from "./ticket-vouchers";
+
+const row = { ticketNumber: " TKT-1 ", customerId: "customer", supplierId: "supplier", fare: "0.10", tax: "0.20", cost: "0.10" };
+const valid = { date: "2035-01-02", tickets: [row] };
+test("ticket voucher preserves exact monetary inputs, distinct tickets and bounded actor-scoped identity", () => {
+  const input = ticketVoucherInput(valid);
+  assert.equal(input.tickets[0].body.ticketNumber, "TKT-1");
+  assert.equal(input.tickets[0].body.fare, "0.10");
+  assert.equal(input.tickets[0].body.tax, "0.20");
+  assert.equal(input.tickets[0].body.paidAmount, 0);
+  const id = ticketVoucherId("actor", "synthetic-key");
+  assert.ok(id.length + 3 <= 80);
+  assert.notEqual(id, ticketVoucherId("other", "synthetic-key"));
+});
+test("ticket voucher refuses partial payments, duplicate numbers, foreign row branches and unspecified inventory rules", () => {
+  for (const value of [null, { ...valid, date: "2035-02-30" }, { ...valid, tickets: [] }, { ...valid, tickets: [row, { ...row }] }, { ...valid, tickets: [{ ...row, paidAmount: "1" }] }, { ...valid, tickets: [{ ...row, paymentMethod: "CASH" }] }, { ...valid, tickets: [{ ...row, branchId: "foreign" }] }, { ...valid, tickets: [{ ...row, groupId: "group" }] }, { ...valid, tickets: [{ ...row, supplierId: undefined }] }, { ...valid, tickets: [{ ...row, fare: "1.001" }] }, { ...valid, tickets: [{ ...row, customerId: undefined }] }]) assert.throws(() => ticketVoucherInput(value));
+});
+
+
+test("ticket flight rows derive consistent UTC summaries and reject invalid times while allowing open-jaw itineraries", () => {
+  const flights = [
+    { flightNumber: "QR1", from: "ISB", to: "DOH", departureAt: "2035-01-02T09:00:00+05:00", arrivalAt: "2035-01-02T07:00:00Z" },
+    { flightNumber: "QR2", from: "DOH", to: "KUL", departureAt: "2035-01-02T08:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" },
+  ];
+  const result = ticketVoucherInput({ ...valid, tickets: [{ ...row, flights }] });
+  assert.equal(result.tickets[0].body.sector, "ISB-DOH-KUL");
+  assert.equal(result.tickets[0].body.departureAt, "2035-01-02T04:00:00.000Z");
+  assert.equal(result.tickets[0].flights.length, 2);
+  const openJaw = ticketVoucherInput({ ...valid, tickets: [{ ...row, flights: [flights[0], { ...flights[1], from: "JED" }] }] });
+  assert.equal(openJaw.tickets[0].body.sector, "ISB-DOH / JED-KUL");
+  for (const bad of [{ ...row, flights, arrivalAt: "2035-01-02T13:00:00Z" }, { ...row, flights: [{ ...flights[0], departureAt: "2035-01-02T09:00" }] }, { ...row, flights: [flights[0], { ...flights[1], departureAt: "2035-01-02T06:00:00Z" }] }]) assert.throws(() => ticketVoucherInput({ ...valid, tickets: [bad] }));
+});
+
+
+test("versioned stored itinerary fails closed while legacy summaries remain readable", () => {
+  assert.deepEqual(storedFlightLegs(null), []);
+  assert.deepEqual(storedFlightLegs("legacy route"), []);
+  assert.throws(() => storedFlightLegs({ version: 1 }));
+  assert.throws(() => storedFlightLegs({ version: 1, flights: [] }));
+});

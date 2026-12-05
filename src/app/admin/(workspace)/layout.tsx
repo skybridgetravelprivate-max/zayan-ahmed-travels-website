@@ -62,7 +62,11 @@ export default async function StaffWorkspaceLayout({
   const links = accountingModules(modules).map(({ key, title, group }) => ({ key, title, group }));
   if (user.isSuperAdmin) links.push({ key: "accounting-reports", title: "Reports", group: "Reports" });
   if (user.isSuperAdmin) links.push({ key: "journal-voucher", title: "New journal voucher", group: "Vouchers" }, { key: "cash-voucher", title: "New cash voucher", group: "Vouchers" });
+  if (user.isSuperAdmin) links.push({ key: "bank-voucher", title: "New bank voucher", group: "Vouchers" });
   if (user.isSuperAdmin) links.push({ key: "new-service-invoice", title: "New general / quick invoice", group: "Vouchers" });
+  if (user.isSuperAdmin || user.permissions.includes("ticket.create")) links.push({ key: "new-ticket-voucher", title: "New multi-ticket voucher", group: "Travel invoices" });
+  if (user.isSuperAdmin || user.permissions.includes("hotel.booking")) links.push({ key: "new-hotel-invoice", title: "New hotel invoice", group: "Travel invoices" });
+  if (user.isSuperAdmin || user.permissions.includes("umrah.create")) links.push({ key: "new-package-voucher", title: "New package voucher", group: "Packages" });
   links.push({ key: "communication-recovery", title: "Communication recovery", group: "Administration" });
   if (user.isSuperAdmin || user.permissions.includes("ticket.view")) {
     links.push({ key: "issued-ticket-invoices", title: "Issued ticket invoices", group: "Travel invoices" });

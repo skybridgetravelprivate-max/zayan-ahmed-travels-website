@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { postCashVoucher, postManualVoucher } from "./manual-vouchers";
+import { postBankVoucher, postCashVoucher, postManualVoucher } from "./manual-vouchers";
 import { AccountingService } from "./accounting.service";
 import { SequenceService } from "../common/sequence.service";
 import { AuditService } from "../common/audit.service";
+import { ReportsService } from "../reports/reports.service";
 import type { AuthUser } from "../auth/auth.types";
 
 test("PG17 manual vouchers serialize retries, preserve exact cents and roll back failed audit", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
@@ -60,6 +61,43 @@ test("PG17 manual vouchers serialize retries, preserve exact cents and roll back
       assert.equal((await postCashVoucher(db as never, accounting, audit, user, cashBody, cashKey)).id, cashResults[0].id);
       await assert.rejects(postCashVoucher(db as never, accounting, audit, user, cashBody, randomUUID()), { status: 400 });
     } finally { await db.chartOfAccount.update({ where: { id: cash.id }, data: { status: "ACTIVE" } }); }
+    const bank = await db.chartOfAccount.upsert({ where: { code: "1200" }, update: {}, create: { code: "1200", name: "Synthetic bank", type: "ASSET" } });
+    const bankKey = randomUUID(), bankBody = { ...cashBody, memo: "Synthetic bank payment and receipt" };
+    const bankResults = await Promise.all(Array.from({ length: 4 }, () => postBankVoucher(db as never, accounting, audit, user, bankBody, bankKey)));
+    assert.equal(new Set(bankResults.map(row => row.id)).size, 1);
+    const bankLines = bankResults[0].lines.filter(row => row.accountId === bank.id);
+    assert.deepEqual(bankLines.map(row => row.debit.toFixed(2)).sort(), ["0.00", "10.25"]);
+    assert.deepEqual(bankLines.map(row => row.credit.toFixed(2)).sort(), ["0.00", "10.25"]);
+    assert.ok(bankResults[0].lines.every(row => row.accountId !== cash.id));
+    await assert.rejects(postBankVoucher(db as never, accounting, audit, user, { ...bankBody, memo: "changed bank submission" }, bankKey), { status: 409 });
+    await db.chartOfAccount.update({ where: { id: bank.id }, data: { status: "INACTIVE" } });
+    try {
+      assert.equal((await postBankVoucher(db as never, accounting, audit, user, bankBody, bankKey)).id, bankResults[0].id);
+      await assert.rejects(postBankVoucher(db as never, accounting, audit, user, bankBody, randomUUID()), { status: 400 });
+    } finally { await db.chartOfAccount.update({ where: { id: bank.id }, data: { status: "ACTIVE" } }); }
+    const ledgerAccount = await db.chartOfAccount.create({ data: { code: "VL-" + tag, name: "Synthetic ledger window", type: "ASSET" } });
+    for (const [date, amount] of [["2035-01-01", "0.10"], ["2035-01-02", "0.20"], ["2035-01-03", "0.30"]]) {
+      await postManualVoucher(db as never, accounting, audit, user, { date, memo: "Synthetic ledger boundary", lines: [{ accountId: ledgerAccount.id, debit: amount, credit: "0" }, { accountId: b.id, debit: "0", credit: amount }] }, randomUUID());
+    }
+    await accounting.postJournal({ userId: user.id, date: new Date("2035-01-02T12:00:00Z"), memo: "Synthetic unposted draft", status: "DRAFT", lines: [{ accountId: ledgerAccount.id, debit: "0.90", credit: "0" }, { accountId: b.id, debit: "0", credit: "0.90" }] });
+    const reports = new ReportsService(db as never, accounting);
+    const ledger = await reports.run("account-ledger", { accountId: ledgerAccount.id, from: "2035-01-02", to: "2035-01-02" });
+    assert.equal(ledger.rows.length, 3);
+    assert.equal(ledger.rows[0].balance, "0.10");
+    assert.equal(ledger.rows[1].debit, "0.20");
+    assert.equal(ledger.rows[2].balance, "0.30");
+    assert.equal(ledger.totals.debit, "0.20");
+    assert.equal((await reports.run("account-ledger", { accountId: ledgerAccount.id, from: "2035-01-04", to: "2035-01-04" })).rows[0].balance, "0.60");
+    await assert.rejects(reports.run("account-ledger", {}), { status: 400 });
+    const head = await db.chartOfAccount.create({ data: { code: "VH-" + tag, name: "Synthetic account head", type: "ASSET", isPosting: false } });
+    await db.chartOfAccount.update({ where: { id: ledgerAccount.id }, data: { parentId: head.id } });
+    await accounting.postJournal({ userId: user.id, date: new Date("2035-01-02T23:59:59.999Z"), memo: "Synthetic last millisecond", lines: [{ accountId: ledgerAccount.id, debit: "0.05", credit: "0" }, { accountId: b.id, debit: "0", credit: "0.05" }] });
+    const period = await reports.run("period-trial-balance", { from: "2035-01-02", to: "2035-01-02" });
+    const movement = period.rows.find(row => String(row.account).startsWith(ledgerAccount.code));
+    assert.equal(movement?.openingBalance, "0.10"); assert.equal(movement?.debit, "0.25"); assert.equal(movement?.closingBalance, "0.35");
+    const headed = await reports.run("head-wise-trial-balance", { headId: head.id, to: "2035-01-02" });
+    assert.equal(headed.rows.length, 1); assert.equal(headed.rows[0].closingBalance, "0.35");
+    await assert.rejects(reports.run("period-trial-balance", { to: "2035-01-02" }), { status: 400 });
   } finally { await db.$disconnect(); }
 });
 

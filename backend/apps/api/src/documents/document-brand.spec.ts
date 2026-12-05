@@ -82,3 +82,21 @@ test("quotation PDF identifies its stored currency in included and excluded mode
     }
   }
 });
+
+
+test("ticket PDF includes versioned flights in both price modes and omits supplier costs", async () => {
+  const itinerary = { version: 1, flights: [{ flightNumber: "SYN-FLIGHT", from: "ISB", to: "DOH", departureAt: "2035-01-02T10:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" }] };
+  const user = { isSuperAdmin: true, permissions: ["ticket.view"], branchIds: [] } as unknown as AuthUser;
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [];
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: (value: string) => pdf.parseMode(value), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const db = { ticketSale: { findUnique: async () => ({ ticketNumber: "SYN-TICKET", sectors: itinerary, currency: "PKR", fare: "100.25", tax: "0.00", net: "100.25", paidAmount: "0.00", cost: "987654.32" }) } };
+    await new PdfController(db as never, renderer as never).ticketInvoice("ticket", mode, {} as never, { user } as never);
+    assert.ok(output.some(line => line.includes("SYN-FLIGHT | ISB -> DOH")));
+    assert.ok(output.includes("2035-01-02 10:00:00 UTC"));
+    assert.equal(output.some(line => line.includes("100.25")), mode === "INCLUDED");
+    assert.ok(output.every(line => !line.includes("987654.32")));
+  }
+});

@@ -174,3 +174,12 @@ test("financial entry preserves large cents and rejects unsupported precision", 
   assert.equal(canonicalMoney("000125.2"), "125.20");
   for (const input of ["1.001", "-0.01", "1e3", "10000000000000000.00"]) assert.throws(() => canonicalMoney(input));
 });
+
+
+test("shared accounting cents preserve large carries and signed display without floats", async () => {
+  const { moneyCents, formatMoneyCents } = await import("./accounting-money");
+  assert.equal(formatMoneyCents(moneyCents("900719925474099.99") + moneyCents("0.01")), "900719925474100.00");
+  assert.equal(formatMoneyCents(moneyCents("0.10") + moneyCents("0.20")), "0.30");
+  assert.equal(formatMoneyCents(-moneyCents("100.25")), "-100.25");
+  assert.throws(() => moneyCents("1.001"));
+});

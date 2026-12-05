@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { ReferenceInput } from "./ManagementWorkspace";
 
 type Report = { key: string; label: string; group: string };
-type Result = { rows: Record<string, unknown>[]; total: number; page: number; pageSize: number };
+type Result = { rows: Record<string, unknown>[]; total: number; page: number; pageSize: number; dateBasis?: string };
 const control = "rounded border border-line bg-white px-3 py-2";
 const dated = (key: string) => !["receivables", "receivables-summary"].includes(key);
+const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance"].includes(key);
 const cell = (value: unknown) => value === null || value === undefined ? "—" : ["string", "number", "boolean"].includes(typeof value) ? String(value) : "—";
 
 async function read(path: string) {
@@ -43,12 +45,27 @@ export function AccountingReports() {
     finally { setLoading(false); }
   }
 
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const chosenFrom = String(form.get("from") || ""), chosenTo = String(form.get("to") || "");
     if (!catalog.some(r => r.key === selected)) return;
-    if (dated(selected) && selected !== "trial-balance" && from && to && from > to) { setError("Start date must not follow end date."); return; }
+    if (["upcoming-flights", "nearby-transport", "period-trial-balance"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
+    if (dated(selected) && !cutoff(selected) && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
     const query = new URLSearchParams();
-    if (dated(selected)) { if (from && selected !== "trial-balance") query.set("from", from); if (to) query.set("to", to); }
+    if (selected === "head-wise-trial-balance") {
+      const headId = String(form.get("headId") || "");
+      if (!headId || !chosenTo) { setError("Select an account head and end date."); return; }
+      query.set("headId", headId);
+    }
+    if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(selected)) {
+      const field = selected === "account-ledger" ? "accountId" : "partyId";
+      const accountId = String(form.get(field) || "");
+      if (!accountId) { setError("Select a ledger account."); return; }
+      query.set(field, accountId);
+    }
+    if (dated(selected)) { if (chosenFrom && !cutoff(selected)) query.set("from", chosenFrom); if (chosenTo) query.set("to", chosenTo); }
+    setFrom(chosenFrom); setTo(chosenTo);
     void run(selected, query.toString());
   }
 
@@ -58,7 +75,10 @@ export function AccountingReports() {
     <header><h1>Reports</h1><p className="text-muted">Posted accounting and service reports across all branches. Super Admin access only.</p></header>
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => setSelected(e.target.value)} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
-      {dated(selected) && <>{selected !== "trial-balance" && <label className="grid gap-1">From<input type="date" className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : "To"}<input type="date" className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
+      {selected === "account-ledger" && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {["customer-ledger", "supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected === "customer-ledger" ? "Ledger customer" : "Ledger supplier", reference: selected === "customer-ledger" ? "customers" : "suppliers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {dated(selected) && <>{!cutoff(selected) && <label className="grid gap-1">From<input name="from" type="date" className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : selected === "head-wise-trial-balance" ? "Through date (UTC)" : "To"}<input name="to" type="date" className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
       <button className={control} disabled={loading || !selected}>Run report</button>
     </form>
     {!dated(selected) && <p>Receivables show the current outstanding position; date filters do not apply.</p>}
@@ -67,6 +87,7 @@ export function AccountingReports() {
     {result && applied && <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>{activeReport?.label || "Report"}</h2><a className={`${control} underline`} href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=csv`}>Export CSV</a></div>
       <p>{result.total} rows · Page {result.page} of {Math.max(1, Math.ceil(result.total / result.pageSize))}. Values use the report&apos;s existing accounting basis.</p>
+      {typeof result.dateBasis === "string" && <p>{result.dateBasis}</p>}
       {!result.rows.length ? <p>No records match this report.</p> : <div className="relative overflow-x-auto rounded border border-line bg-white"><table className="w-full text-left text-sm"><caption className="sr-only">{activeReport?.label || "Report results"}</caption><thead><tr>{columns.map(key => <th className="border-b border-line p-3" key={key}>{key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ")}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{columns.map(key => <td className="border-b border-line p-3" key={key}>{cell(row[key])}</td>)}</tr>)}</tbody></table></div>}
       <nav aria-label="Report pagination" className="flex gap-3"><button className={control} disabled={loading || result.page <= 1} onClick={() => void run(applied.key, applied.query, result.page - 1)}>Previous</button><button className={control} disabled={loading || result.page * result.pageSize >= result.total} onClick={() => void run(applied.key, applied.query, result.page + 1)}>Next</button></nav>
     </div>}

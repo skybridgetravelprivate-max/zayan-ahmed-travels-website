@@ -1,3 +1,5 @@
+import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
+import { issueTicket } from "./ticket-issuance";
 import { ReceiptOperations } from "../finance/receipt-operations";
 import { assertBaseCurrency } from "../finance/base-currency";
 import { GlobalFinanceGuard } from "../auth/global-finance.guard";
@@ -5,7 +7,7 @@ import { createHash } from "node:crypto";
 import { money } from "../finance/money";
 import { convertLeadToCustomer } from "../crm/convert-lead";
 import { convertQuotationToBooking } from "../crm/convert-quotation";
-import { BadRequestException, ConflictException, ForbiddenException, Body, Controller, Get, Headers, NotFoundException, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Body, Controller, Get, Header, Headers, NotFoundException, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { Request } from "express";
 import { PrismaService } from "../common/prisma.service";
@@ -116,6 +118,19 @@ export class WorkflowsController {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
+  @Post("ticket-vouchers")
+  @RequirePermission("ticket.create")
+  async ticketVoucher(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return postTicketVoucher(this.prisma, this.seq, this.accounting, this.audit, req.user, body, key);
+  }
+
+  @Get("ticket-vouchers/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.create")
+  async ticketVoucherRecovery(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return ticketVoucherSubmission(this.prisma, req.user, key);
+  }
+
   @Post("tickets")
   @RequirePermission("ticket.create")
   async sellTicket(
@@ -123,97 +138,7 @@ export class WorkflowsController {
     @Req() req: Request & { user: AuthUser },
     @Headers("idempotency-key") requestKey?: string,
   ) {
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      throw new BadRequestException("Expected a ticket object");
-    }
-    const paymentSubmission = { ...body };
-    const initialPaid = body.paidAmount;
-    const ticketNumber = typeof body.ticketNumber === "string" ? body.ticketNumber : undefined;
-    if (money(initialPaid ?? 0).isZero()) {
-      if (!ticketNumber?.trim()) {
-        throw new BadRequestException("Ticket number is required when issuing without an initial payment");
-      }
-      body = { ...body, ticketNumber: ticketNumber.trim() };
-    }
-    body = { ...body, paidAmount: 0 };
-    delete body.paymentMethod;
-    const allowed = new Set("ticketNumber customerId passengerId pnrId airlineId flightNumber sector departureAt arrivalAt fare tax commission discount net cost paidAmount cabin baggage currency exchangeRate agentId branchId supplierId groupId".split(" "));
-    if (Object.keys(body).some(key => !allowed.has(key) || (body[key] !== null && !["string", "number"].includes(typeof body[key])))) throw new BadRequestException("Unsupported ticket field");
-    for (const [key, value] of Object.entries(body)) {
-      if (typeof value === "string" && (value.length > 300 || (key.endsWith("Id") && !/^[A-Za-z0-9_-]{1,80}$/.test(value)))) throw new BadRequestException("Invalid ticket field");
-    }
-    const result = await new ReceiptOperations(this.prisma, this.seq, this.audit, this.accounting).initial(req.user, paymentSubmission, requestKey, "ticketSaleId", initialPaid, async tx => {
-      const currencyBasis = await assertBaseCurrency(tx, body);
-      assertBranch(req.user, body.branchId || req.user.defaultBranchId);
-      await assertPeopleLinks(tx, req.user, body);
-      await assertPeopleLinksInBranch(tx, body, body.branchId || req.user.defaultBranchId);
-      const fare = money(body.fare ?? 0);
-      const tax = money(body.tax ?? 0);
-      const discount = money(body.discount ?? 0);
-      const net = money(body.net ?? fare.plus(tax).minus(discount));
-      const cost = money(body.cost ?? 0);
-      const profit = net.minus(cost);
-      const ticket = await tx.ticketSale.create({
-        data: {
-          ...body,
-          ...currencyBasis,
-          fare,
-          tax,
-          discount,
-          net,
-          cost,
-          profit,
-          paidAmount: 0,
-          branchId: (body.branchId as string) || req.user.defaultBranchId,
-          paymentStatus: "UNPAID",
-          status: "ISSUED",
-        } as never,
-      }).catch((error: unknown) => {
-        if (ticketNumber && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-          throw new ConflictException("This ticket number has already been issued");
-        }
-        throw error;
-      });
-      const ar = await this.accounting.accountByCode("1300", tx);
-      const rev = await this.accounting.accountByCode("4200", tx);
-      const cogs = await this.accounting.accountByCode("5100", tx);
-      const ap = await this.accounting.accountByCode("2100", tx);
-      if (!net.isZero()) {
-        await this.accounting.postJournal({
-          db: tx,
-          date: new Date(),
-          memo: `Ticket ${ticket.ticketNumber ?? ticket.id}`,
-          branchId: ticket.branchId,
-          userId: req.user.id,
-          kind: "SALE",
-          module: "ticket",
-          sourceId: ticket.id,
-          lines: [
-            { accountId: ar.id, debit: net, credit: 0, partyType: "customer", partyId: ticket.customerId ?? undefined },
-            { accountId: rev.id, debit: 0, credit: net },
-          ],
-        });
-      }
-      if (!cost.isZero()) {
-        await this.accounting.postJournal({
-          db: tx,
-          date: new Date(),
-          memo: `Ticket cost ${ticket.id}`,
-          branchId: ticket.branchId,
-          userId: req.user.id,
-          kind: "COST",
-          module: "ticket",
-          sourceId: ticket.id,
-          lines: [
-            { accountId: cogs.id, debit: cost, credit: 0 },
-            { accountId: ap.id, debit: 0, credit: cost, partyType: "supplier", partyId: ticket.supplierId ?? undefined },
-          ],
-        });
-      }
-      await this.audit.log({ db: tx, userId: req.user.id, action: "CREATE", entity: "ticketSale", entityId: ticket.id });
-      return ticket;
-    });
-    return result;
+    return issueTicket(this.prisma, this.seq, this.audit, this.accounting, req.user, body, requestKey);
   }
 
   @Post("tickets/:id/refund")
