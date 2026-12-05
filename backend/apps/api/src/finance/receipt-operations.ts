@@ -89,7 +89,7 @@ export class ReceiptOperations {
       const row = await tx.serviceInvoice.findUnique({ where: { id } });
       if (!row) throw new NotFoundException("Service invoice not found");
       await assertBaseCurrency(tx, { currency: "PKR" });
-      return { id, customerId: row.customerId, branchId: row.branchId, net: row.net, paid: row.paid, module: "service", closed: row.status !== "POSTED",
+      return { id, customerId: row.customerId, branchId: row.branchId, net: row.net, paid: row.paid, module: row.kind === "VISA" ? "visa" : "service", closed: row.status !== "POSTED" || !["GENERAL", "VISA"].includes(row.kind),
         read: () => tx.serviceInvoice.findUniqueOrThrow({ where: { id } }),
         apply: (paid: Prisma.Decimal) => tx.serviceInvoice.update({ where: { id }, data: { paid } }) };
     }

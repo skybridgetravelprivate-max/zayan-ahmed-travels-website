@@ -302,7 +302,7 @@ export const MANAGEMENT: Record<string, ModuleSpec> = {
   "service-invoices": {
     title: "General invoices",
     group: "Finance",
-    fields: "invoiceNumber date customerId supplierId branchId status sellingPrice cost tax discount net paid notes journalId",
+    fields: "invoiceNumber kind date customerId supplierId branchId status sellingPrice cost tax discount net paid notes journalId",
     superOnly: true,
     create: false,
   },

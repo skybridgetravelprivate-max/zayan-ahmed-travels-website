@@ -65,13 +65,34 @@ export class FinanceController {
     return postServiceVoucher(this.prisma, this.seq, this.accounting, this.audit, req.user, body, key);
   }
 
+  @Post("visa-vouchers")
+  @RequirePermission("account.create")
+  visaVoucher(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return postServiceVoucher(this.prisma, this.seq, this.accounting, this.audit, req.user, body, key, "VISA");
+  }
+
+  @Get("visa-vouchers/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.create")
+  async visaVoucherSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    const id = submissionId("visa-voucher", [req.user.id], key).replace(":", "_");
+    const saved = await this.prisma.serviceInvoice.findUnique({ where: { id }, include: { lines: true } });
+    if (!saved || saved.kind !== "VISA") throw new NotFoundException("Visa invoice is not confirmed. Retry the original submission.");
+    return saved;
+  }
+
+  @Get("visa-vouchers")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  visaVoucherList(@Query() q: { page?: string }) { return this.invoiceList(q, "VISA"); }
+
   @Get("service-vouchers/submission/:key")
   @Header("Cache-Control", "private, no-store")
   @RequirePermission("account.create")
   async serviceVoucherSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
     const id = submissionId("service-voucher", [req.user.id], key).replace(":", "_");
     const saved = await this.prisma.serviceInvoice.findUnique({ where: { id }, include: { lines: true } });
-    if (!saved) throw new NotFoundException("Invoice is not confirmed. Retry the original submission.");
+    if (!saved || saved.kind !== "GENERAL") throw new NotFoundException("Invoice is not confirmed. Retry the original submission.");
     return saved;
   }
 
@@ -79,11 +100,15 @@ export class FinanceController {
   @Header("Cache-Control", "private, no-store")
   @RequirePermission("account.view")
   async serviceVoucherList(@Query() q: { page?: string }) {
+    return this.invoiceList(q, "GENERAL");
+  }
+
+  private async invoiceList(q: { page?: string }, kind: "GENERAL" | "VISA") {
     const page = Number(q.page || "1");
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Use a positive invoice page number");
     const [total, rows] = await this.prisma.$transaction([
-      this.prisma.serviceInvoice.count(),
-      this.prisma.serviceInvoice.findMany({ orderBy: [{ date: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 50, select: { id: true, invoiceNumber: true, date: true, status: true, net: true, cost: true, paid: true, customer: { select: { fullName: true } }, supplier: { select: { name: true } } } }),
+      this.prisma.serviceInvoice.count({ where: { kind } }),
+      this.prisma.serviceInvoice.findMany({ where: { kind }, orderBy: [{ date: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 50, select: { id: true, invoiceNumber: true, date: true, status: true, net: true, cost: true, paid: true, customer: { select: { fullName: true } }, supplier: { select: { name: true } } } }),
     ]);
     return { rows, total, page, pageSize: 50 };
   }
