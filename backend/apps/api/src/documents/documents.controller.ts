@@ -538,17 +538,22 @@ export class PdfController {
     if (!inv) return res.status(404).send("Not found");
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, inv.invoiceNumber, m, (doc) => {
-      doc.fontSize(16).text(`Service Invoice ${inv.invoiceNumber}`);
+      doc.fontSize(16).text(`${inv.kind === "VISA" ? "Visa" : "Service"} Invoice ${inv.invoiceNumber}`);
+      if (inv.kind === "VISA") doc.fontSize(10).text("Financial invoice only. This document does not issue or verify a visa.");
       this.pdf.writeKV(doc, [
         ["Document no.", inv.invoiceNumber],
         ["Date", inv.date.toDateString()],
         ["Customer", inv.customer?.fullName ?? "-"],
       ]);
-      inv.lines.forEach((l) =>
+      inv.lines.forEach((l) => {
+        if (inv.kind === "VISA" && l.visaDetails && typeof l.visaDetails === "object" && !Array.isArray(l.visaDetails)) {
+          const details = l.visaDetails as Record<string, unknown>;
+          this.pdf.writeKV(doc, Object.entries({ fullName: "Passenger", fatherName: "Father", phone: "Phone", passportNo: "Passport", country: "Country", visaType: "Visa type", visaNumber: "Recorded visa number", travelDate: "Travel date", exitDate: "Exit date" }).flatMap(([key, label]) => typeof details[key] === "string" && details[key] ? [[label, details[key] as string] as [string, string]] : []));
+        }
         doc.text(
           `${l.description}  x${l.qty}${m === "EXCLUDED" ? "" : `  @ ${l.unitPrice.toFixed(2)}  = ${l.amount.toFixed(2)}`}`,
-        ),
-      );
+        );
+      });
       this.pdf
         .customerLines(m, [
           { label: "Subtotal", value: inv.sellingPrice.toFixed(2) },

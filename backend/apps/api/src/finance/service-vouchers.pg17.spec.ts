@@ -9,6 +9,7 @@ import { ReceiptOperations } from "./receipt-operations";
 import { SequenceService } from "../common/sequence.service";
 import { AuditService } from "../common/audit.service";
 import type { AuthUser } from "../auth/auth.types";
+import { submissionId } from "../common/submission-id";
 
 test("PG17 service invoice buying, supplier ledger, receipt allocation and retries reconcile", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
   const target = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
@@ -17,7 +18,7 @@ test("PG17 service invoice buying, supplier ledger, receipt allocation and retri
   try {
     const [server] = await db.$queryRaw<{ version: number }[]>`SELECT current_setting('server_version_num')::int AS version`;
     assert.ok(server.version >= 170000 && server.version < 180000);
-    for (const [code, type] of [["1100", "ASSET"], ["1300", "ASSET"], ["2100", "LIABILITY"], ["4600", "REVENUE"], ["5100", "EXPENSE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, name: "Synthetic invoice account", type } });
+    for (const [code, type] of [["1100", "ASSET"], ["1300", "ASSET"], ["2100", "LIABILITY"], ["4500", "REVENUE"], ["4600", "REVENUE"], ["5100", "EXPENSE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, name: "Synthetic invoice account", type } });
     const tag = randomUUID();
     const branch = await db.branch.create({ data: { code: tag, name: "Synthetic invoice branch" } });
     const foreign = await db.branch.create({ data: { code: randomUUID(), name: "Synthetic foreign invoice branch" } });
@@ -65,6 +66,36 @@ test("PG17 service invoice buying, supplier ledger, receipt allocation and retri
     assert.equal(await db.serviceInvoice.count({ where: { customerId: customer.id } }), 1);
     const legacy = await db.serviceInvoice.create({ data: { invoiceNumber: randomUUID(), cost: "0.30", lines: { create: { description: "Historical unit cost unknown", qty: 3, unitPrice: "0.20", amount: "0.60" } } }, include: { lines: true } });
     assert.equal(legacy.supplierId, null); assert.equal(legacy.lines[0].unitCost, null);
+    assert.equal(legacy.kind, "GENERAL");
+    const visaBody = { ...body, lines: ["ONE", "TWO"].map(passportNo => ({ description: "Synthetic visa processing", qty: 1, unitPrice: "0.31", cost: "0.12", visaDetails: { fullName: "Synthetic passenger " + passportNo, passportNo, country: "Synthetic country" } })) };
+    const visaKey = randomUUID();
+    const savedVisas = await Promise.all(Array.from({ length: 4 }, () => postServiceVoucher(db as never, seq, accounting, audit, user, visaBody, visaKey, "VISA")));
+    const visa = savedVisas[0];
+    assert.equal(new Set(savedVisas.map(row => row.id)).size, 1);
+    assert.equal(visa.kind, "VISA"); assert.equal(visa.lines.length, 2);
+    assert.equal(visa.net.toFixed(2), "0.62"); assert.equal(visa.cost.toFixed(2), "0.24");
+    assert.equal((visa.lines[0].visaDetails as { passportNo: string }).passportNo, "ONE");
+    const visaJournals = await db.journalEntry.findMany({ where: { sourceId: visa.id }, include: { lines: { include: { account: true } } } });
+    assert.equal(visaJournals.length, 2);
+    assert.ok(visaJournals.every(row => row.module === "visa"));
+    assert.equal(visaJournals.flatMap(row => row.lines).find(line => line.account.code === "4500")?.credit.toFixed(2), "0.62");
+    assert.ok(!visaJournals.flatMap(row => row.lines).some(line => line.account.code === "4600"));
+    for (const row of visaJournals) assert.equal(row.lines.reduce((sum, line) => sum.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, { ...visaBody, notes: "Changed" }, visaKey, "VISA"), { status: 409 });
+    const visaReceipt = await receipts.create({ serviceInvoiceId: visa.id, amount: "0.62", method: "CASH" }, user, randomUUID());
+    await receipts.review(visaReceipt.id, true, user);
+    assert.equal((await db.serviceInvoice.findUniqueOrThrow({ where: { id: visa.id } })).paid.toFixed(2), "0.62");
+    const countBeforeFailure = await db.serviceInvoice.count();
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, failing, user, visaBody, randomUUID(), "VISA"), /Synthetic invoice audit failure/);
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, { ...visaBody, customerId: other.id }, randomUUID(), "VISA"), { status: 404 });
+    assert.equal(await db.serviceInvoice.count(), countBeforeFailure);
+    for (const kind of ["GENERAL", "VISA"] as const) {
+      const orphanKey = randomUUID(), module = kind === "VISA" ? "visa" : "service";
+      const orphanId = submissionId(`${module}-voucher`, [user.id], orphanKey).replace(":", "_");
+      await db.auditLog.create({ data: { id: orphanId, userId: user.id, action: "SUBMIT_SERVICE_INVOICE", entity: "serviceInvoice", entityId: orphanId, after: {} } });
+      await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, kind === "VISA" ? visaBody : body, orphanKey, kind), { status: 409 });
+      assert.equal(await db.serviceInvoice.findUnique({ where: { id: orphanId } }), null);
+    }
   } finally { await db.$disconnect(); }
 });
 
