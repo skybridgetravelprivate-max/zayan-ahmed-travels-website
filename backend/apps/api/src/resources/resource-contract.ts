@@ -232,7 +232,7 @@ export const MANAGEMENT: Record<string, ModuleSpec> = {
     title: "Transport bookings",
     group: "Transport",
     fields:
-      "bookingNumber customerId passengerId vehicleId driverId branchId pickup dropoff route tripDate tripTime paxCount status cost sellingPrice net paid",
+      "bookingNumber supplierId customerId passengerId vehicleId driverId branchId pickup dropoff route tripDate tripTime paxCount status cost sellingPrice net paid",
   },
   "transport-vouchers": {
     title: "Transport vouchers",

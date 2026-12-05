@@ -27,6 +27,7 @@ const owners: Record<
     parent: ["hotelBooking", "bookingId"],
   },
   transportBooking: { model: "transportBooking", permission: "transport" },
+  transportInvoice: { model: "transportInvoice", permission: "transport" },
   transportVoucher: {
     model: "transportVoucher",
     permission: "transport",

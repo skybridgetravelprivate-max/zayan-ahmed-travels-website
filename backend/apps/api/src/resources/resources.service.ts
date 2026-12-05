@@ -407,6 +407,7 @@ export class ResourcesService {
     const before = await this.delegate(resource).findUnique({ where: { id } });
     if (!before) throw new NotFoundException();
     await this.assertRowBranch(user, meta, before as Record<string, unknown>);
+    if (resource === "transport-bookings" && (before as { invoiceId?: string }).invoiceId) throw new ForbiddenException("Posted transport invoice rows cannot be changed through generic editing or deletion");
     if (
       resource === "hotel-bookings" &&
       (await this.prisma.journalEntry.findFirst({
@@ -520,6 +521,7 @@ export class ResourcesService {
     const before = await this.delegate(resource).findUnique({ where: { id } });
     if (!before) throw new NotFoundException();
     await this.assertRowBranch(user, meta, before as Record<string, unknown>);
+    if (resource === "transport-bookings" && (before as { invoiceId?: string }).invoiceId) throw new ForbiddenException("Posted transport invoice rows cannot be changed through generic editing or deletion");
     if (
       resource === "hotel-bookings" &&
       (await this.prisma.journalEntry.findFirst({
