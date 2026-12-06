@@ -1,0 +1,57 @@
+import "reflect-metadata";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { AccountingService } from "../finance/accounting.service";
+import { SequenceService } from "../common/sequence.service";
+import { AuditService } from "../common/audit.service";
+import { ReportsService } from "./reports.service";
+import { reportCsv } from "./csv";
+
+test("PG17 airline report reconciles ticket-linked exact income, costs, refunds and activity counts", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
+  const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
+  assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
+  const db = new PrismaClient({ datasourceUrl: url.toString() });
+  try {
+    const tag = randomUUID();
+    const user = await db.user.create({ data: { username: tag, email: tag + "@example.invalid", fullName: "Synthetic airline reporter", passwordHash: "invalid" } });
+    const account = (type: "ASSET" | "REVENUE" | "EXPENSE") => db.chartOfAccount.create({ data: { code: type + randomUUID(), name: "Synthetic airline " + type, type } });
+    const cash = await account("ASSET"), ar = await account("ASSET"), revenue = await account("REVENUE"), cost = await account("EXPENSE");
+    const a = await db.airline.create({ data: { code: "A-" + tag, name: "Synthetic Airline A" } }), b = await db.airline.create({ data: { code: "B-" + tag, name: "Synthetic Airline B" } });
+    const ticket = (airlineId?: string) => db.ticketSale.create({ data: { ticketNumber: randomUUID(), airlineId, net: "9999.99", cost: "7777.77" } });
+    const t1 = await ticket(a.id), t2 = await ticket(a.id), t3 = await ticket(b.id), receiptOnly = await ticket(a.id), unassigned = await ticket();
+    const audit = new AuditService(db as never), seq = new SequenceService(db as never), accounting = new AccountingService(db as never, seq, audit), reports = new ReportsService(db as never, accounting);
+    const post = (sourceId: string, date: string, debit: string, credit: string, amount: string, module = "ticket", status: "DRAFT" | "POSTED" = "POSTED") => accounting.postJournal({ userId: user.id, date: new Date(date), memo: "Synthetic airline activity", module, sourceId, status, lines: [{ accountId: debit, debit: amount, credit: "0" }, { accountId: credit, debit: "0", credit: amount }] });
+    await post(t1.id, "2096-12-31T23:59:59.999Z", cash.id, revenue.id, "66");
+    await post(t1.id, "2097-01-01T00:00:00Z", cash.id, revenue.id, "0.31");
+    await post(t1.id, "2097-01-02T12:00:00Z", cost.id, cash.id, "0.12");
+    const original = await post(t1.id, "2097-01-03T12:00:00Z", cash.id, revenue.id, "0.10");
+    await db.journalEntry.update({ where: { id: original.id }, data: { status: "REVERSED" } });
+    await post(t1.id, "2097-01-04T12:00:00Z", revenue.id, cash.id, "0.10");
+    await post(t2.id, "2097-01-15T12:00:00Z", cash.id, revenue.id, "0.20");
+    await post(t1.id, "2097-01-31T23:59:59.999Z", revenue.id, cash.id, "0.03");
+    await post(t3.id, "2097-01-31T23:59:59.999Z", cost.id, cash.id, "0.22");
+    await post(receiptOnly.id, "2097-01-20T12:00:00Z", cash.id, ar.id, "0.07");
+    await post(unassigned.id, "2097-01-20T12:00:00Z", cash.id, revenue.id, "0.01");
+    await post(t1.id, "2097-01-20T12:00:00Z", cash.id, revenue.id, "88", "service");
+    await post("missing-ticket", "2097-01-20T12:00:00Z", cash.id, revenue.id, "77");
+    await post(t1.id, "2097-01-20T12:00:00Z", cash.id, revenue.id, "44", "ticket", "DRAFT");
+    await post(t3.id, "2097-02-01T00:00:00Z", cash.id, revenue.id, "90071992547409.91");
+    await db.airline.update({ where: { id: a.id }, data: { status: "INACTIVE", deletedAt: new Date() } });
+    await db.chartOfAccount.update({ where: { id: revenue.id }, data: { status: "INACTIVE", deletedAt: new Date() } });
+    await db.ticketSale.update({ where: { id: t1.id }, data: { status: "REFUNDED" } });
+    const count = await db.journalEntry.count(), query = { from: "2097-01-01", to: "2097-01-31" };
+    const result = await reports.run("airline-ledger", query), first = result.rows.find(row => row.airlineCode === a.code), second = result.rows.find(row => row.airlineCode === b.code);
+    assert.equal(first?.ticketsWithActivity, "2"); assert.equal(first?.income, "0.48"); assert.equal(first?.expense, "0.12"); assert.equal(first?.netResult, "0.36");
+    assert.equal(second?.ticketsWithActivity, "1"); assert.equal(second?.income, "0.00"); assert.equal(second?.netResult, "-0.22");
+    assert.equal(result.rows.find(row => row.airline === "Unassigned airline")?.income, "0.01");
+    assert.equal(result.rows.length, 3);
+    const big = await reports.run("airline-ledger", { from: "2097-02-01", to: "2097-02-01" });
+    assert.equal(big.rows[0].income, "90071992547409.91");
+    assert.equal((await reports.run("airline-ledger", { from: "2097-03-01", to: "2097-03-31" })).rows.length, 0);
+    assert.match(reportCsv((await reports.run("airline-ledger", { ...query, format: "csv" })).rows), /-0.22/);
+    for (const bad of [{}, { from: "2097-01-01" }, { from: "2097-01-01", to: "2098-01-31" }, { from: "2097-02-30", to: "2097-03-31" }]) await assert.rejects(reports.run("airline-ledger", bad), { status: 400 });
+    assert.equal(await db.journalEntry.count(), count);
+  } finally { await db.$disconnect(); }
+});
