@@ -220,3 +220,12 @@ One additive migration creates the invoice parent, nullable supplier/group relat
 Local PostgreSQL17 tests passed concurrency (four equal submissions produce one invoice/two trips), exact balanced journals, separate supplier0.12/0.22 payables, correct revenue0.72, invoice/trip date distinction, branch privacy, capacity/audit rollback, per-trip receipt allocation and active-account retry semantics. The actual migration was tested with legacy default Data API grants and removes them. Synthetic browser saved TRI-2026-000002 with two trips (buy0.34/sell0.72), reopened it from history and opened the grouped PDF; no document overflow at1280px. These are synthetic acceptance checks, not production financial postings.
 
 Remaining transport parity: foreign currencies/ROE, flight rows, manual voucher/consultant/Shirka metadata, provider integration and full reference print/visual comparison. Group cancellation and aggregate receipt allocation are not introduced by this increment. Full system parity remains incomplete.
+
+
+### 2026-12-06 monthly profit/loss increment
+
+Added a dedicated monthly posted-ledger profit/loss report with complete UTC month selectors (1–24 months), per-account income/expense detail and separate monthly income, expense and net-result summaries, including zero-movement months. Credit-minus-debit revenue and debit-minus-credit expenses retain negative refunds and contra expenses. Archived accounts remain included under their current chart classification. Posted/reversed ledger entries, including any closing journals, are included as recorded; no fiscal closing policy or adjustment is inferred. No journal, migration, source invoice or receipt is written.
+
+The report uses one bounded grouped SQL query over ledger lines/accounts, exact Decimal arithmetic, existing global report authorization, pagination and safe CSV export. Summary/detail amounts are not added together into a misleading generic sale total. Month inputs are converted to full UTC calendar boundaries, including leap years.
+
+Focused PostgreSQL17 tests passed: first/last millisecond boundaries, prior/following-month and draft exclusion, originals marked REVERSED plus next-month offsets, negative revenue/expenses, archived account history, a zero-activity month, exact 90071992547409.91 amount, invalid/partial/overlong ranges, CSV and unchanged journal counts. Full reference visual/print equivalence and fiscal adjustments remain unverified.
