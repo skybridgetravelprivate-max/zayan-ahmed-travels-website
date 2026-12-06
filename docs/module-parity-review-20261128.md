@@ -229,3 +229,12 @@ Added a dedicated monthly posted-ledger profit/loss report with complete UTC mon
 The report uses one bounded grouped SQL query over ledger lines/accounts, exact Decimal arithmetic, existing global report authorization, pagination and safe CSV export. Summary/detail amounts are not added together into a misleading generic sale total. Month inputs are converted to full UTC calendar boundaries, including leap years.
 
 Focused PostgreSQL17 tests passed: first/last millisecond boundaries, prior/following-month and draft exclusion, originals marked REVERSED plus next-month offsets, negative revenue/expenses, archived account history, a zero-activity month, exact 90071992547409.91 amount, invalid/partial/overlong ranges, CSV and unchanged journal counts. Full reference visual/print equivalence and fiscal adjustments remain unverified.
+
+
+### 2026-12-06 airline ledger summary increment
+
+Added a read-only airline summary over actual posted/reversed ticket-linked revenue and expense journal lines, by UTC posting date (1–366 days). Current airline code/name and account classification identify each group; archived airlines/accounts and refunded tickets remain included through their recorded ledger activity. Counts are distinct tickets with income/expense activity, not flights, passengers, tickets issued, or receipts. Unassigned airlines are explicit. The report does not infer BSP/GDS/provider settlement, fare rules or unrecorded fees.
+
+One bounded grouped SQL query avoids per-ticket lookups and preserves exact Decimal income, expense and net result. Non-ticket module links, missing source tickets, drafts, zero-value lines and receipt-only asset movements do not become reported income/expense. Existing global report authorization, pagination and safe CSV apply. No migration or financial write is needed.
+
+PostgreSQL17 acceptance passed distinct-ticket counting across multiple journal lines, archived/refunded history, negative refunds/reversals, expense-only loss, unassigned airline bucket, posting-date endpoints, outside-window/draft/unrelated/orphan/receipt exclusion, exact90071992547409.91, CSV and unchanged journal counts. This is ledger attribution under current airline assignment; full reference visual/print equivalence and provider reconciliation remain unverified.
