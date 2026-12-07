@@ -58,6 +58,12 @@ export class ManagementService {
   }
   async options(user: AuthUser, resource: string, q = "") {
     if (q.length > 100) throw new BadRequestException("Invalid search");
+    if (["consultants", "shirka"].includes(resource)) {
+      if (!["ticket.create", "hotel.booking", "transport.create", "umrah.create", "account.create"].some(permission => can(user, permission))) throw new ForbiddenException();
+      const where = { status: "ACTIVE", deletedAt: null, ...(q ? { name: { contains: q, mode: "insensitive" as const } } : {}) };
+      const query = { where, select: { id: true, name: true }, take: 20, orderBy: { name: "asc" as const } };
+      return { data: resource === "consultants" ? await this.prisma.consultant.findMany(query) : await this.prisma.shirka.findMany(query) };
+    }
     if (resource === "branches") {
       const where = {
         ...(!user.isSuperAdmin ? { id: { in: branchIds(user) } } : {}),

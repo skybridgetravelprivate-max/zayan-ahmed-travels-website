@@ -1,3 +1,4 @@
+import { readInvoiceContext } from "../finance/invoice-context";
 import "reflect-metadata";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,13 +28,15 @@ test("PG17 package atomic retry, multi-supplier cost and scoped recovery", { ski
     const suppliers = await Promise.all([0, 1].map(i => db.supplier.create({ data: { name: `Synthetic package supplier ${i}` } })));
     const user = { id: staff.id, isSuperAdmin: false, permissions: ["umrah.create", "umrah.view"], branchIds: [branch.id], defaultBranchId: branch.id } as AuthUser;
     const seq = new SequenceService(db as never), audit = new AuditService(db as never), accounting = new AccountingService(db as never, seq, audit);
-    const body = { date: "2035-01-02", customerId: customer.id, components: [
+    const body = { context: { manualVoucherNo: "SYN-PACKAGE" }, date: "2035-01-02", customerId: customer.id, components: [
       { kind: "HOTEL", description: "Synthetic agreed stay", qty: 2, buying: "0.10", selling: "0.20", supplierId: suppliers[0].id },
       { kind: "TICKET", description: "Synthetic fare", qty: 1, buying: "0.30", selling: "0.60", supplierId: suppliers[1].id },
     ] };
     const key = randomUUID();
     const results = await Promise.all(Array.from({ length: 4 }, () => postPackageVoucher(db as never, seq, audit, accounting, user, body, key)));
-    const row = results[0]; assert.equal(new Set(results.map(r => r.id)).size, 1);
+    const row = results[0];
+    assert.equal((await db.invoiceContext.findUniqueOrThrow({ where: { kind_sourceId: { kind: "PACKAGE", sourceId: row.id } } })).manualVoucherNo, "SYN-PACKAGE");
+    assert.deepEqual(await readInvoiceContext(db as never, user, "PACKAGE", row.id), { manualVoucherNo: "SYN-PACKAGE", consultantName: null, shirkaName: null }); assert.equal(new Set(results.map(r => r.id)).size, 1);
     assert.equal(row.net.toFixed(2), "1.00"); assert.equal(row.cost.toFixed(2), "0.50"); assert.equal(row.profit.toFixed(2), "0.50"); assert.equal(row.paid.toFixed(2), "0.00");
     assert.equal("packageSubmissionHash" in row, false);
     assert.equal((await db.umrahBooking.findUniqueOrThrow({ where: { id: row.id } })).departureDate, null);

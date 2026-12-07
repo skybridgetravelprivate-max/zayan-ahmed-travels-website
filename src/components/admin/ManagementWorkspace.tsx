@@ -187,7 +187,7 @@ export function ReferenceInput({
     const timer = setTimeout(
       () =>
         request(
-          `${api}/${["branches", "users"].includes(field.reference || "") ? "options/" : ""}${field.reference}?q=${encodeURIComponent(query)}`,
+          `${api}/${["branches", "users", "consultants", "shirka"].includes(field.reference || "") ? "options/" : ""}${field.reference}?q=${encodeURIComponent(query)}`,
         )
           .then((data) => {
             if (active) {

@@ -1,3 +1,4 @@
+import { readInvoiceContext } from "../finance/invoice-context";
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -26,10 +27,12 @@ test("PG17 grouped transport posts once with separate suppliers, exact ledger an
     const vehicle = await db.vehicle.create({ data: { plateNumber: randomUUID(), type: "Synthetic van", capacity: 2 } });
     const audit = new AuditService(db as never), seq = new SequenceService(db as never), accounting = new AccountingService(db as never, seq, audit);
     const trip = { customerId: customer.id, supplierId: suppliers[0].id, vehicleId: vehicle.id, pickup: "Synthetic airport", dropoff: "Synthetic hotel", tripDate: "2035-01-02", tripTime: "23:59", paxCount: 2, cost: "0.12", sellingPrice: "0.31" };
-    const body = { date: "2035-01-01", trips: [trip, { ...trip, supplierId: suppliers[1].id, cost: "0.22", sellingPrice: "0.41" }] }, key = randomUUID();
+    const body = { context: { manualVoucherNo: "SYN-TRANSPORT" }, date: "2035-01-01", trips: [trip, { ...trip, supplierId: suppliers[1].id, cost: "0.22", sellingPrice: "0.41" }] }, key = randomUUID();
     const post = (body: unknown, key: string, operator = user, logger = audit) => postTransportInvoice(db as never, seq, accounting, logger, operator, body, key);
     const invoices = await Promise.all(Array.from({ length: 4 }, () => post(body, key)));
     const invoice = invoices[0];
+    assert.equal((await db.invoiceContext.findUniqueOrThrow({ where: { kind_sourceId: { kind: "TRANSPORT", sourceId: invoice.id } } })).manualVoucherNo, "SYN-TRANSPORT");
+    assert.deepEqual(await readInvoiceContext(db as never, user, "TRANSPORT", invoice.id), { manualVoucherNo: "SYN-TRANSPORT", consultantName: null, shirkaName: null });
     assert.equal(new Set(invoices.map(row => row.id)).size, 1); assert.equal(invoice.bookings.length, 2);
     assert.equal(await db.transportInvoice.count({ where: { createdById: user.id } }), 1);
     assert.equal(await db.transportVoucher.count({ where: { bookingId: { in: invoice.bookings.map(row => row.id) } } }), 2);

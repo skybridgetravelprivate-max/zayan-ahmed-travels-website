@@ -1,6 +1,8 @@
 /** The accounting workspace deliberately excludes unrelated CRM/HR/CMS tools.
  * This is presentation configuration, never an authorization policy. */
 const profile: Record<string, { title: string; group: string }> = {
+  consultants: { title: "Consultants", group: "Setup" },
+  shirka: { title: "Shirka companies", group: "Setup" },
   customers: { title: "Customer accounts", group: "Accounts" },
   passengers: { title: "Passengers", group: "Accounts" },
   suppliers: { title: "Supplier accounts", group: "Accounts" },

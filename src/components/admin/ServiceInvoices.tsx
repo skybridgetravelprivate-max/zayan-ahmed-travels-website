@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
+import { InvoiceContextFields } from "./InvoiceContextFields";
+import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
+import { invoiceContextPayload } from "@/lib/invoice-context";
 import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents as cents, formatMoneyCents as formatted } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
@@ -25,6 +28,7 @@ function ServiceInvoiceForm({ username, onNew, kind }: { username: string; onNew
   const serial = useRef(1), submitting = useRef(false);
   const [tax, setTax] = useState(""), [discount, setDiscount] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState("");
+  const [savedId, setSavedId] = useState("");
   const [history, setHistory] = useState<{ rows: Summary[]; total: number; page: number } | null>(null);
   const [historyError, setHistoryError] = useState("");
   const [receiptInvoice, setReceiptInvoice] = useState<Summary | null>(null);
@@ -60,7 +64,7 @@ function ServiceInvoiceForm({ username, onNew, kind }: { username: string; onNew
       if (!response.ok) throw new Error("Invoice is unconfirmed. Retry its original details before starting another invoice.");
       const result = await response.json();
       if (typeof result.invoiceNumber !== "string") throw new Error("Invoice confirmation is unavailable.");
-      setSaved(result.invoiceNumber); clearReceiptRetry(localStorage, scope); await load();
+      setSaved(result.invoiceNumber); setSavedId(typeof result.id === "string" ? result.id : ""); clearReceiptRetry(localStorage, scope); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Invoice recovery is unavailable."); } finally { setBusy(false); }
   }
 
@@ -71,14 +75,14 @@ function ServiceInvoiceForm({ username, onNew, kind }: { username: string; onNew
     if (form.get("review") !== "yes") return;
     submitting.current = true; setBusy(true); setError("");
     try {
-      const payload = { date: String(form.get("date")), branchId: String(form.get("branchId") || "") || undefined, customerId: String(form.get("customerId") || ""), supplierId: String(form.get("supplierId") || "") || undefined, notes: String(form.get("notes") || ""), tax: canonicalMoney(tax || "0"), discount: canonicalMoney(discount || "0"), lines: lines.map(line => ({ description: line.description, qty: Number(line.qty), unitPrice: canonicalMoney(line.sell), cost: canonicalMoney(line.buy), ...(visa ? { visaDetails: line.visaDetails || {} } : {}) })) };
+      const payload = { context: invoiceContextPayload(form), date: String(form.get("date")), branchId: String(form.get("branchId") || "") || undefined, customerId: String(form.get("customerId") || ""), supplierId: String(form.get("supplierId") || "") || undefined, notes: String(form.get("notes") || ""), tax: canonicalMoney(tax || "0"), discount: canonicalMoney(discount || "0"), lines: lines.map(line => ({ description: line.description, qty: Number(line.qty), unitPrice: canonicalMoney(line.sell), cost: canonicalMoney(line.buy), ...(visa ? { visaDetails: line.visaDetails || {} } : {}) })) };
       const key = await receiptRetryKey(localStorage, scope, payload);
       const response = await fetch(`/api/v1/finance/${endpoint}`, { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
       if ([400, 404].includes(response.status)) { clearReceiptRetry(localStorage, scope); throw new Error("Invoice was rejected without posting. Check the billing branch, active supplier, quantities and amounts."); }
       if (!response.ok) throw new Error("Invoice was not confirmed. Preserve its original details and check saved submission before retrying.");
       const result = await response.json();
       if (typeof result.invoiceNumber !== "string") throw new Error("Invoice confirmation is unavailable. Check saved submission.");
-      setSaved(result.invoiceNumber); clearReceiptRetry(localStorage, scope); await load();
+      setSaved(result.invoiceNumber); setSavedId(typeof result.id === "string" ? result.id : ""); clearReceiptRetry(localStorage, scope); await load();
     } catch (e) { setError(e instanceof Error && /receipt/i.test(e.message) ? "A prior invoice is unconfirmed. Retry its original details or check saved submission." : e instanceof Error ? e.message : "Invoice was not confirmed."); }
     finally { submitting.current = false; setBusy(false); }
   }
@@ -87,7 +91,7 @@ function ServiceInvoiceForm({ username, onNew, kind }: { username: string; onNew
     {error && <p role="alert">{error}</p>}
     <button type="button" className={button} disabled={busy || !!saved} onClick={() => void confirmSaved()}>Check saved submission</button>
     {saved && <div><p role="status">Invoice confirmed: {saved}.</p><button type="button" className={button} onClick={onNew}>Start another invoice</button></div>}
-    <form onSubmit={submit}><fieldset className="space-y-4" disabled={busy || !!saved}><legend className="sr-only">Invoice details</legend>
+    <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={kind} sourceId={savedId} />}<fieldset className="space-y-4" disabled={busy || !!saved}><legend className="sr-only">Invoice details</legend>
       <div className="grid gap-3 sm:grid-cols-3"><label>Date (UTC)<input className={control} name="date" type="date" required /></label><ReferenceInput field={{ name: "branchId", label: "Branch (default if blank)", type: "String", reference: "branches", required: false, nullable: true }} value="" disabled={busy || !!saved} /><ReferenceInput field={{ name: "customerId", label: "Billing customer", type: "String", reference: "customers", required: true, nullable: false }} value="" disabled={busy || !!saved} /><ReferenceInput field={{ name: "supplierId", label: "Supplier account", type: "String", reference: "suppliers", required: buy > BigInt(0), nullable: true }} value="" disabled={busy || !!saved} /></div>
       {lines.map((line, index) => <fieldset key={line.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-4"><legend>{visa ? "Passenger" : "Service line"} {index + 1}</legend>{visa && Object.entries(visaFields).map(([field, label]) => <label key={field}>{label}<input className={control} type={field.endsWith("Date") ? "date" : "text"} maxLength={200} required={["fullName", "passportNo", "country"].includes(field)} value={line.visaDetails?.[field] || ""} onChange={e => setLines(prior => prior.map(row => row.id === line.id ? { ...row, visaDetails: { ...row.visaDetails, [field]: e.target.value } } : row))} /></label>)}<label>Description<input className={control} maxLength={2000} value={line.description} onChange={e => change(line.id, "description", e.target.value)} required /></label><label>Quantity<input readOnly={visa} className={control} inputMode="numeric" value={line.qty} onChange={e => change(line.id, "qty", e.target.value)} required /></label><label>Unit buying<input className={control} inputMode="decimal" value={line.buy} onChange={e => change(line.id, "buy", e.target.value)} required /></label><label>Unit selling<input className={control} inputMode="decimal" value={line.sell} onChange={e => change(line.id, "sell", e.target.value)} required /></label><button className={button} type="button" disabled={lines.length <= 1} onClick={() => setLines(prior => prior.filter(row => row.id !== line.id))}>Remove service line {index + 1}</button></fieldset>)}
       <button className={button} type="button" disabled={lines.length >= (visa ? 50 : 500)} onClick={() => setLines(prior => [...prior, { id: serial.current++, description: "", qty: "1", sell: "", buy: "" }])}>{visa ? "Add passenger" : "Add service line"}</button>

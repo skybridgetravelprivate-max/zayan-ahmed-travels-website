@@ -10,6 +10,7 @@ import { assertBranch, assertPeopleLinksInBranch } from "../auth/record-scope";
 import { assertBaseCurrency } from "../finance/base-currency";
 import { submissionId } from "../common/submission-id";
 import { money } from "../finance/money";
+import { invoiceContextInput, writeInvoiceContext } from "../finance/invoice-context";
 
 function object(raw: unknown, allowed: string[]) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => !allowed.includes(k))) throw new BadRequestException("Invalid transport invoice fields");
@@ -30,7 +31,7 @@ function day(raw: unknown) {
   return raw;
 }
 export function transportInvoiceInput(raw: unknown) {
-  const input = object(raw, ["date", "branchId", "notes", "trips"]);
+  const input = object(raw, ["date", "branchId", "notes", "trips", "context"]);
   const date = day(input.date), branchId = reference(input.branchId), notes = text(input.notes, false, 2000);
   if (!Array.isArray(input.trips) || !input.trips.length || input.trips.length > 25) throw new BadRequestException("Use 1–25 transport rows");
   const trips = input.trips.map(raw => {
@@ -44,7 +45,7 @@ export function transportInvoiceInput(raw: unknown) {
     if (typeof row.paxCount !== "number" || !Number.isSafeInteger(row.paxCount) || row.paxCount < 1 || row.paxCount > 2147483647) throw new BadRequestException("Use a positive whole passenger count");
     return { customerId, supplierId, vehicleId, driverId, pickup: text(row.pickup, true), dropoff: text(row.dropoff, true), route: text(row.route), tripDate: `${tripDay}T${tripTime}:00.000Z`, tripTime, paxCount: row.paxCount, cost: cost.toFixed(2), sellingPrice: sellingPrice.toFixed(2) };
   });
-  return { date, branchId, notes, trips };
+  return { date, branchId, notes, trips, context: invoiceContextInput(input.context) };
 }
 export const transportInvoiceId = (userId: string, key: unknown) => "tri_" + submissionId("transport-invoice", [userId], key).split(":")[1];
 const projection = { id: true, invoiceNumber: true, date: true, notes: true, branchId: true, bookings: { orderBy: { id: "asc" as const } } } satisfies Prisma.TransportInvoiceSelect;
@@ -82,6 +83,7 @@ export async function postTransportInvoice(db: PrismaService, seq: SequenceServi
       if (await tx.supplier.count({ where: { id: { in: supplierIds }, status: "ACTIVE", deletedAt: null } }) !== supplierIds.length) throw new NotFoundException("Transport supplier unavailable");
     }
     await tx.transportInvoice.create({ data: { id, invoiceNumber: await seq.next("transport-invoice", "TRI", tx), date: new Date(input.date), branchId, createdById: user.id, fingerprint, notes: input.notes } });
+    await writeInvoiceContext(tx, user, "TRANSPORT", id, branchId, input.context);
     for (const [index, row] of input.trips.entries()) {
       await assertPeopleLinksInBranch(tx, row, branchId);
       let vehicleType: string | undefined, driverName: string | undefined, driverContact: string | undefined;

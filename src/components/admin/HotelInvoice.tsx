@@ -3,6 +3,9 @@
 import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
+import { InvoiceContextFields } from "./InvoiceContextFields";
+import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
+import { invoiceContextPayload } from "@/lib/invoice-context";
 import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
@@ -62,7 +65,7 @@ function HotelForm({ username, fresh }: { username: string; fresh: () => void })
     pending.current = true; setBusy(true); setError("");
     try {
       const text = (name: string) => String(data.get(name) || "");
-      const payload = { date: text("date"), branchId: text("branchId") || undefined, customerId: text("customerId"), notes: text("notes"), stays: rows.map(row => ({ hotelId: text(`hotel_${row.id}`), supplierId: text(`supplier_${row.id}`) || undefined, roomTypeId: text(`roomType_${row.id}`) || undefined, checkIn: text(`checkin_${row.id}`), nights: Number(row.nights), rooms: Number(row.rooms), occupancy: Number(text(`occupancy_${row.id}`)), buyingPerNight: canonicalMoney(row.buying), sellingPerNight: canonicalMoney(row.selling), confirmationNo: text(`confirmation_${row.id}`) || undefined })) };
+      const payload = { context: invoiceContextPayload(data), date: text("date"), branchId: text("branchId") || undefined, customerId: text("customerId"), notes: text("notes"), stays: rows.map(row => ({ hotelId: text(`hotel_${row.id}`), supplierId: text(`supplier_${row.id}`) || undefined, roomTypeId: text(`roomType_${row.id}`) || undefined, checkIn: text(`checkin_${row.id}`), nights: Number(row.nights), rooms: Number(row.rooms), occupancy: Number(text(`occupancy_${row.id}`)), buyingPerNight: canonicalMoney(row.buying), sellingPerNight: canonicalMoney(row.selling), confirmationNo: text(`confirmation_${row.id}`) || undefined, mealPlan: text(`meal_${row.id}`) || undefined, roomView: text(`view_${row.id}`) || undefined, adultsPerRoom: text(`adults_${row.id}`) === "" ? undefined : Number(text(`adults_${row.id}`)), childrenPerRoom: text(`children_${row.id}`) === "" ? undefined : Number(text(`children_${row.id}`)), cancellationDeadline: text(`deadline_${row.id}`) ? text(`deadline_${row.id}`) + ":00.000Z" : undefined })) };
       const key = await receiptRetryKey(localStorage, scope, payload);
       const response = await fetch("/api/v1/hotel-reservations/invoices", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(35000) });
       if ([400, 404].includes(response.status)) { clearReceiptRetry(localStorage, scope); throw new Error("Invoice rejected without saving. Check dates, hotel/room links, suppliers, branch and amounts."); }
@@ -75,13 +78,17 @@ function HotelForm({ username, fresh }: { username: string; fresh: () => void })
     {error && <p role="alert">{error}</p>}{savedKey === "!unavailable" && <p role="alert">Submission recovery is unavailable. Review hotel history before posting.</p>}
     {!saved && <button type="button" className={button} disabled={busy || blocked} onClick={() => void recover()}>Check saved submission</button>}
     {saved && <div className="space-y-3 rounded border border-line bg-white p-4"><p role="status">Hotel invoice {saved.bookingNumber} confirmed.</p><Link className="mr-4 underline" href={`/admin/manage/hotel-bookings?record=${encodeURIComponent(saved.id)}`}>Review saved hotel invoice</Link><button type="button" className={button} onClick={fresh}>Start another invoice</button></div>}
-    <form onSubmit={submit}><fieldset disabled={busy || !!saved || blocked} className="space-y-4"><legend className="sr-only">Hotel invoice details</legend>
+    <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"HOTEL"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved || blocked} className="space-y-4"><legend className="sr-only">Hotel invoice details</legend>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"><label>Entry date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={reference("customerId", "Customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={reference("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
       {rows.map((row, i) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3"><legend>Hotel {i + 1}</legend>
         <ReferenceInput field={reference(`hotel_${row.id}`, `Hotel for row ${i + 1}`, "hotels", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={reference(`supplier_${row.id}`, `Supplier for row ${i + 1}`, "suppliers", requiresSupplier(row.buying))} value="" disabled={busy || !!saved} /><ReferenceInput field={reference(`roomType_${row.id}`, `Room type for row ${i + 1}`, "hotel-rooms")} value="" disabled={busy || !!saved} />
         <label>Check-in (UTC)<input name={`checkin_${row.id}`} type="date" className={control} required value={row.checkIn} onChange={e => change(row.id, "checkIn", e.target.value)} /></label><label>Check-out (UTC)<input type="date" className={control} readOnly value={checkOut(row)} /></label>
         <label>Nights<input className={control} type="number" min={1} max={366} step={1} required value={row.nights} onChange={e => change(row.id, "nights", e.target.value)} /></label><label>Rooms<input className={control} type="number" min={1} max={20} step={1} required value={row.rooms} onChange={e => change(row.id, "rooms", e.target.value)} /></label>
         <label>Occupancy per room<input name={`occupancy_${row.id}`} className={control} type="number" min={1} max={20} step={1} required defaultValue="2" /></label><label>Confirmation number<input name={`confirmation_${row.id}`} className={control} maxLength={100} /></label>
+        <label>Meal plan<input name={`meal_${row.id}`} className={control} maxLength={100} /></label><label>Room view<input name={`view_${row.id}`} className={control} maxLength={100} /></label>
+        <label>Adults per room (optional)<input name={`adults_${row.id}`} className={control} type="number" min={0} max={20} step={1} /></label><label>Children per room (optional)<input name={`children_${row.id}`} className={control} type="number" min={0} max={20} step={1} /></label>
+        <p className="text-sm text-muted sm:col-span-2 xl:col-span-3">Complete both guest counts if known. Their total must fit the occupancy per room.</p>
+        <label>Stated cancellation deadline (UTC)<input name={`deadline_${row.id}`} className={control} type="datetime-local" step={60} /></label>
         <label>Buying per room per night (PKR)<input className={control} inputMode="decimal" required value={row.buying} onChange={e => change(row.id, "buying", e.target.value)} /></label><label>Selling per room per night (PKR)<input className={control} inputMode="decimal" required value={row.selling} onChange={e => change(row.id, "selling", e.target.value)} /></label>
         <button type="button" className={button} disabled={rows.length === 1} onClick={() => setRows(old => old.filter(item => item.id !== row.id))}>Remove hotel {i + 1}</button>
       </fieldset>)}

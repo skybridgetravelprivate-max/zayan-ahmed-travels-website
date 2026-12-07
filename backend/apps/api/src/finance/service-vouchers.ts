@@ -9,13 +9,14 @@ import type { AccountingService } from "./accounting.service";
 import { assertBaseCurrency } from "./base-currency";
 import { invoiceLines, sumMoney } from "./invoice-lines";
 import { money } from "./money";
+import { invoiceContextInput, writeInvoiceContext } from "./invoice-context";
 import type { SequenceService } from "../common/sequence.service";
 
 export type InvoiceKind = "GENERAL" | "VISA";
 export function serviceVoucherInput(body: unknown, kind: InvoiceKind = "GENERAL") {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new BadRequestException("Expected an invoice");
   const input = body as Record<string, unknown>;
-  if (Object.keys(input).some(k => !["date", "branchId", "customerId", "supplierId", "notes", "tax", "discount", "lines"].includes(k))) throw new BadRequestException("Unsupported invoice field");
+  if (Object.keys(input).some(k => !["date", "branchId", "customerId", "supplierId", "notes", "tax", "discount", "lines", "context"].includes(k))) throw new BadRequestException("Unsupported invoice field");
   const reference = (value: unknown, required = false) => {
     if (!required && (value === undefined || value === null || value === "")) return undefined;
     if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) throw new BadRequestException("Select a valid invoice account");
@@ -48,7 +49,7 @@ export function serviceVoucherInput(body: unknown, kind: InvoiceKind = "GENERAL"
   const net = money(sellingPrice.plus(tax).minus(discount));
   const supplierId = reference(input.supplierId, cost.greaterThan(0));
   if (kind === "VISA" && (tax.greaterThan(0) || discount.greaterThan(0))) throw new BadRequestException("Enter final visa buying and selling rates without tax or discount adjustments");
-  return { date: input.date, branchId: reference(input.branchId), customerId: reference(input.customerId, true)!, supplierId, notes: typeof input.notes === "string" ? input.notes.trim() : "", tax, discount, net, cost, sellingPrice, lines, ...(visaDetails ? { visaDetails } : {}) };
+  return { date: input.date, branchId: reference(input.branchId), customerId: reference(input.customerId, true)!, supplierId, notes: typeof input.notes === "string" ? input.notes.trim() : "", tax, discount, net, cost, sellingPrice, lines, ...(visaDetails ? { visaDetails } : {}), context: invoiceContextInput(input.context) };
 }
 
 export async function postServiceVoucher(db: PrismaService, seq: SequenceService, accounting: AccountingService, audit: AuditService, user: AuthUser, body: unknown, key: unknown, kind: InvoiceKind = "GENERAL") {
@@ -88,6 +89,7 @@ export async function postServiceVoucher(db: PrismaService, seq: SequenceService
     }
     const date = new Date(input.date);
     const invoice = await tx.serviceInvoice.create({ data: { id, kind, invoiceNumber: await seq.next(kind === "VISA" ? "visa-inv" : "inv", kind === "VISA" ? "VSI" : "INV", tx), date, customerId: input.customerId, supplierId: input.supplierId, branchId, status: "POSTED", notes: input.notes, tax: input.tax, discount: input.discount, cost: input.cost, sellingPrice: input.sellingPrice, net: input.net, lines: { create: input.lines.map((line, index) => ({ serviceId: line.serviceId, description: line.description, qty: line.qty, unitPrice: line.unitPrice, unitCost: line.cost.div(line.qty), amount: line.amount, ...(input.visaDetails ? { visaDetails: input.visaDetails[index] } : {}) })) } }, include: { lines: true } });
+    await writeInvoiceContext(tx, user, kind, invoice.id, branchId, input.context);
     const sale = await accounting.postSale({ db: tx, userId: user.id, module, sourceId: invoice.id, amount: input.net, customerId: input.customerId, branchId, date, memo: `${kind === "VISA" ? "Visa" : "Service"} invoice ${invoice.invoiceNumber}` });
     await accounting.postCost({ db: tx, userId: user.id, module, sourceId: invoice.id, amount: input.cost, supplierId: input.supplierId, branchId, date, memo: `${kind === "VISA" ? "Visa" : "Service"} cost ${invoice.invoiceNumber}` });
     const result = await tx.serviceInvoice.update({ where: { id }, data: { journalId: sale?.id }, include: { lines: true } });

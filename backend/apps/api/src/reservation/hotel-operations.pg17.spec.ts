@@ -1,3 +1,4 @@
+import { readInvoiceContext } from "../finance/invoice-context";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -25,18 +26,24 @@ test("PG17 hotel room operations preserve scope, state, capacity and occupancy",
   await t.test("hotel invoice retries create one multi-row booking with exact nightly totals",async()=>{
    for(const [code,type] of [["1300","ASSET"],["2100","LIABILITY"],["4300","REVENUE"],["5100","EXPENSE"]] as const) await db.chartOfAccount.upsert({where:{code},update:{},create:{code,name:`Synthetic hotel ${code}`,type}});
    const suppliers=await Promise.all([1,2].map(i=>db.supplier.create({data:{name:`Synthetic nightly supplier ${i}`}})));
-   const input={date:"2044-02-27",branchId:branch.id,customerId:customer.id,stays:suppliers.map((supplier,i)=>({hotelId:hotel.id,supplierId:supplier.id,checkIn:i?"2044-02-20":"2044-02-28",nights:2,rooms:i?1:2,occupancy:2,buyingPerNight:i?"0.20":"0.10",sellingPerNight:"0.30"}))};
+   const input={context:{manualVoucherNo:"SYN-HOTEL"},date:"2044-02-27",branchId:branch.id,customerId:customer.id,stays:suppliers.map((supplier,i)=>({hotelId:hotel.id,supplierId:supplier.id,checkIn:i?"2044-02-20":"2044-02-28",nights:2,rooms:i?1:2,occupancy:2,buyingPerNight:i?"0.20":"0.10",sellingPerNight:"0.30",mealPlan:i?"Room only":"Breakfast",roomView:"City",adultsPerRoom:1,childrenPerRoom:1,cancellationDeadline:"2044-02-19T14:30:00.000Z"}))};
    const key=randomUUID(),before=await db.hotelBooking.count();
    const results=await Promise.all(Array.from({length:4},()=>svc.createInvoice(actor,input,key)));
    assert.equal(new Set(results.map(row=>row.id)).size,1);assert.equal(await db.hotelBooking.count(),before+1);
+   assert.equal((await db.invoiceContext.findUniqueOrThrow({where:{kind_sourceId:{kind:"HOTEL",sourceId:results[0].id}}})).manualVoucherNo,"SYN-HOTEL");
+    assert.deepEqual(await readInvoiceContext(db as never, actor, "HOTEL", results[0].id), { manualVoucherNo: "SYN-HOTEL", consultantName: null, shirkaName: null });
    assert.equal(results[0].cost.toFixed(2),"0.80");assert.equal(results[0].net.toFixed(2),"1.80");assert.equal(results[0].paid.toFixed(2),"0.00");
    const booking=await svc.get(actor,results[0].id);assert.equal(booking.staySegments.length,2);assert.equal(booking.staySegments.flatMap(segment=>segment.rooms).length,3);
    assert.equal(booking.checkIn.toISOString(),"2044-02-20T00:00:00.000Z");assert.equal(booking.checkOut.toISOString(),"2044-03-01T00:00:00.000Z");
+   assert.deepEqual(booking.staySegments.map(segment=>segment.mealPlan).sort(),["Breakfast","Room only"]);
+   assert.ok(booking.staySegments.every(segment=>segment.roomView==="City" && segment.adultsPerRoom===1 && segment.childrenPerRoom===1 && segment.cancellationDeadline?.toISOString()==="2044-02-19T14:30:00.000Z"));
+   await assert.rejects(svc.save(actor,{...input,id:booking.id,segments:booking.staySegments.map(segment=>({...segment,cancellationDeadline:segment.cancellationDeadline?.toISOString(),checkIn:segment.checkIn.toISOString(),checkOut:segment.checkOut.toISOString()}))} as never),/Invoice stays cannot be replaced/);
    const journals=await db.journalEntry.findMany({where:{module:"reservation",sourceId:booking.id},include:{lines:true}});
    assert.equal(journals.length,2);assert.ok(journals.every(entry=>entry.date.toISOString()==="2044-02-27T00:00:00.000Z"));
    assert.deepEqual(journals.flatMap(entry=>entry.lines).filter(line=>line.partyType==="supplier").map(line=>line.credit.toFixed(2)).sort(),["0.40","0.40"]);
    await assert.rejects(svc.createInvoice(actor,{...input,notes:"Changed"},key),{status:409});
    assert.equal((await svc.invoiceSubmission(actor,key)).id,booking.id);
+   await assert.rejects(svc.createInvoice(actor,{...input,stays:input.stays.map(stay=>({...stay,mealPlan:"Changed"}))},key),{status:409});
    await assert.rejects(svc.invoiceSubmission({...actor,id:randomUUID()},key),{status:404});
    const denied={...actor,isSuperAdmin:false,branchIds:[],defaultBranchId:undefined,permissions:["hotel.booking"]};
    await assert.rejects(svc.createInvoice(denied,input,randomUUID()),{status:404});
@@ -131,5 +138,13 @@ test("PG17 hotel room operations preserve scope, state, capacity and occupancy",
   await t.test("room action must belong to the booking in its URL",async()=>{const a=await make([room(0)]),b=await make([room(1)]);await assert.rejects(controller.checkin(b.id,{roomId:a.staySegments[0].rooms[0].id},{user:actor} as never));});
   await t.test("physical room ID and displayed room number cannot bypass each other",async()=>{const name="physical-"+randomUUID(),physical=await db.hotelRoom.create({data:{hotelId:hotel.id,roomNumber:name}});await make([room(0,{hotelRoomId:physical.id})]);await assert.rejects(make([room(1,{roomNumber:name})]));});
   await t.test("transfer cannot enter a different itinerary stay",async()=>{const b=await svc.save(actor,{branchId:branch.id,customerId:customer.id,segments:[{hotelId:hotel.id,checkIn:"2045-01-01",checkOut:"2045-01-03",rooms:[room(0)]},{hotelId:hotel.id,checkIn:"2045-02-01",checkOut:"2045-02-03",rooms:[room(1,{occupancy:3})]}]});await assert.rejects(svc.transfer(actor,b.staySegments[0].rooms[0].id,b.staySegments[1].rooms[0].id,undefined));});
+  await t.test("stay detail migration preserves unknown legacy values and closes Data API table grants",async()=>{
+   const legacy=await db.hotelStaySegment.findFirstOrThrow({where:{adultsPerRoom:null}});
+   assert.equal(legacy.childrenPerRoom,null);assert.equal(legacy.mealPlan,null);assert.equal(legacy.cancellationDeadline,null);
+   await assert.rejects(db.hotelStaySegment.update({where:{id:legacy.id},data:{adultsPerRoom:1}}));
+   assert.equal((await db.hotelStaySegment.findUniqueOrThrow({where:{id:legacy.id}})).adultsPerRoom,null);
+   const tables=await db.$queryRaw<{relname:string;private:boolean}[]>`SELECT c.relname,c.relrowsecurity AND NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants g WHERE g.table_name=c.relname AND g.grantee IN ('PUBLIC','anon','authenticated','service_role')) AS private FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('HotelStaySegment','HotelStayRoom','HotelStayRoomPax')`;
+   assert.equal(tables.length,3);assert.ok(tables.every(row=>row.private));
+  });
  }finally{await db.$disconnect();}
 });

@@ -378,6 +378,11 @@ export class PdfController {
       for (const [index, segment] of b.staySegments.entries()) {
         this.pdf.writeKV(doc, [
           [`Stay ${index + 1}`, `${segment.hotel.name} | ${segment.checkIn.toISOString().slice(0, 10)} to ${segment.checkOut.toISOString().slice(0, 10)}`],
+          ...(segment.confirmationNo ? [["Stated confirmation", segment.confirmationNo] as [string, string]] : []),
+          ...(segment.mealPlan ? [["Meal plan", segment.mealPlan] as [string, string]] : []),
+          ...(segment.roomView ? [["Room view", segment.roomView] as [string, string]] : []),
+          ...(segment.adultsPerRoom != null && segment.childrenPerRoom != null ? [["Guests per room", `${segment.adultsPerRoom} adults / ${segment.childrenPerRoom} children`] as [string, string]] : []),
+          ...(segment.cancellationDeadline ? [["Stated cancellation deadline (UTC)", segment.cancellationDeadline.toISOString()] as [string, string]] : []),
           ...segment.rooms.filter(room => room.status !== "TRANSFERRED").map((room, roomIndex): [string, string] => [
             `Room ${roomIndex + 1}`,
             `${room.roomNumber || "Number to be confirmed"} | ${room.status} | Guests: ${room.pax.map(pax => pax.passenger.fullName).join(", ") || "Not allocated"}`,

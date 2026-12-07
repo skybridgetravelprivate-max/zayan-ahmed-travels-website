@@ -24,6 +24,8 @@ type ModuleSpec = {
 // Explicit public projection and write contract. Prisma owns scalar types and enums;
 // adding a database column never automatically exposes it through this console.
 export const MANAGEMENT: Record<string, ModuleSpec> = {
+  consultants: { title: "Consultants", group: "Setup", fields: "code name phone email status", write: "name phone email status", superOnly: true },
+  shirka: { title: "Shirka companies", group: "Setup", fields: "code name phone email status", write: "name phone email status", superOnly: true },
   "passenger-documents": {
     title: "Passenger documents",
     group: "CRM",

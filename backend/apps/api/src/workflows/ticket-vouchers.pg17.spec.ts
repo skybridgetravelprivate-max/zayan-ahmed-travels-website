@@ -1,3 +1,4 @@
+import { readInvoiceContext } from "../finance/invoice-context";
 import { ResourcesService } from "../resources/resources.service";
 import { ReportsService } from "../reports/reports.service";
 import "reflect-metadata";
@@ -29,11 +30,13 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     const user = { id: staff.id, isSuperAdmin: false, permissions: ["ticket.view", "ticket.create"], branchIds: [branch.id], defaultBranchId: branch.id } as AuthUser;
     const audit = new AuditService(db as never), seq = new SequenceService(db as never), accounting = new AccountingService(db as never, seq, audit);
     const rows = [0, 1].map(i => ({ ticketNumber: `${tag}-${i}`, customerId: customer.id, supplierId: supplier.id, fare: "0.10", tax: "0.20", cost: "0.10", flights: [{ flightNumber: "SYN1", from: "ISB", to: "DOH", departureAt: "2035-01-02T10:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" }, { flightNumber: "SYN2", from: "DOH", to: "KUL", departureAt: "2035-01-02T14:00:00Z", arrivalAt: "2035-01-02T18:00:00Z" }] }));
-    const body = { date: "2035-01-02", notes: "Synthetic two-ticket voucher", tickets: rows };
+    const body = { context: { manualVoucherNo: "SYN-TICKET" }, date: "2035-01-02", notes: "Synthetic two-ticket voucher", tickets: rows };
     const key = randomUUID(), id = ticketVoucherId(user.id, key);
     const results = await Promise.all(Array.from({ length: 4 }, () => postTicketVoucher(db as never, seq, accounting, audit, user, body, key)));
     assert.equal(new Set(results.map(r => r.id)).size, 1);
     assert.match(results[0].voucherNumber, /^ZAT-TV-/);
+    assert.equal((await db.invoiceContext.findUniqueOrThrow({ where: { kind_sourceId: { kind: "TICKET", sourceId: id } } })).manualVoucherNo, "SYN-TICKET");
+    assert.deepEqual(await readInvoiceContext(db as never, user, "TICKET", id), { manualVoucherNo: "SYN-TICKET", consultantName: null, shirkaName: null });
     assert.equal(await db.entryVoucher.count({ where: { id } }), 1);
     assert.equal(await db.ticketSale.count({ where: { id: { startsWith: `${id}_` } } }), 2);
     for (const ticket of results[0].tickets) {

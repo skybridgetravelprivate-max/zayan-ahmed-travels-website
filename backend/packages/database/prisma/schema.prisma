@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
   agencies Agent[]
   id        String   @id @default(cuid())
@@ -280,6 +281,32 @@ model Currency {
   rates  ExchangeRate[]
 }
 
+model Consultant {
+  invoiceContexts InvoiceContext[]
+  id String @id @default(cuid())
+  code String @unique
+  name String
+  phone String?
+  email String?
+  status String @default("ACTIVE")
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Shirka {
+  invoiceContexts InvoiceContext[]
+  id String @id @default(cuid())
+  code String @unique
+  name String
+  phone String?
+  email String?
+  status String @default("ACTIVE")
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model ExchangeRate {
   id          String   @id @default(cuid())
   currencyId  String
@@ -317,6 +344,7 @@ model RolePermission {
 }
 
 model User {
+  invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
   agencyMembership AgencyMembership?
   agencyRequests AgencyRequest[]
@@ -1383,6 +1411,11 @@ model HotelBooking {
 
 /// Additive multi-hotel stay (does not replace existing HotelBooking columns).
 model HotelStaySegment {
+  mealPlan String?
+  roomView String?
+  adultsPerRoom Int?
+  childrenPerRoom Int?
+  cancellationDeadline DateTime?
   id               String          @id @default(cuid())
   bookingId        String
   booking          HotelBooking    @relation(fields: [bookingId], references: [id], onDelete: Cascade)
@@ -1726,6 +1759,28 @@ model PnrRecord {
   tickets        TicketSale[]
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+}
+
+model InvoiceContext {
+  id String @id
+  kind String
+  sourceId String
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  manualVoucherNo String?
+  consultantId String?
+  consultant Consultant? @relation(fields: [consultantId], references: [id], onDelete: Restrict)
+  consultantName String?
+  shirkaId String?
+  shirka Shirka? @relation(fields: [shirkaId], references: [id], onDelete: Restrict)
+  shirkaName String?
+  createdAt DateTime @default(now())
+
+  @@unique([kind, sourceId])
+  @@index([consultantId, createdAt])
+  @@index([shirkaId])
 }
 
 model Vehicle {

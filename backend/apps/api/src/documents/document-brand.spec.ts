@@ -137,3 +137,20 @@ test("grouped transport PDF scopes trips and hides supplier cost in both modes",
     await assert.rejects(new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["foreign"] } } as never));
   }
 });
+
+test("hotel customer PDFs retain stay details in both modes without exposing buying prices", async () => {
+  const { Prisma } = await import("@prisma/client");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], amount = new Prisma.Decimal("123.45");
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const booking = { id: "synthetic", bookingNumber: "HTL-SYN", customer: { fullName: "Synthetic guest" }, hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), sellingPrice: amount, discount: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0), balance: amount,
+      staySegments: [{ hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), mealPlan: "Breakfast", roomView: "City", adultsPerRoom: 1, childrenPerRoom: 1, cancellationDeadline: new Date("2044-02-19T14:30:00.000Z"), rooms: [{ status: "VACANT", pax: [], supplierCost: "987654.32" }] }] };
+    await new PdfController({ hotelBooking: { findUnique: async () => booking } } as never, renderer as never).hotelReservation("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.ok(output.includes("Breakfast") && output.includes("City") && output.includes("1 adults / 1 children"));
+    assert.ok(output.includes("2044-02-19T14:30:00.000Z"));
+    assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.ok(output.every(value => !value.includes("987654.32")));
+  }
+});

@@ -12,6 +12,7 @@ import { GL, type AccountingService } from "../finance/accounting.service";
 import { assertBaseCurrency } from "../finance/base-currency";
 import { money } from "../finance/money";
 import { packageVoucherInput } from "./package-voucher-input";
+import { writeInvoiceContext } from "../finance/invoice-context";
 
 const identity = (user: AuthUser, key: unknown) => submissionId("package-voucher", [user.id], key).replace(":", "_");
 const selection = { id: true, bookingNumber: true, customerId: true, branchId: true, net: true, cost: true, profit: true, paid: true, balance: true, packageComponents: true } as const;
@@ -32,7 +33,7 @@ export async function postPackageVoucher(db: PrismaService, seq: SequenceService
   assertBranch(user, branchId);
   if (!branchId) throw new NotFoundException("Select a package branch");
   const snapshot = input.components.map(row => ({ ...row, supplierId: row.supplierId ?? null }));
-  const fingerprint = createHash("sha256").update(JSON.stringify({ date: input.date, customerId: input.customerId, branchId, notes: input.notes, components: snapshot })).digest("hex");
+  const fingerprint = createHash("sha256").update(JSON.stringify({ date: input.date, customerId: input.customerId, branchId, notes: input.notes, components: snapshot, context: input.context })).digest("hex");
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 22))::text`;
     const saved = await tx.umrahBooking.findUnique({ where: { id } });
@@ -62,6 +63,7 @@ export async function postPackageVoucher(db: PrismaService, seq: SequenceService
     await tx.umrahBooking.create({ data: { id, bookingNumber, customerId: input.customerId, branchId,
       cost: input.cost, sellingPrice: input.net, net: input.net, balance: input.net, paid: 0, profit: input.net.minus(input.cost),
       status: "DRAFT", workflowStep: "Draft", notes: input.notes, packageComponents: { version: 1, date: input.date, components: snapshot }, packageSubmissionHash: fingerprint } });
+    await writeInvoiceContext(tx, user, "PACKAGE", id, branchId, input.context);
     await accounting.postSale({ db: tx, userId: user.id, module: "umrah", sourceId: id, customerId: input.customerId, branchId, amount: input.net, date, memo: `Package voucher ${bookingNumber}` });
     // One parent COST journal, preserving every supplier leg without postCost's per-source deduplication.
     if (input.cost.greaterThan(0)) {

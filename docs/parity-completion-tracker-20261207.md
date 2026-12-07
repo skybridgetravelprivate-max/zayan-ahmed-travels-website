@@ -2,13 +2,15 @@
 
 Owner instruction: complete all nine remaining work areas and deploy the completed result. No additional general approval is required. The earlier business-data reset is complete and must not be repeated. Do not mistake a successfully deployed increment for completion of this tracker.
 
-Baseline: production merge `2617ef6c4bb26f474d902faf55037a61be3b894d`; the reference inventory contains 59 observed destinations. The historical matrix in `module-parity-review-20261128.md` is superseded by its appended delivery notes. Reference write semantics, provider settlement and private source/schema were not recovered.
+Latest owner direction: collect the remaining work on one shared branch and verify it together before one deployment. Do not publish intermediate pieces of this remaining batch. The group-seat, voucher-activity and combined-invoice increments below have already been released; their older local/pending notes are historical.
+
+Baseline: production merge `60967a7a577290aed854d86d5901558107ce865c`; the reference inventory contains 59 observed destinations. The historical matrix in `module-parity-review-20261128.md` is superseded by its appended delivery notes. Reference write semantics, provider settlement and private source/schema were not recovered.
 
 | Work area | Existing baseline | Remaining acceptance |
 |---|---|---|
-| Group seats | Ticket/PNR grouping and flight rows; tested local hold/confirm/release, availability and branch-scoped history, desktop/mobile browser acceptance | Exact reference/print comparison, migration review and release of the new inventory workflow; ticket issuance and provider confirmation remain separate |
+| Group seats | Released hold/confirm/release, availability and branch-scoped history; desktop/mobile acceptance | Exact reference/print comparison and group pricing/issuance; provider confirmation remains separate |
 | Combined package | Atomic component pricing/service and basic editor | Complete component editing, booking links, browser and customer-print acceptance |
-| Consolidated invoice | Individual invoices/receipts; locally tested customer/date-range combined invoice statement, CSV and full-result PDF | CI/release, exact reference comparison and batch receipt distribution; the combined statement itself makes no financial write |
+| Consolidated invoice | Released customer/date-range combined invoice statement, CSV and full-result PDF | Exact reference comparison and batch receipt distribution; the combined statement itself makes no financial write |
 | Currencies and commercial metadata | Exact PKR final prices | Persisted dual-currency rates/ROE, consultant/Shirka/manual numbering, explicitly defined conversion/rounding/commission rules |
 | Hotel | Multiple stays/suppliers, per-night room prices | Mixed-customer handling, meal/view, adults/children, cancellation deadline, reference status/metadata and print comparison |
 | Visa | Multi-passenger PKR financial invoice | Per-passenger parties, commercial metadata and separately verified application-status linkage; no assertion of visa issuance |
@@ -25,3 +27,11 @@ Disposable PostgreSQL17 acceptance passed: first/last-day boundaries, drafts and
 ## Completion gate
 
 All nine rows remain open until their workflows and reference comparison are demonstrated. Missing provider/financial rules must stay explicit rather than being invented from labels. Final deployment requires exact-commit CI, reviewed migration checks when applicable, browser/PDF acceptance, existing access controls and live health checks. This document is a tracker, not a claim that work continues after the active execution ends.
+
+## Shared remaining batch: local commercial references and hotel details
+
+Branch `redesign/remaining-parity-batch` has nullable hotel meal/view, per-room adult/child composition and UTC cancellation-deadline fields. They describe the recorded stay and do not trigger cancellation or supplier confirmation. Existing unknown values remain unknown. Typed hotel invoice stays cannot be replaced through generic reservation editing.
+
+Separate Consultant and Shirka setup masters have audited Super Admin maintenance. Invoice creators can search only active master IDs/names, without contact details. Ticket, hotel, transport, package, general and visa forms share optional manual voucher number/consultant/Shirka fields. Typed posting transactions store reference snapshots atomically; a guarded read endpoint checks the authoritative parent, branch, linked people and creator/view permissions. No commission, conversion or new receipt semantics are inferred.
+
+Local verification: 203 backend tests; API build, website TypeScript and both lint checks passed. Disposable PostgreSQL17 acceptance passed 21 checks including hotel operations, private master setup, transactional reference rollback/retry, immutable name snapshots and ticket/hotel/transport/package context persistence. Visa-context verification, the production website build, Hostinger packaging and all 19 staff tests also passed. Browser acceptance saved synthetic ticket and hotel invoices with commercial references and hotel details, and verified the 390px ticket layout without horizontal overflow. Migrations `20261207100000_hotel_stay_details`, `20261207110000_consultant_shirka_setup` and `20261207120000_invoice_commercial_context` are local only. Full all-screen browser/print acceptance, the rest of the nine work areas and final release remain open. No production deletion or deployment occurred in this batch.

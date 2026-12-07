@@ -12,6 +12,8 @@ import { assertHotelRoomLinks } from "./hotel-links";
 import { money, MoneyInput } from "../finance/money";
 import { submissionId } from "../common/submission-id";
 import { hotelInvoiceInput } from "./hotel-invoice-input";
+import { stayDetails, type StayDetails } from "./stay-details";
+import { writeInvoiceContext } from "../finance/invoice-context";
 
 export type StayRoomInput = {
   id?: string;
@@ -28,7 +30,7 @@ export type StayRoomInput = {
   commission?: MoneyInput;
 };
 
-export type StaySegmentInput = {
+export type StaySegmentInput = StayDetails & {
   hotelId: string;
   supplierId?: string;
   checkIn: string;
@@ -122,6 +124,7 @@ export class ReservationService {
       if (!(cout > cin)) throw new BadRequestException("Check-out must be after check-in.");
       if (!seg.hotelId) throw new BadRequestException("Hotel is required on each stay.");
       if (!seg.rooms?.length) throw new BadRequestException("Each hotel stay needs at least one room.");
+      Object.assign(seg, stayDetails(seg, seg.rooms.map(room => room.occupancy || 2)));
       const conf = String(seg.confirmationNo || "").trim().toLowerCase();
       if (conf) {
         if (seenConf.has(conf)) throw new BadRequestException("Duplicate confirmation number.");
@@ -202,7 +205,7 @@ export class ReservationService {
     assertBranch(user, branchId);
     const id = submissionId("hotel-invoice", [user.id], key);
     const bookingId = "hi_" + id.split(":")[1];
-    const fingerprint = createHash("sha256").update(JSON.stringify({ date: input.date, branchId, customerId: input.customerId, notes: input.notes, stays: input.stays })).digest("hex");
+    const fingerprint = createHash("sha256").update(JSON.stringify({ date: input.date, branchId, customerId: input.customerId, notes: input.notes, stays: input.stays, context: input.context })).digest("hex");
     return this.prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 22))::text`;
       const proof = await tx.auditLog.findUnique({ where: { id } });
@@ -221,6 +224,7 @@ export class ReservationService {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Hotel" WHERE id IN (${Prisma.join(hotels)}) ORDER BY id FOR SHARE`);
       if (await tx.hotel.count({ where: { id: { in: hotels }, deletedAt: null, status: "ACTIVE" } }) !== hotels.length) throw new NotFoundException("Invoice hotel unavailable");
       const booking = await this.save(user, { ...input.reservation, branchId }, ip, tx, undefined, new Date(input.date + "T00:00:00.000Z"), bookingId);
+      await writeInvoiceContext(tx, user, "HOTEL", booking.id, branchId, input.context);
       await this.audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_HOTEL_INVOICE", entity: "hotelInvoice", entityId: booking.id, after: { fingerprint, date: input.date, stays: input.stays }, ipAddress: ip });
       return this.invoiceSubmission(user, key, tx);
     }, { maxWait: 10000, timeout: 30000 });
@@ -258,6 +262,11 @@ export class ReservationService {
             checkOut: cout,
             nights: nightsBetween(cin, cout),
             confirmationNo: seg.confirmationNo || null,
+            mealPlan: seg.mealPlan || null,
+            roomView: seg.roomView || null,
+            adultsPerRoom: seg.adultsPerRoom ?? null,
+            childrenPerRoom: seg.childrenPerRoom ?? null,
+            cancellationDeadline: seg.cancellationDeadline ? new Date(seg.cancellationDeadline) : null,
             status: seg.status || "Pending",
             notes: seg.notes || null,
             specialRequest: seg.specialRequest || null,
@@ -290,6 +299,7 @@ export class ReservationService {
           const existing = await tx.hotelBooking.findUnique({ where: { id: input.id }, include: { staySegments: { include: { rooms: true } } } });
           if (!existing) throw new NotFoundException();
           assertBranch(user, existing.branchId);
+          if (input.id.startsWith("hi_") && await tx.auditLog.findFirst({ where: { entity: "hotelInvoice", entityId: input.id, action: "SUBMIT_HOTEL_INVOICE" }, select: { id: true } })) throw new BadRequestException("Invoice stays cannot be replaced through reservation editing; use the stay lifecycle actions");
           if (existing.staySegments?.some(segment => segment.rooms.some(room => room.checkinAt || ["CHECKED_IN", "CHECKED_OUT"].includes(room.status)))) throw new BadRequestException("A started stay cannot be replaced through reservation editing.");
           // These totals and parties already own posted sale/cost entries.
           const updatePaid = input.paid === undefined ? money(existing.paid) : paid;

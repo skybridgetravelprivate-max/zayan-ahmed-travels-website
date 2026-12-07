@@ -1,4 +1,5 @@
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
+import { readInvoiceContext } from "../finance/invoice-context";
 import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability } from "./ticket-seat-bookings";
 import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
 import { issueTicket } from "./ticket-issuance";
@@ -49,6 +50,12 @@ export class WorkflowsController {
     private accounting: AccountingService,
     private notify: NotifyService,
   ) {}
+
+  @Get("invoice-context/:kind/:sourceId")
+  @Header("Cache-Control", "private, no-store")
+  async invoiceCommercialContext(@Param("kind") kind: string, @Param("sourceId") sourceId: string, @Req() req: Request & { user: AuthUser }) {
+    return readInvoiceContext(this.prisma, req.user, kind, sourceId);
+  }
 
   @Post("ticket-seat-bookings")
   @RequirePermission("ticket.create")

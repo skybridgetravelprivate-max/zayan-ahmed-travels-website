@@ -3,6 +3,9 @@
 import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
+import { InvoiceContextFields } from "./InvoiceContextFields";
+import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
+import { invoiceContextPayload } from "@/lib/invoice-context";
 import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
@@ -56,7 +59,7 @@ function PackageForm({ username, onNew }: { username: string; onNew: () => void 
     if (form.get("review") !== "yes") return;
     pending.current = true; setBusy(true); setError("");
     try {
-      const payload = { date: String(form.get("date") || ""), customerId: String(form.get("customerId") || ""), branchId: String(form.get("branchId") || "") || undefined,
+      const payload = { context: invoiceContextPayload(form), date: String(form.get("date") || ""), customerId: String(form.get("customerId") || ""), branchId: String(form.get("branchId") || "") || undefined,
         notes: String(form.get("notes") || ""), components: rows.map(row => ({ kind: row.kind, description: row.description, qty: Number(row.qty), buying: canonicalMoney(row.buying), selling: canonicalMoney(row.selling), supplierId: String(form.get(`supplier_${row.id}`) || "") || undefined })) };
       const key = await receiptRetryKey(localStorage, scope, payload);
       const response = await fetch("/api/v1/umrah/package-vouchers", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(35000) });
@@ -70,7 +73,7 @@ function PackageForm({ username, onNew }: { username: string; onNew: () => void 
     {error && <p role="alert">{error}</p>}
     {!saved && <button type="button" className={button} disabled={busy} onClick={() => void recover()}>Check saved submission</button>}
     {saved && <div><p role="status">Package {saved.bookingNumber} confirmed.</p><Link className="underline" href={`/admin/manage/umrah-bookings?record=${encodeURIComponent(saved.id)}`}>Review package {saved.bookingNumber}</Link><button type="button" className={button} onClick={onNew}>Start another package</button></div>}
-    <form onSubmit={submit}><fieldset disabled={busy || !!saved} className="space-y-4"><legend className="sr-only">Package voucher details</legend>
+    <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"PACKAGE"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved} className="space-y-4"><legend className="sr-only">Package voucher details</legend>
       <div className="grid gap-3 sm:grid-cols-3"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={reference("customerId", "Billing customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={reference("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
       {rows.map((row, i) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3"><legend>Component {i + 1}</legend>
         <label>Service type<select className={control} value={row.kind} onChange={e => change(row.id, "kind", e.target.value)}>{["VISA", "TICKET", "HOTEL", "TRANSPORT"].map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></label>
