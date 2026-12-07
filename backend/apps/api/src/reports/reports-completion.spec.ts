@@ -1,5 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PassThrough } from "node:stream";
+import { finished } from "node:stream/promises";
+import { printCustomerInvoices } from "./customer-invoices-pdf";
+import { DocumentPdfService } from "../documents/document-pdf.service";
+
+test("combined invoice PDF includes every page of invoices, exact totals and private headers without supplier fields", async () => {
+  const captured: string[][] = [];
+  class TracedPdf extends DocumentPdfService {
+    override writeKV(doc: PDFKit.PDFDocument, rows: [string, string][]) { captured.push(...rows); super.writeKV(doc, rows); }
+  }
+  const pdf = new TracedPdf({ companySettings: { findFirst: async () => null } } as never);
+  const stream = new PassThrough(), chunks: Buffer[] = [], headers: Record<string, unknown> = {};
+  stream.on("data", chunk => chunks.push(chunk));
+  const response = Object.assign(stream, { setHeader: (name: string, value: unknown) => { headers[name] = value; } });
+  const rows = Array.from({ length: 105 }, (_, i) => ({ customer: "Synthetic customer", customerNumber: "SYN-CUSTOMER", currency: "PKR", invoice: `SYN-INVOICE-${i}`, service: "Ticket", saleDate: "2094-01-01", debit: "0.30", credit: "0.10", balance: "0.20", supplierCost: "777.77" }));
+  await printCustomerInvoices(pdf, response as never, rows, { from: "2094-01-01", to: "2094-01-31" });
+  await finished(stream);
+  const bytes = Buffer.concat(chunks).toString("latin1");
+  assert.match(bytes, /^%PDF/); assert.ok((bytes.match(/\/Type \/Page\b/g) || []).length > 1);
+  assert.ok(captured.some(([label]) => label.includes("SYN-INVOICE-104")));
+  assert.ok(captured.some(([label, value]) => label === "Balance for selected invoices" && value === "21.00"));
+  assert.doesNotMatch(JSON.stringify(captured), /777\.77|supplierCost/);
+  assert.equal(headers["Cache-Control"], "private, no-store");
+  await assert.rejects(printCustomerInvoices(pdf, { setHeader: () => assert.fail("oversized PDF sent") } as never, Array(1001).fill(rows[0]), {}), { status: 400 });
+});
 import { ReportsService } from "./reports.service";
 import { AccountingService } from "../finance/accounting.service";
 import { ResourcesService } from "../resources/resources.service";

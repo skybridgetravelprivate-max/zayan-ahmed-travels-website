@@ -8,7 +8,7 @@ Baseline: production merge `2617ef6c4bb26f474d902faf55037a61be3b894d`; the refer
 |---|---|---|
 | Group seats | Ticket/PNR grouping and flight rows; tested local hold/confirm/release, availability and branch-scoped history, desktop/mobile browser acceptance | Exact reference/print comparison, migration review and release of the new inventory workflow; ticket issuance and provider confirmation remain separate |
 | Combined package | Atomic component pricing/service and basic editor | Complete component editing, booking links, browser and customer-print acceptance |
-| Consolidated invoice | Individual invoices and linked receipts | Customer/date-range multi-service selection, consolidated print and allocation without duplicate posting |
+| Consolidated invoice | Individual invoices/receipts; locally tested customer/date-range combined invoice statement, CSV and full-result PDF | CI/release, exact reference comparison and batch receipt distribution; the combined statement itself makes no financial write |
 | Currencies and commercial metadata | Exact PKR final prices | Persisted dual-currency rates/ROE, consultant/Shirka/manual numbering, explicitly defined conversion/rounding/commission rules |
 | Hotel | Multiple stays/suppliers, per-night room prices | Mixed-customer handling, meal/view, adults/children, cancellation deadline, reference status/metadata and print comparison |
 | Visa | Multi-passenger PKR financial invoice | Per-passenger parties, commercial metadata and separately verified application-status linkage; no assertion of visa issuance |
