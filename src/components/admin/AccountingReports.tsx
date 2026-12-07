@@ -16,7 +16,7 @@ async function read(path: string) {
   return response.json();
 }
 
-export function AccountingReports() {
+export function AccountingReports({ initialReport = "" }: { initialReport?: string }) {
   const [catalog, setCatalog] = useState<Report[]>([]);
   const [selected, setSelected] = useState("");
   const [from, setFrom] = useState("");
@@ -30,10 +30,10 @@ export function AccountingReports() {
     let active = true;
     read("/api/v1/reports/catalog").then(data => {
       if (!Array.isArray(data) || data.some(r => !r || typeof r.key !== "string" || !/^[a-z0-9-]+$/.test(r.key) || typeof r.label !== "string" || typeof r.group !== "string")) throw new Error("Report catalogue is unavailable.");
-      if (active) { setCatalog(data); setSelected(data[0]?.key || ""); }
+      if (active) { setCatalog(data); setSelected(data.some(r => r.key === initialReport) ? initialReport : data[0]?.key || ""); }
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Report catalogue is unavailable."); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [initialReport]);
 
   async function run(key: string, query: string, page = 1) {
     setLoading(true); setError(""); setResult(null);
@@ -58,7 +58,7 @@ export function AccountingReports() {
       queryTo = end.toISOString().slice(0, 10);
     }
     if (!catalog.some(r => r.key === selected)) return;
-    if (["voucher-activity", "airline-ledger", "upcoming-flights", "nearby-transport", "period-trial-balance", "daily-cash-flow", "daily-bank-flow"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
+    if (["customer-invoices", "voucher-activity", "airline-ledger", "upcoming-flights", "nearby-transport", "period-trial-balance", "daily-cash-flow", "daily-bank-flow"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
     if (selected === "balance-sheet" && !chosenTo) { setError("Select a balance sheet cutoff date."); return; }
     if (dated(selected) && !cutoff(selected) && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
     const query = new URLSearchParams();
@@ -67,7 +67,7 @@ export function AccountingReports() {
       if (!headId || !chosenTo) { setError("Select an account head and end date."); return; }
       query.set("headId", headId);
     }
-    if (["account-ledger", "customer-ledger", "supplier-ledger"].includes(selected)) {
+    if (["account-ledger", "customer-ledger", "supplier-ledger", "customer-invoices"].includes(selected)) {
       const field = selected === "account-ledger" ? "accountId" : "partyId";
       const accountId = String(form.get(field) || "");
       if (!accountId) { setError("Select a ledger account."); return; }
@@ -86,7 +86,7 @@ export function AccountingReports() {
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
       {selected === "account-ledger" && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
-      {["customer-ledger", "supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected === "customer-ledger" ? "Ledger customer" : "Ledger supplier", reference: selected === "customer-ledger" ? "customers" : "suppliers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {["customer-ledger", "supplier-ledger", "customer-invoices"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected === "supplier-ledger" ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected === "supplier-ledger" ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {dated(selected) && <>{!cutoff(selected) && <label className="grid gap-1">From<input name="from" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : selected === "head-wise-trial-balance" ? "Through date (UTC)" : "To"}<input name="to" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
       <button className={control} disabled={loading || !selected}>Run report</button>
     </form>
@@ -95,6 +95,7 @@ export function AccountingReports() {
     {loading && <p role="status">Loading report…</p>}
     {result && applied && <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>{activeReport?.label || "Report"}</h2><a className={`${control} underline`} href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=csv`}>Export CSV</a></div>
+      {applied.key === "customer-invoices" && <a className={`${control} inline-block underline`} target="_blank" rel="noreferrer" href={`/api/v1/reports/run/customer-invoices?${applied.query}&format=pdf`}>Open combined PDF</a>}
       <p>{result.total} rows · Page {result.page} of {Math.max(1, Math.ceil(result.total / result.pageSize))}. Values use the report&apos;s existing accounting basis.</p>
       {typeof result.dateBasis === "string" && <p>{result.dateBasis}</p>}
       {result.check?.positionBalanced === false && <p role="alert">The posted ledger does not reconcile. Difference: {result.check.positionDifference}. Review the underlying journals before using this balance sheet.</p>}

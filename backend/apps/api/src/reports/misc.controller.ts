@@ -10,6 +10,8 @@ import { OutboundMessageService } from "../common/outbound-message.service";
 import { Headers } from "@nestjs/common";
 
 import { reportCsv } from "./csv";
+import { DocumentPdfService } from "../documents/document-pdf.service";
+import { printCustomerInvoices } from "./customer-invoices-pdf";
 import { ReportsService } from "./reports.service";
 import { StaffAccessService } from "../auth/staff-access.service";
 
@@ -34,7 +36,9 @@ export class ReportsController {
     @Query() query: Record<string, string>,
     @Res() res: Response,
   ) {
-    const data = await this.reports.run(key, query.format === "csv" ? { ...query, page: "1", pageSize: "50000" } : query);
+    if (query.format === "pdf" && key !== "customer-invoices") throw new BadRequestException("PDF is available for the combined customer invoice statement");
+    const data = await this.reports.run(key, ["csv", "pdf"].includes(query.format) ? { ...query, format: "csv", page: "1", pageSize: "50000" } : query);
+    if (query.format === "pdf") return printCustomerInvoices(new DocumentPdfService(this.prisma), res, data.rows, query);
     if (query.format === "csv") {
       const rows = data.rows as Record<string, unknown>[];
       if (!rows.length) {
