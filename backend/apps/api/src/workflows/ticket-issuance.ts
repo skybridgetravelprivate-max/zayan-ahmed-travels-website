@@ -16,6 +16,7 @@ export function prepareTicketIssue(body: Record<string, unknown>) {
       throw new BadRequestException("Expected a ticket object");
     }
     const paymentSubmission = { ...body };
+    if (body.groupId !== undefined && body.groupId !== null) throw new BadRequestException("Use the group seat reservation workflow; ticket issuance does not allocate inventory");
     const initialPaid = body.paidAmount;
     const ticketNumber = typeof body.ticketNumber === "string" ? body.ticketNumber : undefined;
     if (money(initialPaid ?? 0).isZero()) {

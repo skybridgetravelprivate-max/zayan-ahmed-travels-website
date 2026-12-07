@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  ticketSeatBookings TicketSeatBooking[]
   agencies Agent[]
   id        String   @id @default(cuid())
   name      String
@@ -316,6 +317,7 @@ model RolePermission {
 }
 
 model User {
+  ticketSeatBookings TicketSeatBooking[]
   agencyMembership AgencyMembership?
   agencyRequests AgencyRequest[]
   id              String     @id @default(cuid())
@@ -819,6 +821,7 @@ model ComplaintEvent {
 }
 
 model Customer {
+  ticketSeatBookings TicketSeatBooking[]
   id                String    @id @default(cuid())
   customerNumber    String    @unique
   fullName          String
@@ -1675,6 +1678,7 @@ model TicketReissue {
 }
 
 model TicketGroup {
+  seatBookings TicketSeatBooking[]
   id            String       @id @default(cuid())
   groupNumber   String       @unique
   airlineId     String?
@@ -1686,6 +1690,29 @@ model TicketGroup {
   reservedSeats Int          @default(0)
   status        String       @default("OPEN")
   tickets       TicketSale[]
+}
+
+model TicketSeatBooking {
+  id String @id
+  bookingNumber String @unique
+  groupId String
+  group TicketGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  seats Int
+  status String @default("HELD")
+  notes String @default("")
+  fingerprint String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([groupId, status])
+  @@index([branchId, createdAt])
+  @@index([customerId])
 }
 
 model PnrRecord {

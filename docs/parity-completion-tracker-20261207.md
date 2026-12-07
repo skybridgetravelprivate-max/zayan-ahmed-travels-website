@@ -6,7 +6,7 @@ Baseline: production merge `2617ef6c4bb26f474d902faf55037a61be3b894d`; the refer
 
 | Work area | Existing baseline | Remaining acceptance |
 |---|---|---|
-| Group seats | Ticket/PNR grouping and flight rows | Dedicated inventory, hold/allocation/release, availability and concurrent oversell/retry protection |
+| Group seats | Ticket/PNR grouping and flight rows; tested local hold/confirm/release, availability and branch-scoped history, desktop/mobile browser acceptance | Exact reference/print comparison, migration review and release of the new inventory workflow; ticket issuance and provider confirmation remain separate |
 | Combined package | Atomic component pricing/service and basic editor | Complete component editing, booking links, browser and customer-print acceptance |
 | Consolidated invoice | Individual invoices and linked receipts | Customer/date-range multi-service selection, consolidated print and allocation without duplicate posting |
 | Currencies and commercial metadata | Exact PKR final prices | Persisted dual-currency rates/ROE, consultant/Shirka/manual numbering, explicitly defined conversion/rounding/commission rules |
