@@ -1,3 +1,4 @@
+import { voucherActivity, voucherActivityBasis } from "./voucher-activity";
 import { airlineLedger, airlineLedgerBasis } from "./airline-ledger";
 import { monthlyProfitLoss, monthlyProfitLossBasis } from "./monthly-profit-loss";
 import { BadRequestException, Injectable } from "@nestjs/common";
@@ -25,6 +26,7 @@ function inRange(d: Date | null | undefined, from?: string, to?: string) {
 }
 
 const CATALOG = [
+  { key: "voucher-activity", label: "Voucher activity", group: "Views/Analysis" },
   { key: "ksa-arrival", label: "Arrival Intimation", group: "KSA Intimation" },
   { key: "ksa-departure", label: "Departure Intimation", group: "KSA Intimation" },
   { key: "makkah-checkin", label: "Makkah Checkin", group: "KSA Intimation" },
@@ -83,7 +85,9 @@ export class ReportsService {
     const pageSize = Math.min(maxPageSize, Math.max(1, Number(q.pageSize || (isCsv ? 50000 : 50))));
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) throw new BadRequestException("Use positive whole-number pagination");
     let rows: Record<string, unknown>[] = [];
-    if (key === "airline-ledger") {
+    if (key === "voucher-activity") {
+      rows = await voucherActivity(this.prisma, q);
+    } else if (key === "airline-ledger") {
       rows = await airlineLedger(this.prisma, q);
     } else if (key === "monthly-profit-loss") {
       rows = await monthlyProfitLoss(this.prisma, q);
@@ -138,7 +142,7 @@ export class ReportsService {
     const positionDifference = key === "balance-sheet" ? String(rows.find(row => row.section === "SUMMARY" && row.account === "Difference")?.amount) : undefined;
     return {
       key,
-      dateBasis: key === "airline-ledger" ? airlineLedgerBasis : key === "monthly-profit-loss" ? monthlyProfitLossBasis : financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
+      dateBasis: key === "voucher-activity" ? voucherActivityBasis : key === "airline-ledger" ? airlineLedgerBasis : key === "monthly-profit-loss" ? monthlyProfitLossBasis : financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
       total: rows.length,
       page,
       pageSize,

@@ -58,7 +58,7 @@ export function AccountingReports() {
       queryTo = end.toISOString().slice(0, 10);
     }
     if (!catalog.some(r => r.key === selected)) return;
-    if (["airline-ledger", "upcoming-flights", "nearby-transport", "period-trial-balance", "daily-cash-flow", "daily-bank-flow"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
+    if (["voucher-activity", "airline-ledger", "upcoming-flights", "nearby-transport", "period-trial-balance", "daily-cash-flow", "daily-bank-flow"].includes(selected) && (!chosenFrom || !chosenTo)) { setError("Select both start and end dates for this report."); return; }
     if (selected === "balance-sheet" && !chosenTo) { setError("Select a balance sheet cutoff date."); return; }
     if (dated(selected) && !cutoff(selected) && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
     const query = new URLSearchParams();
