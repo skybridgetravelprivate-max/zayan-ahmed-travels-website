@@ -1,4 +1,5 @@
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
+import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability } from "./ticket-seat-bookings";
 import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
 import { issueTicket } from "./ticket-issuance";
 import { ReceiptOperations } from "../finance/receipt-operations";
@@ -48,6 +49,43 @@ export class WorkflowsController {
     private accounting: AccountingService,
     private notify: NotifyService,
   ) {}
+
+  @Post("ticket-seat-bookings")
+  @RequirePermission("ticket.create")
+  async holdGroupSeats(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return holdTicketSeats(this.prisma, this.seq, this.audit, req.user, body, key);
+  }
+
+  @Get("ticket-seat-bookings")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.view")
+  async seatBookingHistory(@Query() query: Record<string, string>, @Req() req: Request & { user: AuthUser }) {
+    return listTicketSeatBookings(this.prisma, req.user, query);
+  }
+
+  @Get("ticket-seat-bookings/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.create")
+  async seatBookingRecovery(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return recoverTicketSeatBooking(this.prisma, req.user, key);
+  }
+
+  @Get("ticket-seat-groups/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.view")
+  async seatAvailability(@Param("id") id: string) { return ticketSeatAvailability(this.prisma, id); }
+
+  @Post("ticket-seat-bookings/:id/confirm")
+  @RequirePermission("ticket.edit")
+  async confirmGroupSeats(@Param("id") id: string, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return changeTicketSeatBooking(this.prisma, this.audit, req.user, id, "confirm", key);
+  }
+
+  @Post("ticket-seat-bookings/:id/release")
+  @RequirePermission("ticket.edit")
+  async releaseGroupSeats(@Param("id") id: string, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return changeTicketSeatBooking(this.prisma, this.audit, req.user, id, "release", key);
+  }
 
   @Post("leads/:id/convert-customer")
   @RequirePermission("lead.edit")
