@@ -26,7 +26,8 @@ test("PG17 grouped transport posts once with separate suppliers, exact ledger an
     const suppliers = await Promise.all([1, 2].map(i => db.supplier.create({ data: { name: "Synthetic trip supplier " + i } })));
     const vehicle = await db.vehicle.create({ data: { plateNumber: randomUUID(), type: "Synthetic van", capacity: 2 } });
     const audit = new AuditService(db as never), seq = new SequenceService(db as never), accounting = new AccountingService(db as never, seq, audit);
-    const trip = { customerId: customer.id, supplierId: suppliers[0].id, vehicleId: vehicle.id, pickup: "Synthetic airport", dropoff: "Synthetic hotel", tripDate: "2035-01-02", tripTime: "23:59", paxCount: 2, cost: "0.12", sellingPrice: "0.31" };
+    const flights = [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00:00Z", arrivalAt: "2035-01-02T09:00:00Z" }];
+    const trip = { flights, customerId: customer.id, supplierId: suppliers[0].id, vehicleId: vehicle.id, pickup: "Synthetic airport", dropoff: "Synthetic hotel", tripDate: "2035-01-02", tripTime: "23:59", paxCount: 2, cost: "0.12", sellingPrice: "0.31" };
     const body = { context: { manualVoucherNo: "SYN-TRANSPORT" }, date: "2035-01-01", trips: [trip, { ...trip, supplierId: suppliers[1].id, cost: "0.22", sellingPrice: "0.41" }] }, key = randomUUID();
     const post = (body: unknown, key: string, operator = user, logger = audit) => postTransportInvoice(db as never, seq, accounting, logger, operator, body, key);
     const invoices = await Promise.all(Array.from({ length: 4 }, () => post(body, key)));
@@ -38,6 +39,11 @@ test("PG17 grouped transport posts once with separate suppliers, exact ledger an
     assert.equal(await db.transportVoucher.count({ where: { bookingId: { in: invoice.bookings.map(row => row.id) } } }), 2);
     assert.ok(invoice.bookings.every(row => row.invoiceId === invoice.id && row.paid.isZero() && row.tripDate.toISOString() === "2035-01-02T23:59:00.000Z"));
     assert.equal("fingerprint" in invoice, false);
+    for (const row of invoice.bookings) assert.deepEqual(row.flightItinerary, { version: 1, flights: flights.map(leg => ({ ...leg, departureAt: new Date(leg.departureAt).toISOString(), arrivalAt: new Date(leg.arrivalAt).toISOString() })) });
+    await assert.rejects(post({ ...body, trips: [{ ...trip, flights: [{ ...flights[0], flightNumber: "CHANGED" }] }, body.trips[1]] }, key), { status: 409 });
+    const legacy = await db.transportBooking.create({ data: { bookingNumber: randomUUID(), tripDate: new Date("2035-01-02") } });
+    assert.equal(legacy.flightItinerary, null);
+    await assert.rejects(db.transportBooking.update({ where: { id: legacy.id }, data: { flightItinerary: {} } }));
     const journals = await db.journalEntry.findMany({ where: { sourceId: { in: invoice.bookings.map(row => row.id) } }, include: { lines: { include: { account: true } } } });
     assert.equal(journals.length, 4);
     for (const journal of journals) { assert.equal(journal.date.toISOString(), "2035-01-01T00:00:00.000Z"); assert.equal(journal.lines.reduce((sum, line) => sum.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00"); }

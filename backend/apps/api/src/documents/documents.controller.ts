@@ -1,4 +1,4 @@
-import { storedFlightLegs } from "../workflows/flight-legs";
+import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { transportInvoiceDetails } from "../workflows/transport-invoices";
 import { websiteImage } from "../website/website-image";
 import {
@@ -233,6 +233,14 @@ export class PdfController {
     private pdf: DocumentPdfService,
   ) {}
 
+  private writeFlightItinerary(doc: PDFKit.PDFDocument, flights: FlightLeg[]) {
+    for (const [index, leg] of flights.entries()) this.pdf.writeKV(doc, [
+      [`Flight ${index + 1}`, `${leg.flightNumber} | ${leg.from} -> ${leg.to}`],
+      ["Departure (UTC)", leg.departureAt.replace("T", " ").replace(".000Z", " UTC")],
+      ["Arrival (UTC)", leg.arrivalAt.replace("T", " ").replace(".000Z", " UTC")],
+    ]);
+  }
+
   @Get("quotation/:id")
   async quotation(
     @Param("id") id: string,
@@ -414,6 +422,7 @@ export class PdfController {
       include: { booking: true },
     });
     if (!v) return res.status(404).send("Not found");
+    const itinerary = storedFlightLegs(v.booking.flightItinerary);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
       doc.fontSize(16).text(`Transport Voucher ${v.voucherNo}`);
@@ -421,6 +430,7 @@ export class PdfController {
         ["Document no.", v.voucherNo],
         ["Route", `${v.booking.pickup} -> ${v.booking.dropoff}`],
       ]);
+      this.writeFlightItinerary(doc, itinerary);
     });
   }
 
@@ -437,6 +447,7 @@ export class PdfController {
       include: { customer: true },
     });
     if (!booking) return res.status(404).send("Not found");
+    const itinerary = storedFlightLegs(booking.flightItinerary);
     const priceMode = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, booking.bookingNumber, priceMode, (doc) => {
       doc.fontSize(16).text(`Transport Booking ${booking.bookingNumber}`);
@@ -449,6 +460,7 @@ export class PdfController {
         ["Passengers", String(booking.paxCount)],
         ["Status", booking.status],
       ]);
+      this.writeFlightItinerary(doc, itinerary);
       this.pdf
         .customerLines(priceMode, [
           { label: "Total", value: String(booking.net) },
@@ -482,11 +494,7 @@ export class PdfController {
         ["Sector", t.sector || "-"],
         ["Currency", t.currency],
       ]);
-      for (const [index, leg] of itinerary.entries()) this.pdf.writeKV(doc, [
-        [`Flight ${index + 1}`, `${leg.flightNumber} | ${leg.from} -> ${leg.to}`],
-        ["Departure (UTC)", leg.departureAt.replace("T", " ").replace(".000Z", " UTC")],
-        ["Arrival (UTC)", leg.arrivalAt.replace("T", " ").replace(".000Z", " UTC")],
-      ]);
+      this.writeFlightItinerary(doc, itinerary);
       this.pdf
         .customerLines(m, [
           { label: "Fare", value: String(t.fare) },
@@ -639,6 +647,7 @@ export class PdfController {
   async transportInvoice(@Param("id") id: string, @Query("mode") mode: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
     await authorizeDocumentOwner(this.prisma, req.user, "transportInvoice", id);
     const invoice = await transportInvoiceDetails(this.prisma, req.user, id);
+    const itineraries = new Map(invoice.bookings.map(row => [row.id, storedFlightLegs(row.flightItinerary)]));
     const customers = await this.prisma.customer.findMany({ where: { id: { in: [...new Set(invoice.bookings.map(row => row.customerId).filter((v): v is string => !!v))] } }, select: { id: true, fullName: true } });
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, invoice.invoiceNumber, m, doc => {
@@ -646,6 +655,7 @@ export class PdfController {
       this.pdf.writeKV(doc, [["Entry date (UTC)", invoice.date.toISOString().slice(0, 10)], ["Currency", "PKR"]]);
       for (const row of invoice.bookings) {
         this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Customer", customers.find(customer => customer.id === row.customerId)?.fullName || "-"], ["Trip (UTC)", row.tripDate.toISOString().slice(0, 16).replace("T", " ")], ["Route", `${row.pickup || "-"} → ${row.dropoff || "-"}`], ["Passengers", String(row.paxCount)], ["Vehicle", row.vehicleType || "-"], ["Driver", row.driverName || "-"], ["Driver contact", row.driverContact || "-"]]);
+        this.writeFlightItinerary(doc, itineraries.get(row.id) || []);
         this.pdf.customerLines(m, [{ label: "Selling", value: row.sellingPrice.toFixed(2) }, { label: "Paid", value: row.paid.toFixed(2) }, { label: "Balance", value: row.sellingPrice.minus(row.paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
       }
       if (invoice.notes) doc.text(invoice.notes);
