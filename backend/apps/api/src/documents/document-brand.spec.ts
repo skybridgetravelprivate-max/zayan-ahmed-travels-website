@@ -155,3 +155,26 @@ test("hotel customer PDFs retain stay details in both modes without exposing buy
     assert.ok(output.every(value => !value.includes("987654.32")));
   }
 });
+
+test("package PDF prints every component and ticket itinerary, hides buying and rejects inconsistent snapshots before headers", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { packageVoucherInput } = await import("../umrah/package-voucher-input");
+  const parsed = packageVoucherInput({ date: "2035-01-02", customerId: "customer", components: ["VISA", "TICKET", "HOTEL", "TRANSPORT"].map(kind => ({ kind, description: `Synthetic ${kind} component`, qty: 2, buying: "11111.11", selling: "123.45", supplierId: "PRIVATE-SUPPLIER", ...(kind === "TICKET" ? { flights: [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }] } : {}) })) });
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [];
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    let draws = 0;
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => { draws++; return draw(document); } };
+    const booking = { id: "package", bookingNumber: "UMR-SYN", customer: { fullName: "Synthetic guest" }, createdAt: new Date("2034-01-01"), passengers: [], net: parsed.net, sellingPrice: parsed.net, discount: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), paid: new Prisma.Decimal(0), balance: parsed.net, packageComponents: { version: 1, date: parsed.date, components: parsed.components } };
+    const controller = new PdfController({ umrahBooking: { findUnique: async () => booking } } as never, renderer as never);
+    await controller.umrahBooking("package", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    for (const kind of ["VISA", "TICKET", "HOTEL", "TRANSPORT"]) assert.ok(output.includes(`Synthetic ${kind} component`));
+    assert.ok(output.includes("2035-01-02") && output.includes("PKR") && output.includes("SYN42 | ISB -> JED"));
+    assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.ok(output.every(value => !/11111\.11|PRIVATE-SUPPLIER/.test(value)));
+    booking.net = new Prisma.Decimal("999.99");
+    await assert.rejects(controller.umrahBooking("package", mode, {} as never, { user: { isSuperAdmin: true } } as never), /Package totals need review/);
+    assert.equal(draws, 1);
+  }
+});

@@ -45,7 +45,7 @@ export async function writeInvoiceContext(tx: Prisma.TransactionClient, user: Au
 
 export async function readInvoiceContext(db: PrismaService, user: AuthUser, rawKind: string, sourceId: string): Promise<{ manualVoucherNo: string | null; consultantName: string | null; shirkaName: string | null }> {
   if (typeof db.$transaction === "function") return db.$transaction(tx => readInvoiceContext(tx as PrismaService, user, rawKind, sourceId), { isolationLevel: "RepeatableRead" });
-  const permissions: Record<InvoiceContextKind, [string, string]> = { TICKET: ["ticket.view", "ticket.create"], HOTEL: ["hotel.view", "hotel.booking"], TRANSPORT: ["transport.view", "transport.create"], PACKAGE: ["booking.view", "umrah.create"], GENERAL: ["account.view", "account.create"], VISA: ["account.view", "account.create"] };
+  const permissions: Record<InvoiceContextKind, [string, string]> = { TICKET: ["ticket.view", "ticket.create"], HOTEL: ["hotel.view", "hotel.booking"], TRANSPORT: ["transport.view", "transport.create"], PACKAGE: ["umrah.view", "umrah.create"], GENERAL: ["account.view", "account.create"], VISA: ["account.view", "account.create"] };
   if (!Object.hasOwn(permissions, rawKind) || !/^[A-Za-z0-9_-]{1,100}$/.test(sourceId)) throw new BadRequestException("Invalid invoice reference");
   const kind = rawKind as InvoiceContextKind, [view, create] = permissions[kind];
   if ((!user.isSuperAdmin && ["GENERAL", "VISA"].includes(kind)) || (!can(user, view) && !can(user, create))) throw new ForbiddenException();

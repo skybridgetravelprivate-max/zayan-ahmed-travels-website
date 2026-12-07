@@ -3,6 +3,8 @@
 import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
+import { FlightItineraryFields } from "./FlightItineraryFields";
+import { flightItineraryPayload } from "@/lib/flight-itinerary";
 import { InvoiceContextFields } from "./InvoiceContextFields";
 import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
 import { invoiceContextPayload } from "@/lib/invoice-context";
@@ -60,7 +62,7 @@ function PackageForm({ username, onNew }: { username: string; onNew: () => void 
     pending.current = true; setBusy(true); setError("");
     try {
       const payload = { context: invoiceContextPayload(form), date: String(form.get("date") || ""), customerId: String(form.get("customerId") || ""), branchId: String(form.get("branchId") || "") || undefined,
-        notes: String(form.get("notes") || ""), components: rows.map(row => ({ kind: row.kind, description: row.description, qty: Number(row.qty), buying: canonicalMoney(row.buying), selling: canonicalMoney(row.selling), supplierId: String(form.get(`supplier_${row.id}`) || "") || undefined })) };
+        notes: String(form.get("notes") || ""), components: rows.map(row => ({ kind: row.kind, description: row.description, qty: Number(row.qty), buying: canonicalMoney(row.buying), selling: canonicalMoney(row.selling), supplierId: String(form.get(`supplier_${row.id}`) || "") || undefined, ...(row.kind === "TICKET" ? { flights: flightItineraryPayload(form, `flight_${row.id}_`) } : {}) })) };
       const key = await receiptRetryKey(localStorage, scope, payload);
       const response = await fetch("/api/v1/umrah/package-vouchers", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(35000) });
       if ([400, 404].includes(response.status)) { clearReceiptRetry(localStorage, scope); throw new Error("Package rejected without saving. Check accounts, quantities and amounts."); }
@@ -72,7 +74,7 @@ function PackageForm({ username, onNew }: { username: string; onNew: () => void 
   return <section className="space-y-4"><header><h1>Package voucher</h1><p>Combine visa, ticket, hotel and transport amounts in PKR. Quantity multiplies each agreed component rate. This financial voucher does not issue a visa or confirm supplier reservations. Record and review receipts from the saved package booking.</p></header>
     {error && <p role="alert">{error}</p>}
     {!saved && <button type="button" className={button} disabled={busy} onClick={() => void recover()}>Check saved submission</button>}
-    {saved && <div><p role="status">Package {saved.bookingNumber} confirmed.</p><Link className="underline" href={`/admin/manage/umrah-bookings?record=${encodeURIComponent(saved.id)}`}>Review package {saved.bookingNumber}</Link><button type="button" className={button} onClick={onNew}>Start another package</button></div>}
+    {saved && <div><p role="status">Package {saved.bookingNumber} confirmed.</p><Link className="underline" href={`/admin/manage/umrah-bookings?record=${encodeURIComponent(saved.id)}`}>Review package {saved.bookingNumber}</Link><a className="mx-3 underline" href={`/api/v1/pdf/umrah-booking/${encodeURIComponent(saved.id)}?mode=INCLUDED`} target="_blank" rel="noreferrer">Package PDF</a><a className="mr-3 underline" href={`/api/v1/pdf/umrah-booking/${encodeURIComponent(saved.id)}?mode=EXCLUDED`} target="_blank" rel="noreferrer">PDF without prices</a><button type="button" className={button} onClick={onNew}>Start another package</button></div>}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"PACKAGE"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved} className="space-y-4"><legend className="sr-only">Package voucher details</legend>
       <div className="grid gap-3 sm:grid-cols-3"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={reference("customerId", "Billing customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={reference("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
       {rows.map((row, i) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3"><legend>Component {i + 1}</legend>
@@ -82,6 +84,7 @@ function PackageForm({ username, onNew }: { username: string; onNew: () => void 
         <label>Unit buying<input className={control} inputMode="decimal" value={row.buying} onChange={e => change(row.id, "buying", e.target.value)} required /></label>
         <label>Unit selling<input className={control} inputMode="decimal" value={row.selling} onChange={e => change(row.id, "selling", e.target.value)} required /></label>
         <ReferenceInput field={reference(`supplier_${row.id}`, `Supplier for component ${i + 1}`, "suppliers", supplierRequired(row.buying))} value="" disabled={busy || !!saved} />
+        {row.kind === "TICKET" && <FlightItineraryFields prefix={`flight_${row.id}_`} label={`Flight itinerary for component ${i + 1}`} />}
         <button type="button" className={button} disabled={rows.length <= 1} onClick={() => setRows(prior => prior.filter(value => value.id !== row.id))}>Remove component {i + 1}</button>
       </fieldset>)}
       <button type="button" className={button} disabled={rows.length >= 100} onClick={() => { const id = serial.current++; setRows(prior => [...prior, { ...first()[0], id }]); }}>Add component</button>

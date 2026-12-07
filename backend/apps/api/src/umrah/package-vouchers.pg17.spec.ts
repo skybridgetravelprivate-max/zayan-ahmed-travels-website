@@ -37,6 +37,8 @@ test("PG17 package atomic retry, multi-supplier cost and scoped recovery", { ski
     const row = results[0];
     assert.equal((await db.invoiceContext.findUniqueOrThrow({ where: { kind_sourceId: { kind: "PACKAGE", sourceId: row.id } } })).manualVoucherNo, "SYN-PACKAGE");
     assert.deepEqual(await readInvoiceContext(db as never, user, "PACKAGE", row.id), { manualVoucherNo: "SYN-PACKAGE", consultantName: null, shirkaName: null }); assert.equal(new Set(results.map(r => r.id)).size, 1);
+    assert.equal((await readInvoiceContext(db as never, { ...user, id: "different-reader", permissions: ["umrah.view"] }, "PACKAGE", row.id)).manualVoucherNo, "SYN-PACKAGE");
+    await assert.rejects(readInvoiceContext(db as never, { ...user, permissions: ["booking.view"] }, "PACKAGE", row.id), { status: 403 });
     assert.equal(row.net.toFixed(2), "1.00"); assert.equal(row.cost.toFixed(2), "0.50"); assert.equal(row.profit.toFixed(2), "0.50"); assert.equal(row.paid.toFixed(2), "0.00");
     assert.equal("packageSubmissionHash" in row, false);
     assert.equal((await db.umrahBooking.findUniqueOrThrow({ where: { id: row.id } })).departureDate, null);

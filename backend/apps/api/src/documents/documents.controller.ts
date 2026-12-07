@@ -1,4 +1,5 @@
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
+import { storedPackageVoucher } from "../umrah/stored-package-voucher";
 import { transportInvoiceDetails } from "../workflows/transport-invoices";
 import { websiteImage } from "../website/website-image";
 import {
@@ -292,12 +293,16 @@ export class PdfController {
       include: { customer: true, passengers: { include: { passenger: true } } },
     });
     if (!b) return res.status(404).send("Not found");
+    const packageVoucher = storedPackageVoucher(b.packageComponents);
+    if (packageVoucher && !packageVoucher.net.equals(b.net)) throw new BadRequestException("Package totals need review");
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
-      doc.fontSize(16).text(`Umrah Booking ${b.bookingNumber}`);
+      doc.fontSize(16).text(`${packageVoucher ? "Package Voucher" : "Umrah Booking"} ${b.bookingNumber}`);
+      if (packageVoucher) doc.fontSize(10).text("Financial voucher only. Supplier reservations and travel documents require separate confirmation.");
       this.pdf.writeKV(doc, [
         ["Document no.", b.bookingNumber],
-        ["Date", b.createdAt.toDateString()],
+        [packageVoucher ? "Voucher date (UTC)" : "Date", packageVoucher?.date || b.createdAt.toDateString()],
+        ...(packageVoucher ? [["Currency", "PKR"] as [string, string]] : []),
         ["Customer", b.customer.fullName],
         ["Departure", b.departureDate?.toDateString() || "-"],
         ["Return", b.returnDate?.toDateString() || "-"],
@@ -305,6 +310,11 @@ export class PdfController {
       (b.passengers || []).forEach((p) =>
         doc.text(`PAX: ${p.passenger?.fullName || p.passengerId}`),
       );
+      for (const [index, row] of (packageVoucher?.components || []).entries()) {
+        this.pdf.writeKV(doc, [[`Component ${index + 1}`, row.kind], ["Description", row.description], ["Quantity", String(row.qty)]]);
+        this.writeFlightItinerary(doc, row.flights);
+        this.pdf.customerLines(m, [{ label: "Unit selling", value: row.selling }, { label: "Component total", value: row.net }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
+      }
       this.pdf
         .customerLines(m, [
           { label: "Selling", value: b.sellingPrice.toFixed(2) },

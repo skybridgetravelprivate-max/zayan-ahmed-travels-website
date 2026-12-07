@@ -1,0 +1,21 @@
+import { BadRequestException } from "@nestjs/common";
+import { packageVoucherInput } from "./package-voucher-input";
+
+/** Validate the versioned posting snapshot and project only customer-facing fields. */
+export function storedPackageVoucher(raw: unknown) {
+  if (raw == null) return null;
+  const fail = () => { throw new BadRequestException("Stored package components need review"); };
+  if (typeof raw !== "object" || Array.isArray(raw)) return fail();
+  const value = raw as Record<string, unknown>;
+  if (value.version !== 1 || !Array.isArray(value.components)) return fail();
+  const rows = value.components.map(raw => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail();
+    const row = raw as Record<string, unknown>;
+    if (!Number.isSafeInteger(row.qty) || typeof row.cost !== "string" || typeof row.net !== "string") return fail();
+    if (row.flights !== undefined && (!Array.isArray(row.flights) || (row.kind !== "TICKET" && row.flights.length))) return fail();
+    return row;
+  });
+  const parsed = packageVoucherInput({ date: value.date, customerId: "snapshot", components: rows.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, buying: row.buying, selling: row.selling, supplierId: row.supplierId ?? undefined, ...(Array.isArray(row.flights) && row.flights.length ? { flights: row.flights } : {}) })) });
+  for (const [index, row] of rows.entries()) if (row.cost !== parsed.components[index].cost || row.net !== parsed.components[index].net) return fail();
+  return { date: parsed.date, net: parsed.net, components: parsed.components.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, selling: row.selling, net: row.net, flights: row.flights })) };
+}
