@@ -5,6 +5,15 @@ import { serviceVoucherInput } from "./service-vouchers";
 import { invoiceContextInput, readInvoiceContext, writeInvoiceContext } from "./invoice-context";
 import type { AuthUser } from "../auth/auth.types";
 import type { PrismaService } from "../common/prisma.service";
+import { receiptBatchInput } from "./receipt-operations";
+
+test("batch receipt allocation is explicit, exact, unique and bounded without automatic distribution", () => {
+  const first = { source: "ticketSaleId", sourceId: "ticket", amount: "0.10" }, second = { source: "serviceInvoiceId", sourceId: "invoice", amount: "0.20" };
+  const body = { customerId: "customer", branchId: "branch", amount: "0.30", method: "CASH", allocations: [first, second] };
+  assert.equal(receiptBatchInput(body).amount, "0.30");
+  assert.deepEqual(receiptBatchInput(body), receiptBatchInput({ ...body, allocations: [second, first] }));
+  for (const raw of [null, { ...body, amount: "0.31" }, { ...body, method: "CARD" }, { ...body, branchId: undefined }, { ...body, notes: "bad\u0000text" }, { ...body, allocations: [] }, { ...body, allocations: [first, first] }, { ...body, allocations: [{ ...first, amount: "0" }] }, { ...body, allocations: [{ ...first, source: "unknown" }] }, { ...body, allocations: [{ ...first, amount: "0.001" }] }, { ...body, allocations: Array(26).fill(first) }, { ...body, automaticAllocation: true }]) assert.throws(() => receiptBatchInput(raw));
+});
 
 test("commercial references reject forged fields and preserve legacy missing context", () => {
   assert.equal(invoiceContextInput(undefined), undefined);

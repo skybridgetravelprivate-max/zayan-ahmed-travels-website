@@ -178,3 +178,27 @@ test("package PDF prints every component and ticket itinerary, hides buying and 
     assert.equal(draws, 1);
   }
 });
+
+test("receipt batch PDF prints reconciled allocations and requires global finance authority before reading", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { createHash } = await import("node:crypto");
+  const { receiptBatchInput } = await import("../finance/receipt-operations");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never); let draws = 0, reads = 0;
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => { draws++; return draw(document); } };
+    const reference = "rb_" + "a".repeat(64), receipt = { id: "r", receiptNo: "REC-SYN", amount: new Prisma.Decimal("0.30"), customerId: "customer", branchId: "branch", serviceInvoiceId: "invoice", bookingId: null, ticketSaleId: null, hotelBookingId: null, transportBookingId: null, starBookingId: null, serviceInvoice: { invoiceNumber: "INV-SYN" } };
+    const fingerprint = createHash("sha256").update(JSON.stringify(receiptBatchInput({ customerId: "customer", branchId: "branch", amount: "0.30", method: "CASH", allocations: [{ source: "serviceInvoiceId", sourceId: "invoice", amount: "0.30" }] }))).digest("hex");
+    const batch = { id: reference, batchNumber: "RB-SYN", customerId: "customer", branchId: "branch", amount: new Prisma.Decimal("0.30"), method: "CASH", createdAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, branch: { name: "Synthetic branch" }, notes: "", receipts: [receipt], fingerprint, createdById: "actor" };
+    const db = { receiptBatch: { findUnique: async () => { reads++; return batch; } }, auditLog: { findUnique: async () => ({ action: "CREATE_RECEIPT_BATCH", entity: "ReceiptBatch", userId: "actor", after: { fingerprint } }), findFirst: async () => null }, $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db) };
+    const controller = new PdfController(db as never, renderer as never);
+    await assert.rejects(controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: false, permissions: ["account.view", "document.view"] } } as never), { status: 403 });
+    assert.equal(reads, 0);
+    await controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.ok(output.includes("REC-SYN") && output.includes("INV-SYN"));
+    assert.equal(output.some(value => value.includes("0.30")), mode === "INCLUDED");
+    batch.amount = new Prisma.Decimal("0.31");
+    await assert.rejects(controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: true } } as never), { status: 409 });
+    assert.equal(draws, 1);
+  }
+});

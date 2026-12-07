@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
   agencies Agent[]
@@ -344,6 +345,7 @@ model RolePermission {
 }
 
 model User {
+  receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
   agencyMembership AgencyMembership?
@@ -849,6 +851,7 @@ model ComplaintEvent {
 }
 
 model Customer {
+  receiptBatches ReceiptBatch[]
   ticketSeatBookings TicketSeatBooking[]
   id                String    @id @default(cuid())
   customerNumber    String    @unique
@@ -2022,6 +2025,8 @@ model Payment {
 }
 
 model Receipt {
+  batchId String?
+  batch ReceiptBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
   id              String         @id @default(cuid())
   receiptNo       String         @unique
   customerId      String?
@@ -2042,6 +2047,7 @@ model Receipt {
   createdAt       DateTime       @default(now())
 
   @@index([customerId])
+  @@index([batchId])
   @@index([paymentMethodId])
   @@index([date])
   ticketSaleId          String?
@@ -2062,6 +2068,26 @@ model Receipt {
   @@index([starBookingId])
   @@index([serviceInvoiceId])
 
+}
+
+model ReceiptBatch {
+  id String @id
+  batchNumber String @unique
+  fingerprint String @db.VarChar(64)
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  amount Decimal @db.Decimal(18, 2)
+  method String
+  notes String?
+  createdAt DateTime @default(now())
+  receipts Receipt[]
+
+  @@index([customerId, createdAt])
+  @@index([branchId, createdAt])
 }
 
 model Expense {

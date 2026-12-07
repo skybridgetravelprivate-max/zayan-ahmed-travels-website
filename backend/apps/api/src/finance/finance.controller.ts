@@ -3,7 +3,7 @@ import { invoiceLines, sumMoney } from "./invoice-lines";
 import { PaymentOperations, paymentSubmissionId, type PaymentInput } from "./payment-operations";
 import { money, type MoneyInput } from "./money";
 import { GlobalFinanceGuard } from "../auth/global-finance.guard";
-import { ReceiptOperations, receiptSubmissionId, type ReceiptInput } from "./receipt-operations";
+import { ReceiptOperations, receiptBatchDetails, receiptSubmissionId, type ReceiptInput } from "./receipt-operations";
 import { BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { PrismaService } from "../common/prisma.service";
@@ -115,6 +115,46 @@ export class FinanceController {
 
   private receiptId(userId: string, key: unknown) { return receiptSubmissionId(userId, key); }
   private get receiptOperations() { return new ReceiptOperations(this.prisma, this.seq, this.audit, this.accounting); }
+
+  @Post("receipt-batches")
+  @RequirePermission("account.post")
+  createReceiptBatch(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return this.receiptOperations.createBatch(body, req.user, key);
+  }
+
+  @Get("receipt-batches/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  receiptBatchSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return this.receiptOperations.batchSubmission(req.user, key);
+  }
+
+  @Get("receipt-batches/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  receiptBatchCandidates(@Query() query: { customerId?: string; branchId?: string; q?: string }, @Req() req: Request & { user: AuthUser }) {
+    return this.receiptOperations.batchCandidates(query, req.user);
+  }
+
+  @Get("receipt-batches")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  receiptBatchHistory(@Query() query: { page?: string; q?: string }, @Req() req: Request & { user: AuthUser }) {
+    return this.receiptOperations.batchHistory(query, req.user);
+  }
+
+  @Get("receipt-batches/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  receiptBatchDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return receiptBatchDetails(this.prisma, req.user, id);
+  }
+
+  @Post("receipt-batches/:id/review")
+  @RequirePermission("account.post")
+  reviewReceiptBatch(@Param("id") id: string, @Body() body: { reviewed?: boolean }, @Req() req: Request & { user: AuthUser }) {
+    return this.receiptOperations.reviewBatch(id, body.reviewed === true, req.user);
+  }
 
   @Get("receipts/submission/:key")
   @Header("Cache-Control", "private, no-store")

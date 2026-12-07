@@ -1,5 +1,6 @@
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
+import { receiptBatchDetails } from "../finance/receipt-operations";
 import { transportInvoiceDetails } from "../workflows/transport-invoices";
 import { websiteImage } from "../website/website-image";
 import {
@@ -588,6 +589,22 @@ export class PdfController {
           { label: "Balance", value: inv.net.minus(inv.paid).toFixed(2) },
         ])
         .forEach((x) => doc.text(`${x.label}: ${x.value}`));
+    });
+  }
+
+  @Get("receipt-batch/:id")
+  async receiptBatch(@Param("id") id: string, @Query("mode") mode: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
+    const batch = await receiptBatchDetails(this.prisma, req.user, id), m = this.pdf.parseMode(mode);
+    return this.pdf.pipeA4(res, batch.batchNumber, m, doc => {
+      doc.fontSize(16).text(`Receipt Batch ${batch.batchNumber}`);
+      this.pdf.writeKV(doc, [["Date (UTC)", batch.createdAt.toISOString().slice(0, 10)], ["Customer", batch.customer.fullName], ["Branch", batch.branch.name], ["Method", batch.method], ["Currency", "PKR"]]);
+      for (const receipt of batch.receipts) {
+        const invoice = receipt.serviceInvoice?.invoiceNumber || receipt.ticketSale?.ticketNumber || receipt.hotelBooking?.bookingNumber || receipt.transportBooking?.bookingNumber || receipt.booking?.bookingNumber || receipt.starBookingId || "Linked invoice";
+        this.pdf.writeKV(doc, [["Receipt", receipt.receiptNo], ["Invoice", invoice]]);
+        this.pdf.customerLines(m, [{ label: "Allocated receipt amount", value: receipt.amount.toFixed(2) }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
+      }
+      this.pdf.customerLines(m, [{ label: "Total received", value: batch.amount.toFixed(2) }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
+      if (batch.notes) doc.text(batch.notes);
     });
   }
 
