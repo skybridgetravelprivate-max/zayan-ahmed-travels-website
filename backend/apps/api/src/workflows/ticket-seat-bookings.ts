@@ -7,6 +7,7 @@ import type { AuditService } from "../common/audit.service";
 import type { AuthUser } from "../auth/auth.types";
 import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere, customerBranchWhere, requirePermission } from "../auth/record-scope";
 import { submissionId } from "../common/submission-id";
+import { businessDate } from "../crm/business-day";
 
 function ref(value: unknown) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(value)) throw new BadRequestException("Select a valid group, branch and customer");
@@ -100,9 +101,22 @@ export async function changeTicketSeatBooking(db: PrismaService, audit: AuditSer
 }
 
 export async function listTicketSeatBookings(db: PrismaService, user: AuthUser, query: Record<string, string>) {
+  requirePermission(user, "ticket.view");
+  if (Object.entries(query).some(([key, value]) => !["page", "groupId", "status", "sector", "dateFrom", "dateTo"].includes(key) || typeof value !== "string")) throw new BadRequestException("Invalid booking filters");
   const page = Number(query.page || "1");
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Select a valid booking page");
-  const where = { ...scope(user), ...(query.groupId ? { groupId: ref(query.groupId) } : {}) };
+  const status = query.status || "", sector = (query.sector || "").trim();
+  if (status && !["HELD", "BOOKED", "RELEASED"].includes(status)) throw new BadRequestException("Select a valid booking status");
+  if (sector.length > 80 || /[\u0000-\u001f\u007f]/.test(sector)) throw new BadRequestException("Sector must be plain text, at most 80 characters");
+  let createdAt: { gte: Date; lt: Date } | undefined;
+  if (query.dateFrom || query.dateTo) {
+    try {
+      const gte = businessDate("UTC", query.dateFrom || ""), lt = businessDate("UTC", query.dateTo || "", true);
+      if (lt <= gte || lt.getTime() - gte.getTime() > 366 * 86400000) throw new Error("range");
+      createdAt = { gte, lt };
+    } catch { throw new BadRequestException("Select both UTC creation dates, in order, within 366 days"); }
+  }
+  const where: Prisma.TicketSeatBookingWhereInput = { ...scope(user), ...(query.groupId ? { groupId: ref(query.groupId) } : {}), ...(status ? { status } : {}), ...(sector ? { group: { sector: { contains: sector, mode: "insensitive" } } } : {}), ...(createdAt ? { createdAt } : {}) };
   const [total, rows] = await db.$transaction([db.ticketSeatBooking.count({ where }), db.ticketSeatBooking.findMany({ where, select: publicBooking, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 25, take: 25 })], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   return { rows, total, page, pageSize: 25 };
 }

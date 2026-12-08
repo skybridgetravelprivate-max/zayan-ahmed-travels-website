@@ -73,3 +73,11 @@ Group seat history now links to a printable allocation record. A dedicated read 
 Fifteen document tests pass, including permission rejection before reads and foreign-branch rejection before PDF output. The disposable PostgreSQL seat journey passes with read-only detail access, denied creator-only reads, private-field exclusion and released status reads; journal counts are unchanged. API build, both lint checks, website TypeScript and all 20 staff tests pass. Synthetic HELD/BOOKED/RELEASED PDFs each have one page; released output has been rendered and visually inspected. Website packaging and browser link acceptance are pending. This is local only and does not close group pricing/issuance or full reference parity.
 
 Website build/Hostinger packaging and browser link acceptance passed: a fresh synthetic two-seat hold appeared in history and its PDF downloaded with HELD, the correct customer and allocation-only wording. At 390px the document width remained 375px. Temporary tab and synthetic processes are closed. No intermediate deployment.
+
+## Shared remaining batch: group seat history filters
+
+Added status, case-insensitive sector and paired UTC creation-date filters to group seat history. Pagination and reload retain the applied filters. Dates refer explicitly to booking creation, not flight departure; a selected range is limited to 366 days. Invalid/missing/reversed calendar dates, unknown status/query fields and control characters are rejected. Read permission and existing customer/branch scope remain enforced. A request generation check prevents slower initial responses from replacing newer filtered results.
+
+The extended disposable PostgreSQL journey passed first/last-day boundaries, status and sector combinations, empty ranges, foreign branch exclusion, invalid inputs and view permission checks without financial writes. API build, both lint checks and website TypeScript pass. Website packaging and browser acceptance are pending; no deployment.
+
+Website build/Hostinger packaging and browser acceptance also passed. Creation dates plus lower-case sector and HELD returned only matching rows; RELEASED yielded an empty result, reload retained the applied filters, and clearing dates/status restored the sector rows. Temporary tab and synthetic app/database are closed. No intermediate deployment.

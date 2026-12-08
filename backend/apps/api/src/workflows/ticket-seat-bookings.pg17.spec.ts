@@ -60,6 +60,18 @@ test("PG17 group seat holds, confirmation and release serialize capacity and pre
     const failingAudit = { log: async () => { throw new Error("Synthetic audit failure"); } } as unknown as AuditService;
     const active = race.find(r => r.status === "fulfilled");
     assert.ok(active && active.status === "fulfilled");
+    await db.ticketSeatBooking.update({ where: { id: first.id }, data: { createdAt: new Date("2035-01-01T00:00:00Z") } });
+    await db.ticketSeatBooking.update({ where: { id: active.value.id }, data: { createdAt: new Date("2035-01-02T23:59:59.999Z") } });
+    const filters = { groupId: group.id, dateFrom: "2035-01-01", dateTo: "2035-01-02", sector: "isb-jed" };
+    assert.equal((await listTicketSeatBookings(db as never, user, filters)).total, 2);
+    assert.equal((await listTicketSeatBookings(db as never, user, { ...filters, status: "RELEASED" })).total, 1);
+    assert.equal((await listTicketSeatBookings(db as never, user, { ...filters, status: "HELD" })).total, 1);
+    assert.equal((await listTicketSeatBookings(db as never, user, { ...filters, dateTo: "2035-01-01" })).rows[0].id, first.id);
+    assert.equal((await listTicketSeatBookings(db as never, user, { ...filters, dateFrom: "2035-01-03", dateTo: "2035-01-03" })).total, 0);
+    assert.equal((await listTicketSeatBookings(db as never, user, { ...filters, sector: "DOH" })).total, 0);
+    assert.equal((await listTicketSeatBookings(db as never, outsider, filters)).total, 0);
+    for (const bad of [{ dateFrom: "2035-02-30", dateTo: "2035-03-01" }, { dateFrom: "2035-01-01" }, { dateFrom: "2035-01-02", dateTo: "2035-01-01" }, { dateFrom: "2035-01-01", dateTo: "2037-01-01" }, { status: "ISSUED" }, { sector: "bad\u0000sector" }, { ignored: "field" }]) await assert.rejects(listTicketSeatBookings(db as never, user, bad), { status: 400 });
+    await assert.rejects(listTicketSeatBookings(db as never, { ...user, permissions: ["ticket.create"] }, filters), { status: 403 });
     await assert.rejects(changeTicketSeatBooking(db as never, failingAudit, user, active.value.id, "release", randomUUID()), /Synthetic audit failure/);
     assert.equal((await db.ticketSeatBooking.findUniqueOrThrow({ where: { id: active.value.id } })).status, "HELD");
     await assert.rejects(hold({ ...input, seats: 1 }, failedKey, failingAudit), /Synthetic audit failure/);
