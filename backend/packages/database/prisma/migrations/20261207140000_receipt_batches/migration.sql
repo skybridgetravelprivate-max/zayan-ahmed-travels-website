@@ -19,5 +19,12 @@ CREATE INDEX "ReceiptBatch_branchId_createdAt_idx" ON "ReceiptBatch"("branchId",
 ALTER TABLE "Receipt" ADD COLUMN "batchId" TEXT REFERENCES "ReceiptBatch"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 CREATE INDEX "Receipt_batchId_idx" ON "Receipt"("batchId");
 ALTER TABLE "ReceiptBatch" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE "ReceiptBatch" FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE "ReceiptBatch" FROM PUBLIC;
+DO $$ DECLARE role_name TEXT; BEGIN
+ FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
+   EXECUTE format('REVOKE ALL ON TABLE "ReceiptBatch" FROM %I',role_name);
+  END IF;
+ END LOOP;
+END $$;
 COMMIT;

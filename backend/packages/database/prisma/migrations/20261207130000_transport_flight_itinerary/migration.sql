@@ -11,5 +11,12 @@ ALTER TABLE "TransportBooking" ADD CONSTRAINT "TransportBooking_flightItinerary_
   ) IS TRUE
 );
 ALTER TABLE "TransportBooking" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE "TransportBooking" FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE "TransportBooking" FROM PUBLIC;
+DO $$ DECLARE role_name TEXT; BEGIN
+ FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
+   EXECUTE format('REVOKE ALL ON TABLE "TransportBooking" FROM %I',role_name);
+  END IF;
+ END LOOP;
+END $$;
 COMMIT;
