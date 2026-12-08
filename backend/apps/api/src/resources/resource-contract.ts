@@ -24,6 +24,8 @@ type ModuleSpec = {
 // Explicit public projection and write contract. Prisma owns scalar types and enums;
 // adding a database column never automatically exposes it through this console.
 export const MANAGEMENT: Record<string, ModuleSpec> = {
+  consultants: { title: "Consultants", group: "Setup", fields: "code name phone email status", write: "name phone email status", superOnly: true },
+  shirka: { title: "Shirka companies", group: "Setup", fields: "code name phone email status", write: "name phone email status", superOnly: true },
   "passenger-documents": {
     title: "Passenger documents",
     group: "CRM",
@@ -195,8 +197,8 @@ export const MANAGEMENT: Record<string, ModuleSpec> = {
     title: "Ticket groups",
     group: "Flights",
     fields:
-      "groupNumber sector airlineId departureDate totalSeats reservedSeats status",
-    write: "sector airlineId departureDate totalSeats status",
+      "groupNumber groupName groupCategory pnr supplierId sector airlineId departureDate returnDate totalSeats reservedSeats status buyingCurrencyCode buyingAdultPrice buyingChildPrice buyingInfantPrice sellingCurrencyCode sellingAdultPrice sellingChildPrice sellingInfantPrice",
+    write: "groupName groupCategory pnr supplierId sector airlineId departureDate returnDate totalSeats status buyingCurrencyCode buyingAdultPrice buyingChildPrice buyingInfantPrice sellingCurrencyCode sellingAdultPrice sellingChildPrice sellingInfantPrice",
   },
   pnr: {
     title: "PNR records",
@@ -506,6 +508,7 @@ export function fieldsFor(
           type: f.kind === "enum" ? "select" : f.type,
           required: f.isRequired && !f.hasDefaultValue,
           nullable: !f.isRequired,
+          ...(resource === "ticket-groups" && name === "status" ? { options: ["OPEN", "CLOSED"] } : {}),
           ...(f.kind === "enum"
             ? {
                 options: Prisma.dmmf.datamodel.enums

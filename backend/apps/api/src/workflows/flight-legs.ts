@@ -7,7 +7,7 @@ export function flightLegsInput(raw: unknown): FlightLeg[] {
     if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => !["flightNumber", "from", "to", "departureAt", "arrivalAt"].includes(k))) throw new BadRequestException("Invalid flight leg");
     const text = (key: string, max: number) => {
       const field = (value as Record<string, unknown>)[key];
-      if (typeof field !== "string" || !field.trim() || field.length > max) throw new BadRequestException("Complete each flight leg");
+      if (typeof field !== "string" || !field.trim() || field.length > max || /[\u0000-\u001f\u007f]/.test(field)) throw new BadRequestException("Complete each flight leg");
       return field.trim();
     };
     const instant = (key: string) => {

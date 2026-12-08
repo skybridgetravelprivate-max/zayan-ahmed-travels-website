@@ -2,6 +2,55 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { serviceVoucherInput } from "./service-vouchers";
+import { invoiceContextInput, readInvoiceContext, writeInvoiceContext } from "./invoice-context";
+import type { AuthUser } from "../auth/auth.types";
+import type { PrismaService } from "../common/prisma.service";
+import { receiptBatchInput } from "./receipt-operations";
+
+test("batch receipt allocation is explicit, exact, unique and bounded without automatic distribution", () => {
+  const first = { source: "ticketSaleId", sourceId: "ticket", amount: "0.10" }, second = { source: "serviceInvoiceId", sourceId: "invoice", amount: "0.20" };
+  const body = { customerId: "customer", branchId: "branch", amount: "0.30", method: "CASH", allocations: [first, second] };
+  assert.equal(receiptBatchInput(body).amount, "0.30");
+  assert.deepEqual(receiptBatchInput(body), receiptBatchInput({ ...body, allocations: [second, first] }));
+  for (const raw of [null, { ...body, amount: "0.31" }, { ...body, method: "CARD" }, { ...body, branchId: undefined }, { ...body, notes: "bad\u0000text" }, { ...body, allocations: [] }, { ...body, allocations: [first, first] }, { ...body, allocations: [{ ...first, amount: "0" }] }, { ...body, allocations: [{ ...first, source: "unknown" }] }, { ...body, allocations: [{ ...first, amount: "0.001" }] }, { ...body, allocations: Array(26).fill(first) }, { ...body, automaticAllocation: true }]) assert.throws(() => receiptBatchInput(raw));
+});
+
+test("commercial references reject forged fields and preserve legacy missing context", () => {
+  assert.equal(invoiceContextInput(undefined), undefined);
+  assert.equal(invoiceContextInput({}), undefined);
+  assert.deepEqual(invoiceContextInput({ manualVoucherNo: " Manual-1 ", consultantId: "con_1", shirkaId: "sh-1" }), { manualVoucherNo: "Manual-1", consultantId: "con_1", shirkaId: "sh-1" });
+  for (const raw of [null, [], { commission: "10" }, { manualVoucherNo: "bad\nvalue" }, { consultantId: "bad/id" }, { shirkaId: 2 }, { manualVoucherNo: "x".repeat(101) }]) assert.throws(() => invoiceContextInput(raw));
+});
+
+const contextUser: AuthUser = { id: "actor", email: "test@example.invalid", username: "test", fullName: "Synthetic", permissions: ["ticket.view"], roleNames: [], branchIds: ["branch"], defaultBranchId: "branch", isSuperAdmin: false };
+function contextFixture() {
+  const context = { branchId: "branch", createdById: "actor", manualVoucherNo: "Manual-1", consultantName: "Saved consultant", shirkaName: "Saved Shirka", consultantId: "private", createdAt: new Date() };
+  const parent = { branchId: "branch", tickets: [{ branchId: "branch", customerId: "customer", passengerId: null }] };
+  const customer = { branchId: "branch", leadId: null };
+  const db = { invoiceContext: { findUnique: async () => context }, entryVoucher: { findUnique: async () => parent }, customer: { findUnique: async () => customer } };
+  return { db: db as unknown as PrismaService, context, parent, customer };
+}
+test("commercial context reads expose only public references and enforce parent/people branch scope", async () => {
+  const fixture = contextFixture();
+  assert.deepEqual(await readInvoiceContext(fixture.db, contextUser, "TICKET", "voucher"), { manualVoucherNo: "Manual-1", consultantName: "Saved consultant", shirkaName: "Saved Shirka" });
+  fixture.customer.branchId = "other";
+  await assert.rejects(readInvoiceContext(fixture.db, contextUser, "TICKET", "voucher"));
+  fixture.customer.branchId = "branch"; fixture.parent.branchId = "other";
+  await assert.rejects(readInvoiceContext(fixture.db, contextUser, "TICKET", "voucher"));
+});
+test("commercial context blocks unrelated actors, service invoices and malformed child groups", async () => {
+  const fixture = contextFixture();
+  await assert.rejects(readInvoiceContext(fixture.db, { ...contextUser, id: "other", permissions: ["ticket.create"] }, "TICKET", "voucher"));
+  await assert.rejects(readInvoiceContext(fixture.db, contextUser, "GENERAL", "invoice"));
+  await assert.rejects(readInvoiceContext(fixture.db, contextUser, "__proto__", "invoice"));
+  fixture.parent.tickets = [];
+  await assert.rejects(readInvoiceContext(fixture.db, contextUser, "TICKET", "voucher"));
+  fixture.parent.tickets = Array(26).fill({ branchId: "branch", customerId: "customer", passengerId: null });
+  await assert.rejects(readInvoiceContext(fixture.db, contextUser, "TICKET", "voucher"));
+});
+test("legacy posting without commercial context performs no database operation", async () => {
+  await writeInvoiceContext({} as Parameters<typeof writeInvoiceContext>[0], contextUser, "TICKET", "voucher", "branch");
+});
 
 const valid = { date: "2035-01-02", customerId: "customer", supplierId: "supplier", tax: "0.20", discount: "0.20", lines: [{ description: "Synthetic service", qty: 3, unitPrice: "0.20", cost: "0.10" }] };
 test("service voucher uses exact quantity rates and independent supplier costs", () => {

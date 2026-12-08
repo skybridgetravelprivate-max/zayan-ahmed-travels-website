@@ -3,6 +3,18 @@ import "reflect-metadata";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ticketVoucherInput, ticketVoucherId } from "./ticket-vouchers";
+import { groupItineraryInput, groupFlightSnapshot } from "./ticket-group-itinerary";
+
+test("group itinerary validates revisions, explicit clearing and chronological flight snapshots", () => {
+  const flights = [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00:00.123Z", arrivalAt: "2035-01-02T09:00Z" }];
+  const input = groupItineraryInput({ revision: 0, reviewed: true, flights });
+  assert.equal(input.flights[0].departureAt, flights[0].departureAt);
+  assert.equal(input.flights[0].arrivalAt, "2035-01-02T09:00:00.000Z");
+  assert.deepEqual(groupItineraryInput({ revision: 1, reviewed: true, flights: [] }).flights, []);
+  assert.deepEqual(groupFlightSnapshot(null), []);
+  for (const raw of [{ revision: -1, reviewed: true, flights }, { revision: 0.5, reviewed: true, flights }, { revision: 0, flights }, { revision: 0, reviewed: true }, { revision: 0, reviewed: true, flights, reservedSeats: 10 }, { revision: 0, reviewed: true, flights: [{ ...flights[0], arrivalAt: "2035-01-01T05:00Z" }] }, { revision: 0, reviewed: true, flights: Array(21).fill(flights[0]) }]) assert.throws(() => groupItineraryInput(raw));
+  for (const raw of [{ version: 2, flights }, { version: 1 }, { version: 1, flights: [] }, { version: 1, flights, costs: "private" }]) assert.throws(() => groupFlightSnapshot(raw));
+});
 
 const row = { ticketNumber: " TKT-1 ", customerId: "customer", supplierId: "supplier", fare: "0.10", tax: "0.20", cost: "0.10" };
 const valid = { date: "2035-01-02", tickets: [row] };

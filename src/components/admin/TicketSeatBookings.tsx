@@ -7,6 +7,7 @@ import { clearReceiptRetry, receiptRetryKey, savedReceiptRetryKey } from "@/lib/
 
 type Booking = { id: string; bookingNumber: string; seats: number; status: string; group: { groupNumber: string }; customer: { fullName: string } };
 type Availability = { groupNumber: string; totalSeats: number; reservedSeats: number; availableSeats: number | null; status: string; needsReconciliation: boolean };
+type HistoryFilters = { dateFrom?: string; dateTo?: string; sector?: string; status?: string };
 const control = "rounded border border-line bg-white px-3 py-2";
 function booking(value: Booking) {
   if (!value || typeof value.id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(value.id) || typeof value.bookingNumber !== "string" || !["HELD", "BOOKED", "RELEASED"].includes(value.status) || !Number.isSafeInteger(value.seats) || !value.group || !value.customer) throw new Error("Booking response could not be verified. Check saved submission.");
@@ -19,22 +20,37 @@ async function read(response: Response) {
 
 export function TicketSeatBookings({ username, canCreate, canEdit }: { username: string; canCreate: boolean; canEdit: boolean }) {
   const scope = `ticket-seat-booking:${username}`, formRef = useRef<HTMLFormElement>(null), posting = useRef(false);
+  const activeFilters = useRef<HistoryFilters>({}), historyRequest = useRef(0);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState<Booking | null>(null);
   const [rows, setRows] = useState<Booking[]>([]), [page, setPage] = useState(1), [total, setTotal] = useState(0), [availability, setAvailability] = useState<Availability | null>(null);
   const load = useCallback(async (next = 1) => {
-    const result = await read(await fetch(`/api/v1/workflows/ticket-seat-bookings?page=${next}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) }));
+    const request = ++historyRequest.current;
+    const params = new URLSearchParams({ ...activeFilters.current, page: String(next) });
+    const result = await read(await fetch(`/api/v1/workflows/ticket-seat-bookings?${params}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) }));
+    if (request !== historyRequest.current) return;
     if (!Array.isArray(result.rows) || !Number.isSafeInteger(result.total)) throw new Error("Booking history is unavailable.");
     setRows(result.rows.map(booking)); setPage(next); setTotal(result.total);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
+    const request = ++historyRequest.current;
     void fetch("/api/v1/workflows/ticket-seat-bookings?page=1", { cache: "no-store", redirect: "error", signal: controller.signal })
       .then(read).then(result => {
+        if (request !== historyRequest.current || controller.signal.aborted) return;
         if (!Array.isArray(result.rows) || !Number.isSafeInteger(result.total)) throw new Error("Invalid history");
         setRows(result.rows.map(booking)); setTotal(result.total);
-      }).catch(() => { if (!controller.signal.aborted) setError("Booking history is unavailable. Retry history."); });
+      }).catch(() => { if (!controller.signal.aborted && request === historyRequest.current) setError("Booking history is unavailable. Retry history."); });
     return () => controller.abort();
   }, []);
+
+  async function filterHistory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (busy) return;
+    const data = new FormData(event.currentTarget), dateFrom = String(data.get("dateFrom") || ""), dateTo = String(data.get("dateTo") || "");
+    if (!!dateFrom !== !!dateTo || (dateFrom && dateFrom > dateTo)) { setError("Select both creation dates in order."); return; }
+    activeFilters.current = { dateFrom, dateTo, sector: String(data.get("sector") || "").trim(), status: String(data.get("status") || "") };
+    setBusy(true); setError("");
+    try { await load(1); } catch { setRows([]); setTotal(0); setPage(1); setError("History filters could not be applied. Use a UTC range of at most 366 days."); } finally { setBusy(false); }
+  }
 
   async function checkAvailability() {
     const form = formRef.current;
@@ -98,7 +114,15 @@ export function TicketSeatBookings({ username, canCreate, canEdit }: { username:
       {availability && <p role="status">{availability.groupNumber} · {availability.status} · Capacity {availability.totalSeats} · Reserved {availability.reservedSeats} · Available {availability.availableSeats ?? "Needs reconciliation"}. Availability is checked again when saving.</p>}
     </form>}
     <div className="flex flex-wrap items-center justify-between gap-3"><h2>Booking history</h2><button className={control} disabled={busy} onClick={() => void load(page).catch(() => setError("History is unavailable."))}>Reload history</button></div>
-    {!rows.length ? <p>No seat bookings in your permitted branches.</p> : <div className="overflow-x-auto rounded border border-line"><table className="w-full text-left text-sm"><caption className="sr-only">Group seat booking history</caption><thead><tr>{["Booking", "Group", "Customer", "Seats", "Status", "Actions"].map(label => <th className="p-3" key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr className="border-t border-line" key={row.id}><td className="p-3">{row.bookingNumber}</td><td className="p-3">{row.group.groupNumber}</td><td className="p-3">{row.customer.fullName}</td><td className="p-3">{row.seats}</td><td className="p-3">{row.status}</td><td className="p-3"><div className="flex gap-2">{canEdit && row.status === "HELD" && <button className={control} disabled={busy} onClick={() => void change(row, "confirm")}>Confirm</button>}{canEdit && row.status !== "RELEASED" && <button className={control} disabled={busy} onClick={() => void change(row, "release")}>Release seats</button>}</div></td></tr>)}</tbody></table></div>}
+    <form onSubmit={filterHistory} className="grid gap-3 rounded border border-line bg-white p-4 md:grid-cols-2">
+      <label className="grid gap-1">Created from (UTC)<input className={control} name="dateFrom" type="date" disabled={busy} /></label>
+      <label className="grid gap-1">Created to (UTC)<input className={control} name="dateTo" type="date" disabled={busy} /></label>
+      <label className="grid gap-1">Sector contains<input className={control} name="sector" maxLength={80} disabled={busy} /></label>
+      <label className="grid gap-1">Booking status<select className={control} name="status" disabled={busy}><option value="">All statuses</option><option value="HELD">Held</option><option value="BOOKED">Booked</option><option value="RELEASED">Released</option></select></label>
+      <p className="text-sm text-muted md:col-span-2">Dates filter booking creation, not flight departure. Leave both dates blank for all recorded dates; otherwise use up to 366 days.</p>
+      <button className={control} disabled={busy}>Apply history filters</button>
+    </form>
+    {!rows.length ? <p>No seat bookings in your permitted branches.</p> : <div className="overflow-x-auto rounded border border-line"><table className="w-full text-left text-sm"><caption className="sr-only">Group seat booking history</caption><thead><tr>{["Booking", "Group", "Customer", "Seats", "Status", "Actions"].map(label => <th className="p-3" key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr className="border-t border-line" key={row.id}><td className="p-3">{row.bookingNumber}</td><td className="p-3">{row.group.groupNumber}</td><td className="p-3">{row.customer.fullName}</td><td className="p-3">{row.seats}</td><td className="p-3">{row.status}</td><td className="p-3"><div className="flex flex-wrap gap-2"><a className={control} href={`/api/v1/pdf/ticket-seat-booking/${encodeURIComponent(row.id)}`} target="_blank" rel="noreferrer" aria-label={`Seat record PDF ${row.bookingNumber}`}>Seat record PDF</a>{canEdit && row.status === "HELD" && <button className={control} disabled={busy} onClick={() => void change(row, "confirm")}>Confirm</button>}{canEdit && row.status !== "RELEASED" && <button className={control} disabled={busy} onClick={() => void change(row, "release")}>Release seats</button>}</div></td></tr>)}</tbody></table></div>}
     <nav aria-label="Booking pages" className="flex flex-wrap items-center gap-3"><button className={control} disabled={busy || page === 1} onClick={() => void load(page - 1).catch(() => setError("History is unavailable."))}>Previous</button><span>Page {page} · {total} bookings</span><button className={control} disabled={busy || page * 25 >= total} onClick={() => void load(page + 1).catch(() => setError("History is unavailable."))}>Next</button></nav>
   </section>;
 }

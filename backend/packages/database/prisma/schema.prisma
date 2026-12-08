@@ -236,6 +236,8 @@ model CompanySettings {
 }
 
 model Branch {
+  receiptBatches ReceiptBatch[]
+  invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
   agencies Agent[]
   id        String   @id @default(cuid())
@@ -280,6 +282,32 @@ model Currency {
   rates  ExchangeRate[]
 }
 
+model Consultant {
+  invoiceContexts InvoiceContext[]
+  id String @id @default(cuid())
+  code String @unique
+  name String
+  phone String?
+  email String?
+  status String @default("ACTIVE")
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Shirka {
+  invoiceContexts InvoiceContext[]
+  id String @id @default(cuid())
+  code String @unique
+  name String
+  phone String?
+  email String?
+  status String @default("ACTIVE")
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model ExchangeRate {
   id          String   @id @default(cuid())
   currencyId  String
@@ -317,6 +345,8 @@ model RolePermission {
 }
 
 model User {
+  receiptBatches ReceiptBatch[]
+  invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
   agencyMembership AgencyMembership?
   agencyRequests AgencyRequest[]
@@ -821,6 +851,7 @@ model ComplaintEvent {
 }
 
 model Customer {
+  receiptBatches ReceiptBatch[]
   ticketSeatBookings TicketSeatBooking[]
   id                String    @id @default(cuid())
   customerNumber    String    @unique
@@ -1383,6 +1414,11 @@ model HotelBooking {
 
 /// Additive multi-hotel stay (does not replace existing HotelBooking columns).
 model HotelStaySegment {
+  mealPlan String?
+  roomView String?
+  adultsPerRoom Int?
+  childrenPerRoom Int?
+  cancellationDeadline DateTime?
   id               String          @id @default(cuid())
   bookingId        String
   booking          HotelBooking    @relation(fields: [bookingId], references: [id], onDelete: Cascade)
@@ -1540,6 +1576,7 @@ model HotelVoucher {
 }
 
 model Supplier {
+  ticketGroups TicketGroup[]
   id           String    @id @default(cuid())
   name         String
   company      String?
@@ -1678,9 +1715,24 @@ model TicketReissue {
 }
 
 model TicketGroup {
+  flightItinerary Json?
+  itineraryRevision Int @default(0)
   seatBookings TicketSeatBooking[]
   id            String       @id @default(cuid())
   groupNumber   String       @unique
+  groupName     String?
+  groupCategory String?
+  pnr           String?
+  supplierId    String?
+  supplier      Supplier?    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  buyingCurrencyCode String?
+  sellingCurrencyCode String?
+  buyingAdultPrice Decimal? @db.Decimal(18, 2)
+  buyingChildPrice Decimal? @db.Decimal(18, 2)
+  buyingInfantPrice Decimal? @db.Decimal(18, 2)
+  sellingAdultPrice Decimal? @db.Decimal(18, 2)
+  sellingChildPrice Decimal? @db.Decimal(18, 2)
+  sellingInfantPrice Decimal? @db.Decimal(18, 2)
   airlineId     String?
   airline       Airline?     @relation(fields: [airlineId], references: [id])
   sector        String?
@@ -1690,9 +1742,11 @@ model TicketGroup {
   reservedSeats Int          @default(0)
   status        String       @default("OPEN")
   tickets       TicketSale[]
+  @@index([supplierId])
 }
 
 model TicketSeatBooking {
+  flightItinerary Json?
   id String @id
   bookingNumber String @unique
   groupId String
@@ -1726,6 +1780,28 @@ model PnrRecord {
   tickets        TicketSale[]
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+}
+
+model InvoiceContext {
+  id String @id
+  kind String
+  sourceId String
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  manualVoucherNo String?
+  consultantId String?
+  consultant Consultant? @relation(fields: [consultantId], references: [id], onDelete: Restrict)
+  consultantName String?
+  shirkaId String?
+  shirka Shirka? @relation(fields: [shirkaId], references: [id], onDelete: Restrict)
+  shirkaName String?
+  createdAt DateTime @default(now())
+
+  @@unique([kind, sourceId])
+  @@index([consultantId, createdAt])
+  @@index([shirkaId])
 }
 
 model Vehicle {
@@ -1765,6 +1841,7 @@ model Driver {
 }
 
 model TransportBooking {
+  flightItinerary Json?
   invoiceId String?
   invoice TransportInvoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   supplierId String?
@@ -1966,6 +2043,8 @@ model Payment {
 }
 
 model Receipt {
+  batchId String?
+  batch ReceiptBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
   id              String         @id @default(cuid())
   receiptNo       String         @unique
   customerId      String?
@@ -1986,6 +2065,7 @@ model Receipt {
   createdAt       DateTime       @default(now())
 
   @@index([customerId])
+  @@index([batchId])
   @@index([paymentMethodId])
   @@index([date])
   ticketSaleId          String?
@@ -2006,6 +2086,26 @@ model Receipt {
   @@index([starBookingId])
   @@index([serviceInvoiceId])
 
+}
+
+model ReceiptBatch {
+  id String @id
+  batchNumber String @unique
+  fingerprint String @db.VarChar(64)
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  amount Decimal @db.Decimal(18, 2)
+  method String
+  notes String?
+  createdAt DateTime @default(now())
+  receipts Receipt[]
+
+  @@index([customerId, createdAt])
+  @@index([branchId, createdAt])
 }
 
 model Expense {

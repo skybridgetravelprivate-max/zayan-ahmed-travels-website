@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { invoiceLines, sumMoney } from "../finance/invoice-lines";
 import { money } from "../finance/money";
 import { flightLegsInput } from "../workflows/flight-legs";
+import { invoiceContextInput } from "../finance/invoice-context";
 
 export const PACKAGE_COMPONENTS = ["VISA", "TICKET", "HOTEL", "TRANSPORT"] as const;
 
@@ -19,7 +20,7 @@ export function packageVoucherInput(raw: unknown) {
     return value;
   };
   const input = object(raw);
-  only(input, ["date", "customerId", "branchId", "notes", "components"]);
+  only(input, ["date", "customerId", "branchId", "notes", "components", "context"]);
   if (typeof input.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !Number.isFinite(Date.parse(input.date)) || new Date(input.date).toISOString().slice(0, 10) !== input.date) throw new BadRequestException("Use a valid package date");
   if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 2000)) throw new BadRequestException("Notes must be at most 2000 characters");
   if (!Array.isArray(input.components) || input.components.length < 1 || input.components.length > 100) throw new BadRequestException("Use between 1 and 100 package components");
@@ -36,6 +37,6 @@ export function packageVoucherInput(raw: unknown) {
       cost: line.cost.toFixed(2), net: line.amount.toFixed(2), supplierId: ref(row.supplierId, line.cost.greaterThan(0)), flights };
   });
   return { date: input.date, customerId: ref(input.customerId, true)!, branchId: ref(input.branchId),
-    notes: typeof input.notes === "string" ? input.notes.trim() : "", components,
+    notes: typeof input.notes === "string" ? input.notes.trim() : "", components, context: invoiceContextInput(input.context),
     cost: sumMoney(components.map(row => money(row.cost))), net: sumMoney(components.map(row => money(row.net))) };
 }

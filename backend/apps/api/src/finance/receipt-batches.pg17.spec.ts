@@ -1,0 +1,123 @@
+import "reflect-metadata";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { ReceiptOperations, type ReceiptSource } from "./receipt-operations";
+import { AccountingService } from "./accounting.service";
+import { postServiceVoucher } from "./service-vouchers";
+import { SequenceService } from "../common/sequence.service";
+import { AuditService } from "../common/audit.service";
+import type { AuthUser } from "../auth/auth.types";
+import { customerInvoices } from "../reports/customer-invoices";
+
+test("PG17 explicit multi-invoice receipts post atomically and preserve review/retry controls", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async t => {
+  const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
+  assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
+  const db = new PrismaClient({ datasourceUrl: url.toString() });
+  try {
+    for (const [code, type] of [["1100", "ASSET"], ["1200", "ASSET"], ["1300", "ASSET"], ["4100", "REVENUE"], ["4200", "REVENUE"], ["4300", "REVENUE"], ["4400", "REVENUE"], ["4500", "REVENUE"], ["4600", "REVENUE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, name: "Synthetic batch receipt account", type } });
+    const branch = await db.branch.create({ data: { code: randomUUID(), name: "Synthetic receipt batch branch" } });
+    const foreignBranch = await db.branch.create({ data: { code: randomUUID(), name: "Synthetic other receipt branch" } });
+    const actor = await db.user.create({ data: { username: randomUUID(), email: randomUUID() + "@example.invalid", fullName: "Synthetic batch receipt operator", passwordHash: "invalid" } });
+    const user = { ...actor, isSuperAdmin: true, permissions: [], roleNames: [], branchIds: [branch.id], defaultBranchId: branch.id } as AuthUser;
+    const customer = await db.customer.create({ data: { customerNumber: randomUUID(), fullName: "Synthetic batch receipt customer", branchId: branch.id } });
+    const foreign = await db.customer.create({ data: { customerNumber: randomUUID(), fullName: "Synthetic foreign receipt customer", branchId: foreignBranch.id } });
+    const seq = new SequenceService(db as never), audit = new AuditService(db as never), accounting = new AccountingService(db as never, seq, audit), operations = new ReceiptOperations(db as never, seq, audit, accounting);
+    const service = async (customerId = customer.id, branchId = branch.id, kind: "GENERAL" | "VISA" = "GENERAL") => postServiceVoucher(db as never, seq, accounting, audit, user, { date: "2035-01-02", customerId, branchId, lines: [{ description: "Synthetic receivable", qty: 1, unitPrice: "0.31", cost: "0", ...(kind === "VISA" ? { visaDetails: { fullName: "Synthetic visa passenger", passportNo: "SYN42", country: "Synthetic country" } } : {}) }] }, randomUUID(), kind);
+    const general = await service(), visa = await service(customer.id, branch.id, "VISA"), other = await service(foreign.id, foreignBranch.id);
+    const ticket = await db.ticketSale.create({ data: { ticketNumber: randomUUID(), customerId: customer.id, branchId: branch.id, fare: "0.31", net: "0.31", status: "ISSUED" } });
+    const hotel = await db.hotel.create({ data: { hotelNumber: randomUUID(), name: "Synthetic receipt hotel", city: "Synthetic city", country: "Synthetic country" } });
+    const stay = await db.hotelBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id, hotelId: hotel.id, checkIn: new Date("2035-01-02"), checkOut: new Date("2035-01-03"), nights: 1, sellingPrice: "0.31", net: "0.31", balance: "0.31" } });
+    const trip = await db.transportBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id, tripDate: new Date("2035-01-02"), sellingPrice: "0.31", net: "0.31" } });
+    const pack = await db.umrahBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id, sellingPrice: "0.31", net: "0.31", balance: "0.31" } });
+    for (const [module, sourceId] of [["ticket", ticket.id], ["reservation", stay.id], ["transport", trip.id], ["umrah", pack.id]]) await accounting.postSale({ userId: user.id, module, sourceId, customerId: customer.id, branchId: branch.id, amount: "0.31", date: new Date("2035-01-02") });
+    const allocations: { source: ReceiptSource; sourceId: string; amount: string }[] = [["serviceInvoiceId", general.id], ["serviceInvoiceId", visa.id], ["ticketSaleId", ticket.id], ["hotelBookingId", stay.id], ["transportBookingId", trip.id], ["bookingId", pack.id]].map(([source, sourceId]) => ({ source: source as ReceiptSource, sourceId, amount: "0.10" }));
+    const body = { customerId: customer.id, branchId: branch.id, amount: "0.60", method: "CASH", notes: "Synthetic explicit distribution", allocations }, key = randomUUID();
+    const counts = async () => ({ batches: await db.receiptBatch.count(), receipts: await db.receipt.count(), journals: await db.journalEntry.count(), audits: await db.auditLog.count() });
+    let batchId = "";
+    await t.test("four concurrent submissions allocate one exact batch across six service invoices", async () => {
+      const results = await Promise.all(Array.from({ length: 4 }, () => operations.createBatch(body, user, key)));
+      assert.equal(new Set(results.map(row => row.id)).size, 1); const result = results[0]; batchId = result.id;
+      assert.equal(result.receipts.length, 6); assert.equal(result.amount.toFixed(2), "0.60"); assert.equal(result.reviewed, false);
+      assert.equal("fingerprint" in result, false); assert.equal("createdById" in result, false);
+      const receipts = await db.receipt.findMany({ where: { batchId }, select: { journalId: true } });
+      const journals = await db.journalEntry.findMany({ where: { id: { in: receipts.map(row => row.journalId!) } }, include: { lines: { include: { account: true } } } });
+      assert.equal(journals.length, 6);
+      assert.equal(journals.flatMap(row => row.lines).filter(line => line.account.code === "1100").reduce((sum, line) => sum.plus(line.debit), new Prisma.Decimal(0)).toFixed(2), "0.60");
+      for (const journal of journals) assert.equal(journal.lines.reduce((sum, line) => sum.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
+      assert.equal((await db.serviceInvoice.findUniqueOrThrow({ where: { id: general.id } })).paid.toFixed(2), "0.10");
+      assert.equal((await db.ticketSale.findUniqueOrThrow({ where: { id: ticket.id } })).paidAmount.toFixed(2), "0.10");
+      assert.equal((await db.hotelBooking.findUniqueOrThrow({ where: { id: stay.id } })).balance.toFixed(2), "0.21");
+      assert.equal((await db.umrahBooking.findUniqueOrThrow({ where: { id: pack.id } })).balance.toFixed(2), "0.21");
+      assert.equal((await operations.batchSubmission(user, key)).id, batchId);
+      const history = await operations.batchHistory({ q: result.batchNumber }, user);
+      assert.equal(history.total, 1); assert.equal(history.rows[0].id, batchId); assert.equal("fingerprint" in history.rows[0], false);
+      await assert.rejects(operations.createBatch({ ...body, notes: "Changed" }, user, key), { status: 409 });
+    });
+    await t.test("pending batch blocks both ordinary and further batch receipts until explicit review", async () => {
+      const before = await counts();
+      await assert.rejects(operations.create({ serviceInvoiceId: general.id, amount: "0.01", method: "CASH" }, user, randomUUID()), { status: 409 });
+      await assert.rejects(operations.createBatch(body, user, randomUUID()), { status: 409 });
+      await assert.rejects(operations.reviewBatch(batchId, false, user), { status: 400 });
+      assert.deepEqual(await counts(), before);
+      await operations.reviewBatch(batchId, true, user); await operations.reviewBatch(batchId, true, user);
+      assert.equal(await db.auditLog.count({ where: { entity: "ReceiptBatch", entityId: batchId, action: "REVIEW_RECEIPT_BATCH" } }), 1);
+      assert.equal(await db.auditLog.count({ where: { entity: "Receipt", entityId: { in: (await db.receipt.findMany({ where: { batchId } })).map(row => row.id) }, action: "REVIEW_RECEIPT" } }), 6);
+      assert.equal((await operations.batchSubmission(user, key)).reviewed, true);
+    });
+    await t.test("overpayment, foreign sources and late audit failure roll back the entire distribution", async () => {
+      const before = await counts();
+      await assert.rejects(operations.createBatch({ ...body, amount: "1.00", allocations: [{ ...allocations[0], amount: "0.99" }, { ...allocations[1], amount: "0.01" }] }, user, randomUUID()), { status: 400 });
+      await assert.rejects(operations.createBatch({ ...body, amount: "0.10", allocations: [{ source: "serviceInvoiceId", sourceId: other.id, amount: "0.10" }] }, user, randomUUID()), { status: 400 });
+      const failing = { log: async (args: Parameters<AuditService["log"]>[0]) => { if (args.action === "CREATE_RECEIPT_BATCH") throw new Error("Synthetic batch receipt audit failure"); return audit.log(args); } } as AuditService;
+      await assert.rejects(new ReceiptOperations(db as never, seq, failing, accounting).createBatch(body, user, randomUUID()), /Synthetic batch receipt audit failure/);
+      assert.deepEqual(await counts(), before);
+      assert.equal((await db.serviceInvoice.findUniqueOrThrow({ where: { id: general.id } })).paid.toFixed(2), "0.10");
+    });
+    await t.test("reviewed customer accepts another bank batch and candidate results expose no buying fields", async () => {
+      const second = await operations.createBatch({ ...body, amount: "0.30", method: "BANK", allocations: allocations.map(row => ({ ...row, amount: "0.05" })) }, user, randomUUID());
+      assert.equal(second.receipts.length, 6);
+      assert.equal((await db.serviceInvoice.findUniqueOrThrow({ where: { id: general.id } })).paid.toFixed(2), "0.15");
+      const candidates = await operations.batchCandidates({ customerId: customer.id, branchId: branch.id }, user);
+      assert.equal(candidates.rows.length, 6); assert.ok(candidates.rows.every(row => row.outstanding === "0.16"));
+      assert.ok(candidates.rows.every(row => Object.keys(row).sort().join() === ["number", "outstanding", "source", "sourceId"].sort().join()));
+      assert.equal((await accounting.arAp("customer")).find(row => row.partyId === customer.id)?.balance, "0.96");
+      const statement = await customerInvoices(db as never, { partyId: customer.id, from: "2035-01-01", to: "2035-01-31" });
+      assert.equal(statement.length, 6);
+      assert.equal(statement.reduce((sum, row) => sum.plus(row.credit), new Prisma.Decimal(0)).toFixed(2), "0.90");
+      assert.equal(statement.reduce((sum, row) => sum.plus(row.balance), new Prisma.Decimal(0)).toFixed(2), "0.96");
+      await operations.reviewBatch(second.id, true, user);
+    });
+    await t.test("different concurrent keys serialize the customer pending-review scope", async () => {
+      const input = { ...body, amount: "0.01", allocations: [{ ...allocations[0], amount: "0.01" }] };
+      const results = await Promise.allSettled([operations.createBatch(input, user, randomUUID()), operations.createBatch(input, user, randomUUID())]);
+      assert.equal(results.filter(row => row.status === "fulfilled").length, 1);
+      const rejected = results.find(row => row.status === "rejected") as PromiseRejectedResult;
+      assert.equal(rejected.reason.status, 409);
+      const saved = results.find(row => row.status === "fulfilled") as PromiseFulfilledResult<Awaited<ReturnType<ReceiptOperations["createBatch"]>>>;
+      await operations.reviewBatch(saved.value.id, true, user);
+    });
+    await t.test("finance authority, disabled writes, legacy paid mismatches and private table grants fail closed", async () => {
+      const staff = { ...user, isSuperAdmin: false, permissions: ["account.post", "account.view"] };
+      await assert.rejects(operations.createBatch(body, staff, randomUUID()), { status: 403 });
+      await assert.rejects(operations.batchSubmission(staff, key), { status: 403 });
+      await assert.rejects(operations.reviewBatch(batchId, true, staff), { status: 403 });
+      await assert.rejects(operations.batchCandidates({ customerId: customer.id, branchId: branch.id }, staff), { status: 403 });
+      await assert.rejects(operations.batchHistory({}, staff), { status: 403 });
+      await assert.rejects(operations.batchSubmission({ ...user, id: "another-actor" }, key), { status: 404 });
+      const old = process.env.RECEIPT_WRITES_DISABLED;
+      try { process.env.RECEIPT_WRITES_DISABLED = "true"; await assert.rejects(operations.createBatch(body, user, randomUUID()), { status: 503 }); } finally { if (old === undefined) delete process.env.RECEIPT_WRITES_DISABLED; else process.env.RECEIPT_WRITES_DISABLED = old; }
+      await db.serviceInvoice.update({ where: { id: general.id }, data: { paid: "0.17" } });
+      const before = await counts(); await assert.rejects(operations.createBatch({ ...body, amount: "0.01", allocations: [{ ...allocations[0], amount: "0.01" }] }, user, randomUUID()), { status: 409 }); assert.deepEqual(await counts(), before);
+      const access = await db.$queryRaw<{ secure: boolean }[]>`SELECT c.relrowsecurity AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a LEFT JOIN pg_roles r ON r.oid=a.grantee WHERE a.grantee=0 OR r.rolname IN ('anon','authenticated','service_role')) AS secure FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='ReceiptBatch'`;
+      assert.equal(access.length, 1); assert.equal(access[0].secure, true);
+      const child = await db.receipt.findFirstOrThrow({ where: { batchId, serviceInvoiceId: general.id } });
+      await db.receipt.update({ where: { id: child.id }, data: { serviceInvoiceId: visa.id } });
+      await assert.rejects(operations.batchSubmission(user, key), { status: 409 });
+      await db.receipt.update({ where: { id: child.id }, data: { serviceInvoiceId: general.id } });
+      assert.equal((await operations.batchSubmission(user, key)).id, batchId);
+      await assert.rejects(db.receiptBatch.delete({ where: { id: batchId } }));
+    });
+  } finally { await db.$disconnect(); }
+});

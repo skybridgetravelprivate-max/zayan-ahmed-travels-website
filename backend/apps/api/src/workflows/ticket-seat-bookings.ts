@@ -5,8 +5,10 @@ import type { PrismaService } from "../common/prisma.service";
 import type { SequenceService } from "../common/sequence.service";
 import type { AuditService } from "../common/audit.service";
 import type { AuthUser } from "../auth/auth.types";
-import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere, customerBranchWhere } from "../auth/record-scope";
+import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere, customerBranchWhere, requirePermission } from "../auth/record-scope";
 import { submissionId } from "../common/submission-id";
+import { businessDate } from "../crm/business-day";
+import { groupFlightSnapshot } from "./ticket-group-itinerary";
 
 function ref(value: unknown) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(value)) throw new BadRequestException("Select a valid group, branch and customer");
@@ -20,9 +22,19 @@ export function seatBookingInput(raw: unknown) {
   if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 2000 || /[\u0000-\u001f\u007f]/.test(input.notes))) throw new BadRequestException("Notes must be plain text, at most 2000 characters");
   return { groupId, customerId, branchId, seats: input.seats, notes: typeof input.notes === "string" ? input.notes.trim() : "" };
 }
-const publicBooking = { id: true, bookingNumber: true, groupId: true, customerId: true, branchId: true, seats: true, status: true, notes: true, createdAt: true, updatedAt: true, group: { select: { groupNumber: true, sector: true, departureDate: true } }, customer: { select: { fullName: true } } } as const;
+const publicBooking = { id: true, bookingNumber: true, groupId: true, customerId: true, branchId: true, seats: true, status: true, notes: true, flightItinerary: true, createdAt: true, updatedAt: true, group: { select: { groupNumber: true, sector: true, departureDate: true } }, customer: { select: { fullName: true } } } as const;
 const scope = (user: AuthUser) => ({ ...branchWhere(user), customer: customerBranchWhere(user) });
 const creationId = (user: AuthUser, key: unknown) => "tsb_" + submissionId("ticket-seats", [user.id], key).split(":")[1];
+
+/** Read only: a seat allocation record is never a ticket or payment confirmation. */
+export async function ticketSeatBookingDetails(db: PrismaService, user: AuthUser, id: string) {
+  requirePermission(user, "ticket.view");
+  const row = await db.ticketSeatBooking.findFirst({ where: { id: ref(id), ...scope(user) }, select: publicBooking });
+  if (!row) throw new NotFoundException();
+  if (!["HELD", "BOOKED", "RELEASED"].includes(row.status) || !Number.isSafeInteger(row.seats) || row.seats < 1 || row.seats > 1000) throw new ConflictException("Booking details need reconciliation");
+  groupFlightSnapshot(row.flightItinerary);
+  return row;
+}
 
 /** Manual inventory holds/confirmation only: no ticket issuance, payment or supplier confirmation. */
 export async function holdTicketSeats(db: PrismaService, seq: SequenceService, audit: AuditService, user: AuthUser, raw: unknown, key: unknown) {
@@ -53,7 +65,8 @@ export async function holdTicketSeats(db: PrismaService, seq: SequenceService, a
     const tracked = await tx.ticketSeatBooking.aggregate({ where: { groupId: group.id, status: { in: ["HELD", "BOOKED"] } }, _sum: { seats: true } });
     if ((tracked._sum.seats || 0) > group.reservedSeats) throw new ConflictException("Group inventory needs reconciliation");
     if (input.seats > group.totalSeats - group.reservedSeats) throw new BadRequestException("Not enough available seats");
-    const row = await tx.ticketSeatBooking.create({ data: { id, bookingNumber: await seq.next("ticket-seat-booking", "ZAT-GB", tx), groupId: input.groupId, customerId: input.customerId, branchId, createdById: user.id, seats: input.seats, notes: input.notes, fingerprint }, select: publicBooking });
+    const flights = groupFlightSnapshot(group.flightItinerary);
+    const row = await tx.ticketSeatBooking.create({ data: { id, bookingNumber: await seq.next("ticket-seat-booking", "ZAT-GB", tx), groupId: input.groupId, customerId: input.customerId, branchId, createdById: user.id, seats: input.seats, notes: input.notes, fingerprint, ...(flights.length ? { flightItinerary: { version: 1, flights } } : {}) }, select: publicBooking });
     await tx.ticketGroup.update({ where: { id: input.groupId }, data: { reservedSeats: { increment: input.seats } } });
     await audit.log({ id, db: tx, userId: user.id, action: "HOLD_TICKET_SEATS", entity: "TicketSeatBooking", entityId: id, after: { fingerprint, groupId: input.groupId, seats: input.seats } });
     return row;
@@ -91,9 +104,22 @@ export async function changeTicketSeatBooking(db: PrismaService, audit: AuditSer
 }
 
 export async function listTicketSeatBookings(db: PrismaService, user: AuthUser, query: Record<string, string>) {
+  requirePermission(user, "ticket.view");
+  if (Object.entries(query).some(([key, value]) => !["page", "groupId", "status", "sector", "dateFrom", "dateTo"].includes(key) || typeof value !== "string")) throw new BadRequestException("Invalid booking filters");
   const page = Number(query.page || "1");
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Select a valid booking page");
-  const where = { ...scope(user), ...(query.groupId ? { groupId: ref(query.groupId) } : {}) };
+  const status = query.status || "", sector = (query.sector || "").trim();
+  if (status && !["HELD", "BOOKED", "RELEASED"].includes(status)) throw new BadRequestException("Select a valid booking status");
+  if (sector.length > 80 || /[\u0000-\u001f\u007f]/.test(sector)) throw new BadRequestException("Sector must be plain text, at most 80 characters");
+  let createdAt: { gte: Date; lt: Date } | undefined;
+  if (query.dateFrom || query.dateTo) {
+    try {
+      const gte = businessDate("UTC", query.dateFrom || ""), lt = businessDate("UTC", query.dateTo || "", true);
+      if (lt <= gte || lt.getTime() - gte.getTime() > 366 * 86400000) throw new Error("range");
+      createdAt = { gte, lt };
+    } catch { throw new BadRequestException("Select both UTC creation dates, in order, within 366 days"); }
+  }
+  const where: Prisma.TicketSeatBookingWhereInput = { ...scope(user), ...(query.groupId ? { groupId: ref(query.groupId) } : {}), ...(status ? { status } : {}), ...(sector ? { group: { sector: { contains: sector, mode: "insensitive" } } } : {}), ...(createdAt ? { createdAt } : {}) };
   const [total, rows] = await db.$transaction([db.ticketSeatBooking.count({ where }), db.ticketSeatBooking.findMany({ where, select: publicBooking, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 25, take: 25 })], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   return { rows, total, page, pageSize: 25 };
 }

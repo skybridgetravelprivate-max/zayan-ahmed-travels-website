@@ -127,13 +127,116 @@ test("grouped transport PDF scopes trips and hides supplier cost in both modes",
     const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
     const pdf = new DocumentPdfService({} as never);
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
-    const invoice = { id: "group", branchId: "a", invoiceNumber: "TRI-SYNTHETIC", date: new Date("2035-01-01"), notes: "", bookings: [1, 2].map(i => ({ id: "trip" + i, bookingNumber: "TRN-SYNTHETIC-" + i, branchId: "a", customerId: "customer", tripDate: new Date("2035-01-02T23:59:00Z"), pickup: "Airport", dropoff: "Hotel", paxCount: 2, vehicleType: "Synthetic vehicle", sellingPrice: new Prisma.Decimal("123.45"), paid: new Prisma.Decimal(0), cost: new Prisma.Decimal("987654.32") })) };
+    const invoice = { id: "group", branchId: "a", invoiceNumber: "TRI-SYNTHETIC", date: new Date("2035-01-01"), notes: "", bookings: [1, 2].map(i => ({ id: "trip" + i, bookingNumber: "TRN-SYNTHETIC-" + i, branchId: "a", customerId: "customer", tripDate: new Date("2035-01-02T23:59:00Z"), pickup: "Airport", dropoff: "Hotel", paxCount: 2, flightItinerary: { version: 1, flights: [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00:00Z", arrivalAt: "2035-01-02T09:00:00Z" }] }, vehicleType: "Synthetic vehicle", sellingPrice: new Prisma.Decimal("123.45"), paid: new Prisma.Decimal(0), cost: new Prisma.Decimal("987654.32") })) };
     const db = { transportInvoice: { findUnique: async () => invoice }, customer: { findUnique: async () => ({ branchId: "a", leadId: null }), findMany: async () => [{ id: "customer", fullName: "Synthetic customer" }] } };
     await new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["a"] } } as never);
     assert.ok(output.includes("TRN-SYNTHETIC-1") && output.includes("TRN-SYNTHETIC-2"));
     assert.ok(output.includes("PKR") && output.includes("2035-01-02 23:59"));
+    assert.ok(output.includes("Airport -> Hotel"));
+    assert.ok(output.includes("SYN42 | ISB -> JED") && output.includes("2035-01-02 05:00:00 UTC"));
     assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.equal(output.includes("Invoice total: 246.90"), mode === "INCLUDED");
     assert.ok(output.every(value => !value.includes("987654.32")));
     await assert.rejects(new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["foreign"] } } as never));
+  }
+});
+
+test("hotel customer PDFs retain stay details in both modes without exposing buying prices", async () => {
+  const { Prisma } = await import("@prisma/client");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], amount = new Prisma.Decimal("123.45");
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const booking = { id: "synthetic", bookingNumber: "HTL-SYN", customer: { fullName: "Synthetic guest" }, hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), sellingPrice: amount, discount: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0), balance: amount,
+      staySegments: [{ hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), mealPlan: "Breakfast", roomView: "City", adultsPerRoom: 1, childrenPerRoom: 1, cancellationDeadline: new Date("2044-02-19T14:30:00.000Z"), rooms: [{ status: "VACANT", pax: [], supplierCost: "987654.32" }] }] };
+    await new PdfController({ hotelBooking: { findUnique: async () => booking } } as never, renderer as never).hotelReservation("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.ok(output.includes("Breakfast") && output.includes("City") && output.includes("1 adults / 1 children"));
+    assert.ok(output.includes("2044-02-19T14:30:00.000Z"));
+    assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.ok(output.every(value => !value.includes("987654.32")));
+  }
+});
+
+test("package PDF prints every component and ticket itinerary, hides buying and rejects inconsistent snapshots before headers", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { packageVoucherInput } = await import("../umrah/package-voucher-input");
+  const parsed = packageVoucherInput({ date: "2035-01-02", customerId: "customer", components: ["VISA", "TICKET", "HOTEL", "TRANSPORT"].map(kind => ({ kind, description: `Synthetic ${kind} component`, qty: 2, buying: "11111.11", selling: "123.45", supplierId: "PRIVATE-SUPPLIER", ...(kind === "TICKET" ? { flights: [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }] } : {}) })) });
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [];
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    let draws = 0;
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => { draws++; return draw(document); } };
+    const booking = { id: "package", bookingNumber: "UMR-SYN", customer: { fullName: "Synthetic guest" }, createdAt: new Date("2034-01-01"), passengers: [], net: parsed.net, sellingPrice: parsed.net, discount: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), paid: new Prisma.Decimal(0), balance: parsed.net, packageComponents: { version: 1, date: parsed.date, components: parsed.components } };
+    const controller = new PdfController({ umrahBooking: { findUnique: async () => booking } } as never, renderer as never);
+    await controller.umrahBooking("package", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    for (const kind of ["VISA", "TICKET", "HOTEL", "TRANSPORT"]) assert.ok(output.includes(`Synthetic ${kind} component`));
+    assert.ok(output.includes("2035-01-02") && output.includes("PKR") && output.includes("SYN42 | ISB -> JED"));
+    assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.ok(output.every(value => !/11111\.11|PRIVATE-SUPPLIER/.test(value)));
+    booking.net = new Prisma.Decimal("999.99");
+    await assert.rejects(controller.umrahBooking("package", mode, {} as never, { user: { isSuperAdmin: true } } as never), /Package totals need review/);
+    assert.equal(draws, 1);
+  }
+});
+
+test("receipt batch PDF prints reconciled allocations and requires global finance authority before reading", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { createHash } = await import("node:crypto");
+  const { receiptBatchInput } = await import("../finance/receipt-operations");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never); let draws = 0, reads = 0;
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => { draws++; return draw(document); } };
+    const reference = "rb_" + "a".repeat(64), receipt = { id: "r", receiptNo: "REC-SYN", amount: new Prisma.Decimal("0.30"), customerId: "customer", branchId: "branch", serviceInvoiceId: "invoice", bookingId: null, ticketSaleId: null, hotelBookingId: null, transportBookingId: null, starBookingId: null, serviceInvoice: { invoiceNumber: "INV-SYN" } };
+    const fingerprint = createHash("sha256").update(JSON.stringify(receiptBatchInput({ customerId: "customer", branchId: "branch", amount: "0.30", method: "CASH", allocations: [{ source: "serviceInvoiceId", sourceId: "invoice", amount: "0.30" }] }))).digest("hex");
+    const batch = { id: reference, batchNumber: "RB-SYN", customerId: "customer", branchId: "branch", amount: new Prisma.Decimal("0.30"), method: "CASH", createdAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, branch: { name: "Synthetic branch" }, notes: "", receipts: [receipt], fingerprint, createdById: "actor" };
+    const db = { receiptBatch: { findUnique: async () => { reads++; return batch; } }, auditLog: { findUnique: async () => ({ action: "CREATE_RECEIPT_BATCH", entity: "ReceiptBatch", userId: "actor", after: { fingerprint } }), findFirst: async () => null }, $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db) };
+    const controller = new PdfController(db as never, renderer as never);
+    await assert.rejects(controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: false, permissions: ["account.view", "document.view"] } } as never), { status: 403 });
+    assert.equal(reads, 0);
+    await controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.ok(output.includes("REC-SYN") && output.includes("INV-SYN"));
+    assert.equal(output.some(value => value.includes("0.30")), mode === "INCLUDED");
+    batch.amount = new Prisma.Decimal("0.31");
+    await assert.rejects(controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: true } } as never), { status: 409 });
+    assert.equal(draws, 1);
+  }
+});
+
+test("seat record PDF labels manual allocation and enforces view and branch scope before output", async () => {
+  const row = { id: "seat", bookingNumber: "GB-SYN", branchId: "a", seats: 2, status: "RELEASED", createdAt: new Date("2035-01-01"), updatedAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, group: { groupNumber: "GROUP-SYN", sector: "ISB-JED", departureDate: null }, notes: "Synthetic note", flightItinerary: { version: 1, flights: [{ flightNumber: "SYN-RECORDED", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }] } };
+  const user = { isSuperAdmin: false, permissions: ["ticket.view"], branchIds: ["a"] } as AuthUser;
+  const output: string[] = [];
+  const doc = { fontSize: () => doc, text: (text: string) => { output.push(text); return doc; } };
+  let reads = 0, writes = 0;
+  const db = { ticketSeatBooking: { findFirst: async ({ where }: { where: { branchId?: { in: string[] } } }) => { reads++; return where.branchId?.in.includes("a") ? row : null; } } };
+  const renderer = { pipeA4: (_res: unknown, _name: string, mode: string, draw: (doc: unknown) => void) => { writes++; assert.equal(mode, "EXCLUDED"); draw(doc); }, writeKV: (_doc: unknown, pairs: string[][]) => output.push(...pairs.flat()) };
+  const controller = new PdfController(db as never, renderer as never);
+  await controller.ticketSeatBooking("seat", {} as never, { user } as never);
+  assert.ok(output.includes("Group Seat Record GB-SYN - RELEASED"));
+  assert.ok(output.some(text => text.includes("not an issued ticket")));
+  assert.ok(output.some(text => text.includes("retained for history only")));
+  assert.ok(output.includes("Not recorded") && output.includes("2"));
+  assert.ok(output.includes("SYN-RECORDED | ISB -> JED"));
+  await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user: { ...user, branchIds: ["foreign"] } } as never), { status: 404 });
+  const before = reads;
+  await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user: { ...user, permissions: [] } } as never), { status: 403 });
+  assert.equal(reads, before); assert.equal(writes, 1);
+  row.flightItinerary.flights[0].arrivalAt = "2035-01-01T09:00Z";
+  await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user } as never), { status: 400 });
+  assert.equal(writes, 1);
+});
+
+test("individual transport customer PDF prints selling total instead of supplier margin", async () => {
+  const { Prisma } = await import("@prisma/client");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const booking = { id: "t", bookingNumber: "TRN-SYN", customer: { fullName: "Synthetic customer" }, pickup: "Airport", dropoff: "Hotel", tripDate: new Date("2035-01-02"), paxCount: 1, status: "Reserved", sellingPrice: new Prisma.Decimal("123.45"), net: new Prisma.Decimal("9.99"), paid: new Prisma.Decimal(0) };
+    await new PdfController({ transportBooking: { findUnique: async () => booking } } as never, renderer as never).transportBooking("t", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.equal(output.includes("Total: 123.45"), mode === "INCLUDED"); assert.ok(output.every(value => !value.includes("9.99")));
   }
 });

@@ -1,4 +1,5 @@
 import { canonicalMoney } from "./staff-management";
+import { flightItineraryPayload } from "./flight-itinerary";
 import { accountingModules } from "./accounting-workspace";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -10,6 +11,17 @@ import {
   formatRecordValue,
 } from "./staff-management";
 import { workflowsFor, STAFF_WORKFLOWS } from "./staff-workflows";
+
+test("transport flight form serialization keeps trips separate and removed rows absent", () => {
+  const form = new FormData();
+  assert.equal(flightItineraryPayload(form, "flight_0_"), undefined);
+  form.append("flight_0_key", "3");
+  for (const [field, value] of Object.entries({ number: "SYN42", from: "ISB", to: "JED", departure: "2035-01-02T05:00", arrival: "2035-01-02T09:00" })) form.set(`flight_0_3_${field}`, value);
+  form.set("flight_0_2_number", "Removed flight");
+  form.append("flight_1_key", "3");
+  form.set("flight_1_3_number", "Other trip");
+  assert.deepEqual(flightItineraryPayload(form, "flight_0_"), [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }]);
+});
 
 test("accounting workspace retires unrelated modules without adding permissions or mutating the source catalogue", () => {
   const modules = [
