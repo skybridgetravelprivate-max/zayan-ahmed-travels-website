@@ -1,4 +1,5 @@
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
+import { ticketGroupItinerary, saveTicketGroupItinerary, recoverTicketGroupItinerary } from "./ticket-group-itinerary";
 import { readInvoiceContext } from "../finance/invoice-context";
 import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability } from "./ticket-seat-bookings";
 import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
@@ -82,6 +83,20 @@ export class WorkflowsController {
   @Header("Cache-Control", "private, no-store")
   @RequirePermission("ticket.view")
   async seatAvailability(@Param("id") id: string) { return ticketSeatAvailability(this.prisma, id); }
+
+  @Get("ticket-seat-groups/:id/itinerary")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.view")
+  async groupItinerary(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return ticketGroupItinerary(this.prisma, req.user, id); }
+
+  @Post("ticket-seat-groups/:id/itinerary")
+  @RequirePermission("ticket.edit")
+  async setGroupItinerary(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) { return saveTicketGroupItinerary(this.prisma, this.audit, req.user, id, body, key); }
+
+  @Get("ticket-seat-groups/:id/itinerary/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.edit")
+  async groupItineraryRecovery(@Param("id") id: string, @Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return recoverTicketGroupItinerary(this.prisma, req.user, id, key); }
 
   @Post("ticket-seat-bookings/:id/confirm")
   @RequirePermission("ticket.edit")

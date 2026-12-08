@@ -206,7 +206,7 @@ test("receipt batch PDF prints reconciled allocations and requires global financ
 });
 
 test("seat record PDF labels manual allocation and enforces view and branch scope before output", async () => {
-  const row = { id: "seat", bookingNumber: "GB-SYN", branchId: "a", seats: 2, status: "RELEASED", createdAt: new Date("2035-01-01"), updatedAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, group: { groupNumber: "GROUP-SYN", sector: "ISB-JED", departureDate: null }, notes: "Synthetic note" };
+  const row = { id: "seat", bookingNumber: "GB-SYN", branchId: "a", seats: 2, status: "RELEASED", createdAt: new Date("2035-01-01"), updatedAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, group: { groupNumber: "GROUP-SYN", sector: "ISB-JED", departureDate: null }, notes: "Synthetic note", flightItinerary: { version: 1, flights: [{ flightNumber: "SYN-RECORDED", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }] } };
   const user = { isSuperAdmin: false, permissions: ["ticket.view"], branchIds: ["a"] } as AuthUser;
   const output: string[] = [];
   const doc = { fontSize: () => doc, text: (text: string) => { output.push(text); return doc; } };
@@ -219,10 +219,14 @@ test("seat record PDF labels manual allocation and enforces view and branch scop
   assert.ok(output.some(text => text.includes("not an issued ticket")));
   assert.ok(output.some(text => text.includes("retained for history only")));
   assert.ok(output.includes("Not recorded") && output.includes("2"));
+  assert.ok(output.includes("SYN-RECORDED | ISB -> JED"));
   await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user: { ...user, branchIds: ["foreign"] } } as never), { status: 404 });
   const before = reads;
   await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user: { ...user, permissions: [] } } as never), { status: 403 });
   assert.equal(reads, before); assert.equal(writes, 1);
+  row.flightItinerary.flights[0].arrivalAt = "2035-01-01T09:00Z";
+  await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user } as never), { status: 400 });
+  assert.equal(writes, 1);
 });
 
 test("individual transport customer PDF prints selling total instead of supplier margin", async () => {

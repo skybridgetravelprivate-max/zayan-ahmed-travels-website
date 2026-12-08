@@ -10,6 +10,68 @@ import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recov
 import { prepareTicketIssue } from "./ticket-issuance";
 import { ResourcesService } from "../resources/resources.service";
 import { ManagementService } from "../management/management.service";
+import { ticketGroupItinerary, saveTicketGroupItinerary, recoverTicketGroupItinerary } from "./ticket-group-itinerary";
+
+test("PG17 group itinerary revisions serialize edits while seat snapshots remain unchanged", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
+  const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
+  assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
+  const db = new PrismaClient({ datasourceUrl: url.toString() });
+  const previousDisable = process.env.BUSINESS_WRITES_DISABLED;
+  try {
+    const branch = await db.branch.create({ data: { code: randomUUID(), name: "Synthetic itinerary branch" } });
+    const customer = await db.customer.create({ data: { customerNumber: randomUUID(), fullName: "Synthetic itinerary customer", branchId: branch.id } });
+    const actor = await db.user.create({ data: { username: randomUUID(), email: randomUUID() + "@example.invalid", fullName: "Synthetic itinerary agent", passwordHash: "invalid" } });
+    const user: AuthUser = { ...actor, permissions: ["ticket.view", "ticket.create", "ticket.edit"], roleNames: [], branchIds: [branch.id], defaultBranchId: branch.id, isSuperAdmin: false };
+    const group = await db.ticketGroup.create({ data: { groupNumber: randomUUID(), totalSeats: 5 } });
+    const seq = new SequenceService(db as never), audit = new AuditService(db as never), key = randomUUID();
+    const flights = [{ flightNumber: "SYN-OUT", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00:00.123Z", arrivalAt: "2035-01-02T09:00:00Z" }, { flightNumber: "SYN-BACK", from: "JED", to: "ISB", departureAt: "2035-01-15T05:00:00Z", arrivalAt: "2035-01-15T09:00:00Z" }];
+    const input = { revision: 0, flights, reviewed: true };
+    const journals = await db.journalEntry.count(), tickets = await db.ticketSale.count();
+    assert.equal((await ticketGroupItinerary(db as never, user, group.id)).revision, 0);
+    const equal = await Promise.all(Array.from({ length: 4 }, () => saveTicketGroupItinerary(db as never, audit, user, group.id, input, key)));
+    assert.ok(equal.every(row => row.revision === 1));
+    assert.equal(await db.auditLog.count({ where: { entityId: group.id, action: "SET_TICKET_GROUP_ITINERARY" } }), 1);
+    await assert.rejects(saveTicketGroupItinerary(db as never, audit, user, group.id, { ...input, flights: [] }, key), { status: 409 });
+    const holdKey = randomUUID(), holdInput = { groupId: group.id, customerId: customer.id, seats: 1 };
+    const held = await holdTicketSeats(db as never, seq, audit, user, holdInput, holdKey);
+    const changed = flights.map((flight, i) => ({ ...flight, flightNumber: i ? flight.flightNumber : "SYN-NEW" }));
+    await saveTicketGroupItinerary(db as never, audit, user, group.id, { revision: 1, flights: changed, reviewed: true }, randomUUID());
+    assert.equal((await ticketGroupItinerary(db as never, user, group.id)).flights[0].flightNumber, "SYN-NEW");
+    assert.equal((held.flightItinerary as { flights: { flightNumber: string }[] }).flights[0].flightNumber, "SYN-OUT");
+    assert.deepEqual((await holdTicketSeats(db as never, seq, audit, user, holdInput, holdKey)).flightItinerary, held.flightItinerary);
+    const recovered = await recoverTicketGroupItinerary(db as never, user, group.id, key);
+    assert.equal(recovered.revision, 1); assert.equal(recovered.flights[0].flightNumber, "SYN-OUT");
+    assert.ok(!JSON.stringify(recovered).includes("requestHash"));
+    await assert.rejects(recoverTicketGroupItinerary(db as never, { ...user, id: randomUUID() }, group.id, key), { status: 404 });
+    const race = await Promise.allSettled(["SYN-RACE-A", "SYN-RACE-B"].map(number => saveTicketGroupItinerary(db as never, audit, user, group.id, { revision: 2, flights: [{ ...flights[0], flightNumber: number }], reviewed: true }, randomUUID())));
+    assert.equal(race.filter(row => row.status === "fulfilled").length, 1);
+    assert.equal((await ticketGroupItinerary(db as never, user, group.id)).revision, 3);
+    const failingAudit = { log: async () => { throw new Error("Synthetic itinerary audit failure"); } } as unknown as AuditService;
+    await assert.rejects(saveTicketGroupItinerary(db as never, failingAudit, user, group.id, { revision: 3, flights: [], reviewed: true }, randomUUID()), /Synthetic itinerary audit failure/);
+    assert.equal((await ticketGroupItinerary(db as never, user, group.id)).revision, 3);
+    const clearKey = randomUUID();
+    await saveTicketGroupItinerary(db as never, audit, user, group.id, { revision: 3, flights: [], reviewed: true }, clearKey);
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).flightItinerary, null);
+    const afterClear = await holdTicketSeats(db as never, seq, audit, user, holdInput, randomUUID());
+    assert.equal(afterClear.flightItinerary, null);
+    assert.deepEqual((await ticketSeatBookingDetails(db as never, user, held.id)).flightItinerary, held.flightItinerary);
+    await assert.rejects(saveTicketGroupItinerary(db as never, audit, { ...user, permissions: ["ticket.view"] }, group.id, input, randomUUID()), { status: 403 });
+    await assert.rejects(ticketGroupItinerary(db as never, { ...user, permissions: ["ticket.edit"] }, group.id), { status: 403 });
+    const resources = new ResourcesService(db as never, seq, audit);
+    await assert.rejects(resources.update("ticket-groups", group.id, user, { flightItinerary: { version: 1, flights } }), { status: 400 });
+    await assert.rejects(resources.update("ticket-groups", group.id, user, { itineraryRevision: 100 }), { status: 400 });
+    process.env.BUSINESS_WRITES_DISABLED = "true";
+    await assert.rejects(saveTicketGroupItinerary(db as never, audit, user, group.id, { revision: 4, flights, reviewed: true }, randomUUID()), { status: 503 });
+    assert.equal((await recoverTicketGroupItinerary(db as never, user, group.id, clearKey)).revision, 4);
+    await assert.rejects(db.ticketGroup.update({ where: { id: group.id }, data: { flightItinerary: { version: 1 } } }));
+    await assert.rejects(db.ticketSeatBooking.update({ where: { id: held.id }, data: { flightItinerary: { version: 1, flights: [] } } }));
+    assert.equal(await db.journalEntry.count(), journals); assert.equal(await db.ticketSale.count(), tickets);
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 2);
+  } finally {
+    if (previousDisable === undefined) delete process.env.BUSINESS_WRITES_DISABLED; else process.env.BUSINESS_WRITES_DISABLED = previousDisable;
+    await db.$disconnect();
+  }
+});
 
 test("PG17 group catalog captures exact category quotes without changing seats or finance", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
   const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);

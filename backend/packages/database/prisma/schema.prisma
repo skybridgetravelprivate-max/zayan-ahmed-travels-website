@@ -1715,6 +1715,8 @@ model TicketReissue {
 }
 
 model TicketGroup {
+  flightItinerary Json?
+  itineraryRevision Int @default(0)
   seatBookings TicketSeatBooking[]
   id            String       @id @default(cuid())
   groupNumber   String       @unique
@@ -1744,6 +1746,7 @@ model TicketGroup {
 }
 
 model TicketSeatBooking {
+  flightItinerary Json?
   id String @id
   bookingNumber String @unique
   groupId String
