@@ -6,7 +6,7 @@ import { PrismaClient } from "@prisma/client";
 import { AuditService } from "../common/audit.service";
 import { SequenceService } from "../common/sequence.service";
 import type { AuthUser } from "../auth/auth.types";
-import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability } from "./ticket-seat-bookings";
+import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { prepareTicketIssue } from "./ticket-issuance";
 
 test("PG17 group seat holds, confirmation and release serialize capacity and preserve branch/audit boundaries", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
@@ -29,6 +29,11 @@ test("PG17 group seat holds, confirmation and release serialize capacity and pre
     const equal = await Promise.all(Array.from({ length: 4 }, () => hold(input, key)));
     assert.equal(new Set(equal.map(row => row.id)).size, 1);
     const first = equal[0]; assert.equal(first.status, "HELD"); assert.ok(!("fingerprint" in first));
+    const detail = await ticketSeatBookingDetails(db as never, { ...user, permissions: ["ticket.view"] }, first.id);
+    assert.equal(detail.status, "HELD"); assert.equal(detail.customer.fullName, customer.fullName);
+    assert.ok(!("fingerprint" in detail) && !("createdById" in detail));
+    await assert.rejects(ticketSeatBookingDetails(db as never, outsider, first.id), { status: 404 });
+    await assert.rejects(ticketSeatBookingDetails(db as never, { ...user, permissions: ["ticket.create"] }, first.id), { status: 403 });
     assert.equal((await ticketSeatAvailability(db as never, group.id)).availableSeats, 3);
     assert.equal((await recoverTicketSeatBooking(db as never, user, key)).id, first.id);
     await assert.rejects(hold({ ...input, seats: 1 }, key), { status: 409 });
@@ -45,6 +50,7 @@ test("PG17 group seat holds, confirmation and release serialize capacity and pre
     await Promise.all(Array.from({ length: 4 }, () => changeTicketSeatBooking(db as never, audit, user, first.id, "release", release)));
     assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 2);
     await changeTicketSeatBooking(db as never, audit, user, first.id, "release", randomUUID());
+    assert.equal((await ticketSeatBookingDetails(db as never, user, first.id)).status, "RELEASED");
     assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 2);
     await assert.rejects(changeTicketSeatBooking(db as never, audit, user, first.id, "confirm", randomUUID()), { status: 409 });
     assert.equal((await listTicketSeatBookings(db as never, outsider, {})).total, 0);

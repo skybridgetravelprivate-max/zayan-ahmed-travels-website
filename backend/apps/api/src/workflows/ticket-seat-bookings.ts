@@ -5,7 +5,7 @@ import type { PrismaService } from "../common/prisma.service";
 import type { SequenceService } from "../common/sequence.service";
 import type { AuditService } from "../common/audit.service";
 import type { AuthUser } from "../auth/auth.types";
-import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere, customerBranchWhere } from "../auth/record-scope";
+import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch, branchWhere, customerBranchWhere, requirePermission } from "../auth/record-scope";
 import { submissionId } from "../common/submission-id";
 
 function ref(value: unknown) {
@@ -23,6 +23,15 @@ export function seatBookingInput(raw: unknown) {
 const publicBooking = { id: true, bookingNumber: true, groupId: true, customerId: true, branchId: true, seats: true, status: true, notes: true, createdAt: true, updatedAt: true, group: { select: { groupNumber: true, sector: true, departureDate: true } }, customer: { select: { fullName: true } } } as const;
 const scope = (user: AuthUser) => ({ ...branchWhere(user), customer: customerBranchWhere(user) });
 const creationId = (user: AuthUser, key: unknown) => "tsb_" + submissionId("ticket-seats", [user.id], key).split(":")[1];
+
+/** Read only: a seat allocation record is never a ticket or payment confirmation. */
+export async function ticketSeatBookingDetails(db: PrismaService, user: AuthUser, id: string) {
+  requirePermission(user, "ticket.view");
+  const row = await db.ticketSeatBooking.findFirst({ where: { id: ref(id), ...scope(user) }, select: publicBooking });
+  if (!row) throw new NotFoundException();
+  if (!["HELD", "BOOKED", "RELEASED"].includes(row.status) || !Number.isSafeInteger(row.seats) || row.seats < 1 || row.seats > 1000) throw new ConflictException("Booking details need reconciliation");
+  return row;
+}
 
 /** Manual inventory holds/confirmation only: no ticket issuance, payment or supplier confirmation. */
 export async function holdTicketSeats(db: PrismaService, seq: SequenceService, audit: AuditService, user: AuthUser, raw: unknown, key: unknown) {

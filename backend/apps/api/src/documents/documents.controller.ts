@@ -2,6 +2,7 @@ import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
 import { receiptBatchDetails } from "../finance/receipt-operations";
 import { sumMoney } from "../finance/invoice-lines";
+import { ticketSeatBookingDetails } from "../workflows/ticket-seat-bookings";
 import { transportInvoiceDetails } from "../workflows/transport-invoices";
 import { websiteImage } from "../website/website-image";
 import {
@@ -695,6 +696,20 @@ export class PdfController {
       const selling = sumMoney(invoice.bookings.map(row => row.sellingPrice)), paid = sumMoney(invoice.bookings.map(row => row.paid));
       this.pdf.customerLines(m, [{ label: invoice.cancellation ? "Original invoice total" : "Invoice total", value: selling.toFixed(2) }, { label: "Invoice paid", value: paid.toFixed(2) }, { label: "Invoice balance", value: invoice.cancellation ? "0.00" : selling.minus(paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
       if (invoice.notes) doc.text(invoice.notes);
+    });
+  }
+
+  @Get("ticket-seat-booking/:id")
+  @RequirePermission("ticket.view")
+  async ticketSeatBooking(@Param("id") id: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
+    const row = await ticketSeatBookingDetails(this.prisma, req.user, id);
+    return this.pdf.pipeA4(res, row.bookingNumber, "EXCLUDED", doc => {
+      doc.fontSize(16).text(`Group Seat Record ${row.bookingNumber} - ${row.status}`);
+      doc.text("Recorded agency seat allocation only. This is not an issued ticket, payment receipt or airline/supplier confirmation.");
+      this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Status", row.status], ["Customer", row.customer.fullName], ["Group", row.group.groupNumber], ["Sector", row.group.sector || "-"], ["Departure (UTC)", row.group.departureDate?.toISOString().slice(0, 10) || "Not recorded"], ["Seats", String(row.seats)], ["Created (UTC)", row.createdAt.toISOString()], ["Updated (UTC)", row.updatedAt.toISOString()]]);
+      if (row.status === "HELD") doc.text("Held until manually confirmed or released. No automatic expiry is recorded.");
+      if (row.status === "RELEASED") doc.text("These seats have been released. This record is retained for history only.");
+      if (row.notes) doc.text(row.notes);
     });
   }
 

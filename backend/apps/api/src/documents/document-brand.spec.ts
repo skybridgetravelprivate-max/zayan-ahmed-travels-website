@@ -205,6 +205,26 @@ test("receipt batch PDF prints reconciled allocations and requires global financ
   }
 });
 
+test("seat record PDF labels manual allocation and enforces view and branch scope before output", async () => {
+  const row = { id: "seat", bookingNumber: "GB-SYN", branchId: "a", seats: 2, status: "RELEASED", createdAt: new Date("2035-01-01"), updatedAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, group: { groupNumber: "GROUP-SYN", sector: "ISB-JED", departureDate: null }, notes: "Synthetic note" };
+  const user = { isSuperAdmin: false, permissions: ["ticket.view"], branchIds: ["a"] } as AuthUser;
+  const output: string[] = [];
+  const doc = { fontSize: () => doc, text: (text: string) => { output.push(text); return doc; } };
+  let reads = 0, writes = 0;
+  const db = { ticketSeatBooking: { findFirst: async ({ where }: { where: { branchId?: { in: string[] } } }) => { reads++; return where.branchId?.in.includes("a") ? row : null; } } };
+  const renderer = { pipeA4: (_res: unknown, _name: string, mode: string, draw: (doc: unknown) => void) => { writes++; assert.equal(mode, "EXCLUDED"); draw(doc); }, writeKV: (_doc: unknown, pairs: string[][]) => output.push(...pairs.flat()) };
+  const controller = new PdfController(db as never, renderer as never);
+  await controller.ticketSeatBooking("seat", {} as never, { user } as never);
+  assert.ok(output.includes("Group Seat Record GB-SYN - RELEASED"));
+  assert.ok(output.some(text => text.includes("not an issued ticket")));
+  assert.ok(output.some(text => text.includes("retained for history only")));
+  assert.ok(output.includes("Not recorded") && output.includes("2"));
+  await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user: { ...user, branchIds: ["foreign"] } } as never), { status: 404 });
+  const before = reads;
+  await assert.rejects(controller.ticketSeatBooking("seat", {} as never, { user: { ...user, permissions: [] } } as never), { status: 403 });
+  assert.equal(reads, before); assert.equal(writes, 1);
+});
+
 test("individual transport customer PDF prints selling total instead of supplier margin", async () => {
   const { Prisma } = await import("@prisma/client");
   for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
