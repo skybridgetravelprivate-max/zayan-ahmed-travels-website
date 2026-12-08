@@ -132,8 +132,10 @@ test("grouped transport PDF scopes trips and hides supplier cost in both modes",
     await new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["a"] } } as never);
     assert.ok(output.includes("TRN-SYNTHETIC-1") && output.includes("TRN-SYNTHETIC-2"));
     assert.ok(output.includes("PKR") && output.includes("2035-01-02 23:59"));
+    assert.ok(output.includes("Airport -> Hotel"));
     assert.ok(output.includes("SYN42 | ISB -> JED") && output.includes("2035-01-02 05:00:00 UTC"));
     assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
+    assert.equal(output.includes("Invoice total: 246.90"), mode === "INCLUDED");
     assert.ok(output.every(value => !value.includes("987654.32")));
     await assert.rejects(new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["foreign"] } } as never));
   }
@@ -200,5 +202,17 @@ test("receipt batch PDF prints reconciled allocations and requires global financ
     batch.amount = new Prisma.Decimal("0.31");
     await assert.rejects(controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: true } } as never), { status: 409 });
     assert.equal(draws, 1);
+  }
+});
+
+test("individual transport customer PDF prints selling total instead of supplier margin", async () => {
+  const { Prisma } = await import("@prisma/client");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const booking = { id: "t", bookingNumber: "TRN-SYN", customer: { fullName: "Synthetic customer" }, pickup: "Airport", dropoff: "Hotel", tripDate: new Date("2035-01-02"), paxCount: 1, status: "Reserved", sellingPrice: new Prisma.Decimal("123.45"), net: new Prisma.Decimal("9.99"), paid: new Prisma.Decimal(0) };
+    await new PdfController({ transportBooking: { findUnique: async () => booking } } as never, renderer as never).transportBooking("t", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.equal(output.includes("Total: 123.45"), mode === "INCLUDED"); assert.ok(output.every(value => !value.includes("9.99")));
   }
 });

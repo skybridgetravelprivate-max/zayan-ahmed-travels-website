@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
+import { TransportCancellationForm } from "./TransportCancellationForm";
 import { FlightItineraryFields } from "./FlightItineraryFields";
 import { flightItineraryPayload } from "@/lib/flight-itinerary";
 import { InvoiceContextFields } from "./InvoiceContextFields";
@@ -13,7 +14,7 @@ import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
 
 type Row = { id: number; buy: string; sell: string };
-type Saved = { id: string; invoiceNumber: string; bookings: { id: string; bookingNumber: string }[] };
+type Saved = { id: string; invoiceNumber: string; cancellation?: { reason: string; cancelledAt: string } | null; bookings: { id: string; bookingNumber: string }[] };
 type History = { id: string; invoiceNumber: string; date: string; _count: { bookings: number } };
 const control = "w-full rounded border border-line bg-white px-3 py-2";
 const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
@@ -24,11 +25,11 @@ function verified(raw: unknown): Saved {
   if (!value || typeof value.id !== "string" || typeof value.invoiceNumber !== "string" || !Array.isArray(value.bookings) || !value.bookings.length || value.bookings.some(row => typeof row.id !== "string" || typeof row.bookingNumber !== "string")) throw new Error("Invoice confirmation could not be verified. Check saved submission.");
   return value;
 }
-export function TransportInvoice({ username }: { username: string }) {
+export function TransportInvoice({ username, canCancel = false }: { username: string; canCancel?: boolean }) {
   const [revision, setRevision] = useState(0);
-  return <TransportInvoiceForm key={revision} username={username} onNew={() => setRevision(v => v + 1)} />;
+  return <TransportInvoiceForm key={revision} username={username} canCancel={canCancel} onNew={() => setRevision(v => v + 1)} />;
 }
-function TransportInvoiceForm({ username, onNew }: { username: string; onNew: () => void }) {
+function TransportInvoiceForm({ username, canCancel, onNew }: { username: string; canCancel: boolean; onNew: () => void }) {
   const [rows, setRows] = useState<Row[]>([{ id: 0, buy: "", sell: "" }]);
   const next = useRef(1), posting = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState<Saved | null>(null);
@@ -83,7 +84,9 @@ function TransportInvoiceForm({ username, onNew }: { username: string; onNew: ()
   }
   return <section className="space-y-4"><header><h1>Transport invoice</h1><p>Save up to 25 trips together. Each trip has its own customer, supplier and final PKR buying/selling amounts. Times are UTC. All trips post together or none do. Record receipts separately against the saved trips.</p></header>
     {error && <p role="alert">{error}</p>}<button className={button} type="button" disabled={busy || !!saved} onClick={() => void recover()}>Check saved submission</button>
-    {saved && <section className="space-y-3 rounded border border-line bg-white p-4"><p role="status">Transport invoice {saved.invoiceNumber} confirmed.</p><a className="mr-4 underline" href={`/api/v1/pdf/transport-invoice/${encodeURIComponent(saved.id)}?mode=INCLUDED`} target="_blank" rel="noreferrer">Invoice PDF</a><a className="underline" href={`/api/v1/pdf/transport-invoice/${encodeURIComponent(saved.id)}?mode=EXCLUDED`} target="_blank" rel="noreferrer">PDF without prices</a><ul>{saved.bookings.map(row => <li key={row.id}><Link className="underline" href={`/admin/manage/transport-bookings?record=${encodeURIComponent(row.id)}`}>Review trip {row.bookingNumber}</Link></li>)}</ul><button className={button} type="button" onClick={onNew}>Start another invoice</button></section>}
+    {saved && <section className="space-y-3 rounded border border-line bg-white p-4"><p role="status">Transport invoice {saved.invoiceNumber} {saved.cancellation ? "cancelled" : "confirmed"}.</p><a className="mr-4 underline" href={`/api/v1/pdf/transport-invoice/${encodeURIComponent(saved.id)}?mode=INCLUDED`} target="_blank" rel="noreferrer">Invoice PDF</a><a className="underline" href={`/api/v1/pdf/transport-invoice/${encodeURIComponent(saved.id)}?mode=EXCLUDED`} target="_blank" rel="noreferrer">PDF without prices</a><ul>{saved.bookings.map(row => <li key={row.id}><Link className="underline" href={`/admin/manage/transport-bookings?record=${encodeURIComponent(row.id)}`}>Review trip {row.bookingNumber}</Link></li>)}</ul><button className={button} type="button" disabled={busy} onClick={onNew}>Start another invoice</button></section>}
+    {saved?.cancellation && <p role="status" className="break-words">Invoice cancelled: {saved.cancellation.reason}. Recorded at {saved.cancellation.cancelledAt}.</p>}
+    {saved && canCancel && !saved.cancellation && <TransportCancellationForm key={saved.id} invoiceId={saved.id} username={username} onBusyChange={setBusy} onCancelled={value => setSaved(verified(value))} />}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"TRANSPORT"} sourceId={saved.id} />}<fieldset className="space-y-4" disabled={busy || !!saved}><legend className="sr-only">Transport invoice details</legend><div className="grid gap-3 sm:grid-cols-2"><label>Entry date (UTC)<input className={control} name="date" type="date" required /></label><ReferenceInput field={ref("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
       {rows.map((row, index) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-4"><legend>Trip {index + 1}</legend><ReferenceInput field={ref(`customer_${row.id}`, "Customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={ref(`supplier_${row.id}`, "Supplier", "suppliers", requiresSupplier(row.buy))} value="" disabled={busy || !!saved} /><ReferenceInput field={ref(`vehicle_${row.id}`, "Vehicle", "vehicles")} value="" disabled={busy || !!saved} /><ReferenceInput field={ref(`driver_${row.id}`, "Driver", "drivers")} value="" disabled={busy || !!saved} />{[["pickup", "Pickup"], ["dropoff", "Drop-off"], ["route", "Route"]].map(([key, label]) => <label key={key}>{label}<input className={control} name={`${key}_${row.id}`} maxLength={200} required={key !== "route"} /></label>)}<label>Trip date (UTC)<input className={control} name={`date_${row.id}`} type="date" required /></label><label>Trip time (UTC)<input className={control} name={`time_${row.id}`} type="time" required /></label><label>Passengers<input className={control} name={`pax_${row.id}`} type="number" min={1} max={2147483647} step={1} defaultValue={1} required /></label><label>Buying<input className={control} inputMode="decimal" value={row.buy} onChange={e => update(row.id, "buy", e.target.value)} required /></label><label>Selling<input className={control} inputMode="decimal" value={row.sell} onChange={e => update(row.id, "sell", e.target.value)} required /></label><FlightItineraryFields prefix={`flight_${row.id}_`} label={`Flight itinerary for trip ${index + 1}`} /><button className={button} type="button" disabled={rows.length === 1} onClick={() => setRows(rows => rows.filter(r => r.id !== row.id))}>Remove trip {index + 1}</button></fieldset>)}
       <button className={button} type="button" disabled={rows.length >= 25} onClick={() => setRows(rows => [...rows, { id: next.current++, buy: "", sell: "" }])}>Add trip</button><label className="block">Notes<input className={control} name="notes" maxLength={2000} /></label><p aria-live="polite">{valid ? `Buying ${formatMoneyCents(buying)} · Selling ${formatMoneyCents(selling)} · Profit ${formatMoneyCents(selling - buying)} PKR` : "Complete buying and selling amounts with up to two decimal places."}</p><label className="flex gap-2"><input type="checkbox" name="review" value="yes" required />I reviewed all trips, accounts and amounts and authorize posting.</label><button className={button} disabled={!valid}>Post transport invoice</button></fieldset></form>

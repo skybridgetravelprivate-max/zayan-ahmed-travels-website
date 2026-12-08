@@ -12,6 +12,7 @@ import { submissionId } from "../common/submission-id";
 import { money } from "../finance/money";
 import { invoiceContextInput, writeInvoiceContext } from "../finance/invoice-context";
 import { flightLegsInput } from "./flight-legs";
+import { readTransportCancellation } from "./transport-cancellation-proof";
 
 function object(raw: unknown, allowed: string[]) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => !allowed.includes(k))) throw new BadRequestException("Invalid transport invoice fields");
@@ -121,10 +122,18 @@ export async function transportInvoiceSubmission(db: PrismaService, user: AuthUs
   return result;
 }
 
-export async function transportInvoiceDetails(db: PrismaService, user: AuthUser, id: string) {
-  const invoice = await db.transportInvoice.findUnique({ where: { id }, select: projection });
+async function transportInvoiceDetailsInside(db: PrismaService, user: AuthUser, id: string) {
+  const invoice = await db.transportInvoice.findUnique({ where: { id }, select: { ...projection, fingerprint: true } });
   if (!invoice) throw new NotFoundException("Transport invoice unavailable");
   assertBranch(user, invoice.branchId);
   for (const row of invoice.bookings) await assertPeopleLinksInBranch(db, row, invoice.branchId);
-  return invoice;
+  const cancellation = invoice.bookings.some(row => row.status?.toUpperCase() === "CANCELLED") ? await readTransportCancellation(db, invoice) : null;
+  const { fingerprint, ...result } = invoice;
+  void fingerprint;
+  return { ...result, cancellation };
+}
+
+export function transportInvoiceDetails(db: PrismaService, user: AuthUser, id: string) {
+  if (typeof db.$transaction === "function") return db.$transaction(tx => transportInvoiceDetailsInside(tx as PrismaService, user, id), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  return transportInvoiceDetailsInside(db, user, id);
 }

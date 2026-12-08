@@ -2,8 +2,18 @@ import "reflect-metadata";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { transportInvoiceInput } from "./transport-invoices";
+import { transportCancellationInput, cancelTransportInvoice } from "./transport-cancellation";
 const trip = { customerId: "customer", supplierId: "supplier", pickup: "Airport", dropoff: "Hotel", tripDate: "2035-01-02", tripTime: "23:59", paxCount: 2, cost: "0.12", sellingPrice: "0.31" };
 const valid = { date: "2035-01-01", trips: [trip] };
+
+test("transport cancellation requires explicit review and a bounded reason without new pricing semantics", () => {
+  assert.deepEqual(transportCancellationInput({ reason: " Recorded cancellation ", reviewed: true }), { reason: "Recorded cancellation" });
+  for (const raw of [null, [], { reason: "ok" }, { reason: "", reviewed: true }, { reason: "x".repeat(1001), reviewed: true }, { reason: "bad\u0000value", reviewed: true }, { reason: "ok", reviewed: true, refundAmount: "10" }]) assert.throws(() => transportCancellationInput(raw));
+});
+
+test("transport cancellation cannot be posted by scoped staff with reverse/edit grants", async () => {
+  await assert.rejects(cancelTransportInvoice({} as never, {} as never, {} as never, { isSuperAdmin: false, permissions: ["transport.edit", "account.reverse"] } as never, "invoice", { reason: "Synthetic", reviewed: true }, "synthetic-key"), { status: 403 });
+});
 test("transport invoice normalizes independent final prices and UTC trips", () => {
   const parsed = transportInvoiceInput(valid);
   assert.equal(parsed.trips[0].tripDate, "2035-01-02T23:59:00.000Z");

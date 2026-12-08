@@ -7,5 +7,5 @@ export default async function TransportInvoicePage() {
   if (identity.status === "signed-out") redirect("/admin/login");
   if (identity.status !== "authenticated") return <p role="alert">Staff session could not be verified.</p>;
   if (!identity.user.isSuperAdmin && !identity.user.permissions.includes("transport.create")) return <p role="alert">Transport creation permission is required.</p>;
-  return <TransportInvoice username={identity.user.username} />;
+  return <TransportInvoice username={identity.user.username} canCancel={identity.user.isSuperAdmin} />;
 }
