@@ -197,8 +197,8 @@ export const MANAGEMENT: Record<string, ModuleSpec> = {
     title: "Ticket groups",
     group: "Flights",
     fields:
-      "groupNumber sector airlineId departureDate totalSeats reservedSeats status",
-    write: "sector airlineId departureDate totalSeats status",
+      "groupNumber groupName groupCategory pnr supplierId sector airlineId departureDate returnDate totalSeats reservedSeats status buyingCurrencyCode buyingAdultPrice buyingChildPrice buyingInfantPrice sellingCurrencyCode sellingAdultPrice sellingChildPrice sellingInfantPrice",
+    write: "groupName groupCategory pnr supplierId sector airlineId departureDate returnDate totalSeats status buyingCurrencyCode buyingAdultPrice buyingChildPrice buyingInfantPrice sellingCurrencyCode sellingAdultPrice sellingChildPrice sellingInfantPrice",
   },
   pnr: {
     title: "PNR records",
@@ -508,6 +508,7 @@ export function fieldsFor(
           type: f.kind === "enum" ? "select" : f.type,
           required: f.isRequired && !f.hasDefaultValue,
           nullable: !f.isRequired,
+          ...(resource === "ticket-groups" && name === "status" ? { options: ["OPEN", "CLOSED"] } : {}),
           ...(f.kind === "enum"
             ? {
                 options: Prisma.dmmf.datamodel.enums

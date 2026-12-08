@@ -45,7 +45,7 @@ export const RESOURCES: Record<string, ResourceMeta> = {
   tickets: { model: "ticketSale", permission: "ticket", search: ["ticketNumber", "flightNumber", "sector"], branchField: "branchId" },
   "ticket-refunds": { model: "ticketRefund", permission: "ticket", defaultSort: "refundedAt" },
   "ticket-reissues": { model: "ticketReissue", permission: "ticket", defaultSort: "reissuedAt" },
-  "ticket-groups": { model: "ticketGroup", permission: "ticket", search: ["groupNumber", "sector"], number: { field: "groupNumber", key: "tkt-grp", prefix: "ZAT-TG" }, defaultSort: "groupNumber" },
+  "ticket-groups": { model: "ticketGroup", permission: "ticket", search: ["groupNumber", "groupName", "groupCategory", "pnr", "sector"], number: { field: "groupNumber", key: "tkt-grp", prefix: "ZAT-TG" }, defaultSort: "groupNumber" },
   pnr: { model: "pnrRecord", permission: "ticket", search: ["pnr"] },
   vehicles: { model: "vehicle", permission: "transport", search: ["plateNumber", "type"], defaultSort: "plateNumber" },
   drivers: { model: "driver", permission: "transport", search: ["fullName", "phone", "licenseNo"], defaultSort: "fullName" },

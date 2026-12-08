@@ -1576,6 +1576,7 @@ model HotelVoucher {
 }
 
 model Supplier {
+  ticketGroups TicketGroup[]
   id           String    @id @default(cuid())
   name         String
   company      String?
@@ -1717,6 +1718,19 @@ model TicketGroup {
   seatBookings TicketSeatBooking[]
   id            String       @id @default(cuid())
   groupNumber   String       @unique
+  groupName     String?
+  groupCategory String?
+  pnr           String?
+  supplierId    String?
+  supplier      Supplier?    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  buyingCurrencyCode String?
+  sellingCurrencyCode String?
+  buyingAdultPrice Decimal? @db.Decimal(18, 2)
+  buyingChildPrice Decimal? @db.Decimal(18, 2)
+  buyingInfantPrice Decimal? @db.Decimal(18, 2)
+  sellingAdultPrice Decimal? @db.Decimal(18, 2)
+  sellingChildPrice Decimal? @db.Decimal(18, 2)
+  sellingInfantPrice Decimal? @db.Decimal(18, 2)
   airlineId     String?
   airline       Airline?     @relation(fields: [airlineId], references: [id])
   sector        String?
@@ -1726,6 +1740,7 @@ model TicketGroup {
   reservedSeats Int          @default(0)
   status        String       @default("OPEN")
   tickets       TicketSale[]
+  @@index([supplierId])
 }
 
 model TicketSeatBooking {

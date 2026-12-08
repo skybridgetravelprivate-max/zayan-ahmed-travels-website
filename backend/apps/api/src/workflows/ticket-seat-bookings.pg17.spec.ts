@@ -8,6 +8,45 @@ import { SequenceService } from "../common/sequence.service";
 import type { AuthUser } from "../auth/auth.types";
 import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { prepareTicketIssue } from "./ticket-issuance";
+import { ResourcesService } from "../resources/resources.service";
+import { ManagementService } from "../management/management.service";
+
+test("PG17 group catalog captures exact category quotes without changing seats or finance", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
+  const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
+  assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
+  const db = new PrismaClient({ datasourceUrl: url.toString() });
+  try {
+    const actor = await db.user.create({ data: { username: randomUUID(), email: randomUUID() + "@example.invalid", fullName: "Synthetic group catalog agent", passwordHash: "invalid" } });
+    const user: AuthUser = { ...actor, permissions: ["ticket.view", "ticket.create", "ticket.edit"], roleNames: [], branchIds: [], defaultBranchId: null, isSuperAdmin: false };
+    const resources = new ResourcesService(db as never, new SequenceService(db as never), new AuditService(db as never)), management = new ManagementService(db as never, new SequenceService(db as never));
+    for (const code of ["PKR", "SAR"]) await db.currency.upsert({ where: { code }, update: {}, create: { code, name: "Synthetic " + code, symbol: code } });
+    const supplier = await db.supplier.create({ data: { name: "Synthetic group supplier" } });
+    const journals = await db.journalEntry.count(), tickets = await db.ticketSale.count();
+    const input = { groupName: "Synthetic family group", groupCategory: "KSA", pnr: "SYNPNR", supplierId: supplier.id, sector: "ISB-JED-ISB", totalSeats: 10, departureDate: "2035-01-01T12:00Z", returnDate: "2035-01-15T12:00Z", buyingCurrencyCode: "SAR", buyingAdultPrice: "999999999999.99", buyingChildPrice: "0.31", buyingInfantPrice: "0.00", sellingCurrencyCode: "PKR", sellingAdultPrice: "123.45", sellingChildPrice: "0.41" };
+    const row = await management.save(user, "ticket-groups", null, { data: input }) as Record<string, unknown>;
+    const id = String(row.id), stored = await db.ticketGroup.findUniqueOrThrow({ where: { id } });
+    assert.equal(stored.buyingAdultPrice?.toFixed(2), input.buyingAdultPrice);
+    assert.equal(stored.buyingInfantPrice?.toFixed(2), "0.00"); assert.equal(stored.sellingInfantPrice, null);
+    assert.equal(stored.reservedSeats, 0); assert.equal(stored.groupName, input.groupName); assert.equal(stored.supplierId, supplier.id);
+    assert.equal((await resources.list("ticket-groups", user, { q: "SYNPNR" })).total, 1);
+    await resources.update("ticket-groups", id, user, { groupName: "Synthetic renamed group" });
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id } })).buyingAdultPrice?.toFixed(2), input.buyingAdultPrice);
+    for (const bad of [{ buyingAdultPrice: "0.001" }, { sellingChildPrice: "-1" }, { buyingCurrencyCode: null }, { sellingCurrencyCode: "XXX" }, { pnr: "bad\nreference" }, { status: "ISSUED" }, { returnDate: "2034-12-01" }]) await assert.rejects(resources.update("ticket-groups", id, user, bad), { status: 400 });
+    await assert.rejects(management.save({ ...user, permissions: ["ticket.view"] }, "ticket-groups", id, { data: { groupName: "Denied" } }), { status: 403 });
+    await db.supplier.update({ where: { id: supplier.id }, data: { status: "INACTIVE" } });
+    await assert.rejects(resources.create("ticket-groups", user, { supplierId: supplier.id }), { status: 400 });
+    await assert.rejects(db.supplier.delete({ where: { id: supplier.id } }));
+    await resources.update("ticket-groups", id, user, { buyingAdultPrice: null, buyingChildPrice: null, buyingInfantPrice: null, buyingCurrencyCode: null });
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id } })).buyingCurrencyCode, null);
+    await assert.rejects(db.ticketGroup.update({ where: { id }, data: { sellingAdultPrice: "-0.01" } }));
+    await assert.rejects(db.ticketGroup.update({ where: { id }, data: { sellingCurrencyCode: null } }));
+    const legacy = await db.ticketGroup.create({ data: { groupNumber: randomUUID(), totalSeats: 4 } });
+    assert.equal(legacy.groupName, null); assert.equal(legacy.buyingAdultPrice, null);
+    assert.equal(await db.journalEntry.count(), journals); assert.equal(await db.ticketSale.count(), tickets);
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id } })).reservedSeats, 0);
+    const audit = await db.auditLog.findFirst({ where: { entity: "ticketGroup", entityId: id, action: "CREATE" } }); assert.ok(audit);
+  } finally { await db.$disconnect(); }
+});
 
 test("PG17 group seat holds, confirmation and release serialize capacity and preserve branch/audit boundaries", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
   const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);

@@ -3,6 +3,7 @@ import { AuthUser } from "../auth/auth.types";
 import { branchIds, customerBranchWhere, assertPeopleLinksInBranch, assertRecordBranch } from "../auth/record-scope";
 import { PrismaService } from "../common/prisma.service";
 import { RESOURCES } from "./registry";
+import { validateTicketGroupTerms } from "../workflows/ticket-group-terms";
 
 // All operational resources need an explicit owner projection. Unknown ones fail closed.
 export function resourceScope(user: AuthUser, resource: string): Record<string, unknown> {
@@ -28,6 +29,7 @@ export function resourceScope(user: AuthUser, resource: string): Record<string, 
 }
 
 export async function validateResourceLinks(db: PrismaService, user: AuthUser, resource: string, data: Record<string, unknown>, before?: Record<string, unknown>) {
+  if (resource === "ticket-groups") await validateTicketGroupTerms(db, data, before);
   const merged = { ...before, ...data };
     const recordBranch = merged.branchId || (!before && RESOURCES[resource].branchField ? user.defaultBranchId : null);
     if (recordBranch) await assertPeopleLinksInBranch(db, merged, recordBranch);
