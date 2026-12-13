@@ -63,6 +63,7 @@ export default async function StaffWorkspaceLayout({
     unavailable = true;
   }
   const links = accountingModules(modules).map(({ key, title, group }) => ({ key, title, group }));
+  if (user.isSuperAdmin || user.permissions.includes("settings.manage")) links.push({ key: "company-profile", title: "Company profile", group: "Setup" });
   if (user.isSuperAdmin) links.push({ key: "accounting-reports", title: "Reports", group: "Reports" });
   if (user.isSuperAdmin) links.push({ key: "multi-invoice", title: "Combined customer invoices", group: "Vouchers" });
   if (user.isSuperAdmin) links.push({ key: "journal-voucher", title: "New journal voucher", group: "Vouchers" }, { key: "cash-voucher", title: "New cash voucher", group: "Vouchers" });

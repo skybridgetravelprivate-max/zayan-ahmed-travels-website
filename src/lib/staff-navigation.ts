@@ -1,6 +1,7 @@
 import type { ManagementModule } from "./staff-management";
 import { workflowsFor } from "./staff-workflows";
 export function moduleHref(key: string) {
+  if (key === "company-profile") return "/admin/company-profile";
   if (key === "multi-invoice") return "/admin/multi-invoice";
   if (key === "group-seat-bookings") return "/admin/group-seats";
   if (key === "new-visa-invoice") return "/admin/visa-invoices";
