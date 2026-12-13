@@ -4,6 +4,47 @@ import { Prisma } from "@prisma/client";
 import { ReportsService } from "./reports.service";
 import { ReportsController } from "./misc.controller";
 import { reportCsv } from "./csv";
+import { printAccountingReport } from "./report-pdf";
+
+test("internal report PDF preserves complete exact rows, basis and reconciliation warning without customer acknowledgement", async () => {
+  const output: string[] = [], pairs: [string, string][] = [];
+  let options: unknown;
+  const doc = { y: 200, page: { height: 842, margins: { bottom: 64 } },
+    font() { return this; }, fontSize() { return this; }, moveDown() { return this; },
+    text(value: string) { output.push(value); return this; }, heightOfString() { return 12; }, addPage() { return this; } };
+  const pdf = { pipeA4: async (_res: unknown, _name: unknown, _mode: unknown, draw: (d: typeof doc) => void, config: unknown) => { options = config; draw(doc); }, writeKV: (_doc: unknown, rows: [string, string][]) => pairs.push(...rows) };
+  await printAccountingReport(pdf as never, {} as never, "balance-sheet", "Balance sheet", {
+    total: 2, dateBasis: "Posted cutoff basis", check: { positionBalanced: false, positionDifference: "0.01" },
+    rows: [{ account: "001234", amount: new Prisma.Decimal("90071992547409.91"), date: new Date("2098-01-01Z") }, { account: "SECOND", amount: "0.10", note: "All final fields" }],
+  }, { to: "2098-01-31" });
+  assert.ok(output.includes("Record 1 of 2") && output.includes("Record 2 of 2"));
+  assert.ok(output.includes("Posted cutoff basis")); assert.match(output.join(" "), /WARNING.*0\.01/);
+  assert.ok(pairs.some(([key, value]) => key === "amount" && value === "90071992547409.91"));
+  assert.ok(pairs.some(([key, value]) => key === "account" && value === "001234"));
+  assert.ok(pairs.some(([key, value]) => key === "date" && value === "2098-01-01T00:00:00.000Z"));
+  assert.deepEqual(options, { includeCompanyTerms: false, internalReport: true });
+});
+
+test("report PDF rejects incomplete, oversized and unsupported data before opening the PDF", async () => {
+  let opened = false;
+  const pdf = { pipeA4: () => { opened = true; } };
+  for (const data of [
+    { total: 2, rows: [{}] }, { total: 251, rows: Array.from({ length: 251 }, () => ({})) },
+    { total: 1, rows: [{ invalid: { nested: true } }] }, { total: 1, rows: [{ invalid: Infinity }] },
+    { total: 1, rows: [{ long: "x".repeat(4001) }] },
+    { total: 1, rows: [Object.fromEntries(Array.from({ length: 41 }, (_, i) => ["field" + i, "x"]))] },
+  ]) await assert.rejects(printAccountingReport(pdf as never, {} as never, "test", "Test", data, {}), { status: 400 });
+  assert.equal(opened, false);
+});
+
+test("internal PDF export reads the complete report rather than the requested pagination", async () => {
+  const db = { companySettings: { findFirst: async () => { throw new Error("Synthetic print boundary"); } } };
+  const service = new ReportsService({} as never, {} as never);
+  let received: unknown;
+  Object.assign(service, { run: async (_key: string, query: unknown) => { received = query; return { rows: [], total: 0 }; } });
+  await assert.rejects(new ReportsController(db as never, service).run("voucher-activity", { format: "pdf", page: "9", pageSize: "1", from: "2098-01-01", to: "2098-01-31" }, {} as never), /Synthetic print boundary/);
+  assert.deepEqual(received, { format: "csv", page: "1", pageSize: "50000", from: "2098-01-01", to: "2098-01-31" });
+});
 
 test("report CSV exports 251 rows once, quotes embedded quotes/newlines and neutralises formula text", async () => {
   const service = new ReportsService({} as never, {} as never);

@@ -96,6 +96,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     {result && applied && <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>{activeReport?.label || "Report"}</h2><a className={`${control} underline`} href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=csv`}>Export CSV</a></div>
       {applied.key === "customer-invoices" && <a className={`${control} inline-block underline`} target="_blank" rel="noreferrer" href={`/api/v1/reports/run/customer-invoices?${applied.query}&format=pdf`}>Open combined PDF</a>}
+      {applied.key !== "customer-invoices" && <p><a className={`${control} inline-block underline`} target="_blank" rel="noreferrer" href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=pdf`}>Open internal report PDF</a> <span className="text-muted">Includes all matching rows, up to 250. May contain confidential accounting values.</span></p>}
       <p>{result.total} rows · Page {result.page} of {Math.max(1, Math.ceil(result.total / result.pageSize))}. Values use the report&apos;s existing accounting basis.</p>
       {typeof result.dateBasis === "string" && <p>{result.dateBasis}</p>}
       {result.check?.positionBalanced === false && <p role="alert">The posted ledger does not reconcile. Difference: {result.check.positionDifference}. Review the underlying journals before using this balance sheet.</p>}

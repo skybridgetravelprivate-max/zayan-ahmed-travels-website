@@ -16,7 +16,7 @@ export class DocumentPdfService {
   async company() { return this.prisma.companySettings.findFirst(); }
   parseMode(raw?: string): PriceMode { return String(raw || "").toUpperCase() === "EXCLUDED" ? "EXCLUDED" : "INCLUDED"; }
 
-  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand) => void, options: { includeCompanyTerms?: boolean; download?: boolean } = {}) {
+  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean } = {}) {
     const co = await this.company();
     const brand: Brand = {
       name: co?.companyName?.trim() || agencyBrand.name,
@@ -36,7 +36,7 @@ export class DocumentPdfService {
       doc.font("Helvetica").fontSize(8).fillColor("#e1eaf1").text(agencyBrand.tagline, 94, 60, { width: 459 });
       doc.fillColor("#455668").fontSize(8).text(brand.address || "", 42, 93, { width: 511, height: 20, ellipsis: true });
       doc.fontSize(7.5).text([brand.phone, brand.email, brand.website].filter(Boolean).join("  |  "), 42, 117, { width: 511, height: 18, ellipsis: true });
-      doc.fillColor(blue).fontSize(8).text(`${mode === "EXCLUDED" ? "PRICE EXCLUDED" : "PRICE INCLUDED"}  |  Generated ${new Date().toISOString().slice(0, 10)} (UTC)`, 42, 141, { width: 511 });
+      doc.fillColor(blue).fontSize(8).text(`${options.internalReport ? "INTERNAL ACCOUNTING REPORT" : mode === "EXCLUDED" ? "PRICE EXCLUDED" : "PRICE INCLUDED"}  |  Generated ${new Date().toISOString().slice(0, 10)} (UTC)`, 42, 141, { width: 511 });
       doc.moveTo(42, 155).lineTo(553, 155).strokeColor("#e9953b").lineWidth(2).stroke();
       doc.restore(); doc.x = 42; doc.y = 172; doc.font("Helvetica").fontSize(10).fillColor("#172536");
     };
@@ -47,6 +47,7 @@ export class DocumentPdfService {
         doc.moveDown().font("Helvetica-Bold").fontSize(9).fillColor(blue).text("Terms & instructions");
         doc.font("Helvetica").fontSize(8).fillColor("#455668").text(String(brand.terms).slice(0, 1200));
       }
+      if (!options.internalReport) {
       const signatureHeight = doc.currentLineHeight() * 2 + 44;
       if (doc.y + signatureHeight > doc.page.height - doc.page.margins.bottom) doc.addPage();
       doc.moveDown(2);
@@ -55,6 +56,7 @@ export class DocumentPdfService {
       doc.moveTo(330, y + 25).lineTo(553, y + 25).stroke();
       doc.font("Helvetica").fontSize(8).fillColor(blue).text("Authorized agency signatory", 42, y + 32, { width: 190 });
       doc.text("Customer / traveller acknowledgement", 330, y + 32, { width: 223 });
+      }
       const range = doc.bufferedPageRange();
       for (let i = 0; i < range.count; i++) {
         doc.switchToPage(range.start + i);

@@ -1,0 +1,43 @@
+# Final shared delivery checklist — 8 December 2026
+
+This is the current remaining-work list. It supersedes older local-only deployment status in historical reviews. The shared travel workflow release and subsequent security patch are already live. Latest production merge: edf00d68c8f41b7119868859821082e37ed98758. Hostinger scan at22:28 reports no vulnerabilities. Both security-release CI runs and12 live probes passed.
+
+## One remaining batch
+
+| Area | Already delivered | Remaining work before claiming equivalence |
+|---|---|---|
+| Group tickets | Seat hold/confirm/release, scoped history and filters, category quotes, versioned flights, immutable allocation PDFs | Group-to-issued-ticket/passenger linkage; cabin/baggage/meal metadata; approved seat/pricing rules; reference/print comparison |
+| Packages | Atomic components, supplier costs, flight controls, customer component PDF | Component-to-booking links without duplicate financial postings; reference form and print acceptance |
+| Combined invoices and receipts | Customer/date-range statements; explicit multi-invoice allocation batches and PDFs; durable retry/recovery | Compare reference entry, history, filters and printed output |
+| Currency and detailed ticket charges | Exact PKR prices, commercial references and independent nominal quote currencies | Persist and apply verified buying/selling currency, ROE, commission/tax/fee rules; do not infer accounting from labels |
+| Hotels | Multi-stay/room/supplier pricing, meals/views, guest counts, cancellation deadline and PDFs | Mixed-customer attribution and reference status/metadata/print comparison |
+| Visas | Multi-passenger financial invoice and commercial references | Party-per-passenger linkage; verified application linkage; reference form/print comparison |
+| Transport | Multi-trip parties and prices, flights, allocation receipts, wholly-unpaid cancellation | Paid cancellation/refunds using explicit accounting rules; currency and reference/print comparison |
+| Reports | Ledgers, trial balances, balance sheet, cash/bank flow, monthly P/L, airline ledger, scheduled services and voucher activity | Recovery/ageing definition, consultant/commission, GDS/BSP source mapping, sales reconciliation, nearby filters and all reference result/print comparison |
+| Setup and all-screen matching | Existing authentication/roles/branches, Consultant/Shirka maintenance, accounting navigation | Company profile, language/theme, account/head presentation, module/field access mapping; desktop/mobile/print/empty/error comparison across59 reference destinations |
+
+## Evidence boundary
+
+The saved reference inventory establishes59 observed destinations and their visible labels/fields/filters. It does not establish private code/schema, financial formulas, successful writes, provider settlement, refunds or every generated report/print layout. Existing implementations and passing tests do not alone prove exact reference equivalence. No completion percentage or same-day guarantee is justified by this evidence.
+
+## Shared verification and release gate
+
+Keep all remaining changes on a shared reviewed branch. Reuse shared entry controls and financial services; do not require a new user prompt for each module. Check all59 destinations against the saved inventory, record exact differences and distinguish functionality from appearance. Verify transactional amounts, balanced journals, rollback/retry, branch/access scope and customer PDF redaction where changed. Run the relevant integrated database/browser/print checks, full exact-commit CI, both dependency audits and production packaging. Deploy the tested tree once for this remaining batch, then verify health/auth and the new Hostinger scan. Preserve manual deployment mode. Do not repeat the completed business-data reset or create production financial test entries.
+
+## Resume
+
+Resume from this checklist plus remaining-batch-release-checkpoint-20261208.md and hostinger-security-checkpoint-20261208.md in the chat workspace work directory. Check for active execution before starting a scheduled continuation. The time-bounded8 December follow-up expired and was deleted on9 December. No automatic continuation is currently configured; resume work only in an active authorized execution.
+
+## Local shared-batch increment: workspace theme
+
+The authenticated workspace now has an accessible light/dark toggle. A display-only /admin-scoped SameSite cookie preserves the preference; the server selects the initial theme, avoiding a light-to-dark hydration flash. The dark palette is scoped to the CRM workspace, including shared form/table/sidebar surfaces, focus colors and customer-safe print variables. Public website and authentication data are unaffected. The existing language/profile/access mapping and other visual comparisons remain open.
+
+Verification: website TypeScript and changed-file ESLint passed; complete Next production build and Hostinger packaging passed. A disposable authenticated browser journey verified dark palette and pressed state, reload persistence, return to light, and390px viewport with375px document width. Screenshot inspected. Temporary viewport/tab and synthetic app/database were closed. No production mutation, migration or deployment was made. This theme change stays in the shared remaining batch.
+
+## Shared-batch increment: internal report PDFs — 13 December checkpoint
+
+All existing global accounting reports now have a shared internal PDF export, retaining their existing Super Admin/report permission guard. The dedicated combined customer invoice statement remains unchanged. Print exports read the full filtered result, not just the current pagination. They reject more than250 rows, excessive width/text, unsupported values and incomplete results before opening PDF output. Decimal strings, dates, zero values, nullable fields and report accounting basis are preserved. Balance-sheet reconciliation warnings remain visible. Internal report headers replace customer price labels and acknowledgement lines; no new posting, totals or currency calculations are introduced.
+
+Earlier local verification on9 December passed213 backend tests plus8 report-release tests, API build/lint, website type/lint/build and Hostinger packaging. The report-release suite is now included in the default backend test script so CI runs it too. Four-page synthetic output and an empty report were rendered and inspected; all7 records/final fields appeared exactly once with90071992547409.91 preserved. A real disposable Super Admin browser ran voucher activity and downloaded a correct one-page internal PDF; test tab/app/database were closed. No production mutation, migration or deployment.
+
+Fresh13 December API build and lint pass. Fresh tests cannot launch esbuild: Windows Code Integrity events3077/3033 explicitly block its binary. Git HTTPS also fails because Application Control blocks libcurl-4.dll. No OS policy, signing requirement or protection was changed. Approved connected GitHub tools are used for remote review/CI rather than changing local policy. Fresh remote CI is required before treating this tree as validated; older test evidence is historical.
