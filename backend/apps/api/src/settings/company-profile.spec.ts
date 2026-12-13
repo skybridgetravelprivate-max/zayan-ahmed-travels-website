@@ -9,6 +9,8 @@ const input = (changes: unknown = { companyName: "Synthetic company" }) => ({ id
 test("profile parser limits changes to validated branding and contact fields", () => {
   assert.deepEqual(parseCompanyProfile(input({ companyName: "  Synthetic  ", phone: "", address: "Line one\nLine two", website: "https://example.invalid", email: "qa@example.invalid" })).changes,
     { companyName: "Synthetic", phone: null, address: "Line one\nLine two", website: "https://example.invalid", email: "qa@example.invalid" });
+  assert.throws(() => parseCompanyProfile(input({ country: null })), { status: 400 });
+  assert.throws(() => parseCompanyProfile(input({ country: " " })), { status: 400 });
   for (const body of [null, [], {}, { ...input(), id: "../company" }, { ...input(), version: "2098-02-30T00:00:00.000Z" }, { ...input(), unexpected: true }, input({}), input({ currencyCode: "SAR" }), input({ timezone: "UTC" }), input({ bankAccount: "denied" }), input({ companyName: null }), input({ companyName: " " }), input({ phone: 123 }), input({ phone: "phone\r\ninjected" }), input({ email: "invalid" }), input({ website: "javascript:alert(1)" }), input({ website: "https://user:secret@example.invalid" }), input({ terms: "x".repeat(4001) }), input({ address: "NUL\0text" })]) {
     assert.throws(() => parseCompanyProfile(body), { status: 400 });
   }

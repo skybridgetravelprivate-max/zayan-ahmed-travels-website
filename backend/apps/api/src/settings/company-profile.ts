@@ -20,7 +20,7 @@ export function parseCompanyProfile(raw: unknown) {
     const key = rawKey as Field;
     if (rawValue !== null && typeof rawValue !== "string") throw new BadRequestException(`Invalid ${key}`);
     const value = typeof rawValue === "string" ? rawValue.trim() : "";
-    if (key === "companyName" && !value) throw new BadRequestException("Company name is required");
+    if (["companyName", "country"].includes(key) && !value) throw new BadRequestException(`${key === "companyName" ? "Company name" : "Country"} is required`);
     if (value.length > limits[key] || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) || (!["address", "footer", "terms", "iataInfo"].includes(key) && /[\r\n\t]/.test(value))) throw new BadRequestException(`Invalid ${key}`);
     if (key === "email" && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new BadRequestException("Enter a valid company email");
     if (key === "website" && value) {

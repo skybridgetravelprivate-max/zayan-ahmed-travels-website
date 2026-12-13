@@ -75,7 +75,7 @@ export function CompanyProfile() {
           {label}
           {multiline.has(key)
             ? <textarea className={control} name={key} rows={key === "terms" ? 5 : 3} maxLength={limit} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />
-            : <input className={control} name={key} type={key === "email" ? "email" : key === "website" ? "url" : "text"} maxLength={limit} required={key === "companyName"} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />}
+            : <input className={control} name={key} type={key === "email" ? "email" : key === "website" ? "url" : "text"} maxLength={limit} required={key === "companyName" || key === "country"} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />}
         </label>)}
       </fieldset>
       <button type="submit" className="rounded border border-line px-4 py-2" disabled={loading || saving}>{saving ? "Saving…" : "Save company profile"}</button>
