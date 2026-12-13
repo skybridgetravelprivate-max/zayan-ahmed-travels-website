@@ -1,7 +1,7 @@
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
 import { ticketGroupItinerary, saveTicketGroupItinerary, recoverTicketGroupItinerary } from "./ticket-group-itinerary";
 import { readInvoiceContext } from "../finance/invoice-context";
-import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability } from "./ticket-seat-bookings";
+import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
 import { cancelTransportInvoice, recoverTransportCancellation } from "./transport-cancellation";
 import { issueTicket } from "./ticket-issuance";
@@ -77,6 +77,13 @@ export class WorkflowsController {
   @RequirePermission("ticket.create")
   async seatBookingRecovery(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
     return recoverTicketSeatBooking(this.prisma, req.user, key);
+  }
+
+  @Get("ticket-seat-bookings/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.view")
+  async seatBookingDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return ticketSeatBookingDetails(this.prisma, req.user, id);
   }
 
   @Get("ticket-seat-groups/:id")

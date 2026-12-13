@@ -22,7 +22,7 @@ export function seatBookingInput(raw: unknown) {
   if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 2000 || /[\u0000-\u001f\u007f]/.test(input.notes))) throw new BadRequestException("Notes must be plain text, at most 2000 characters");
   return { groupId, customerId, branchId, seats: input.seats, notes: typeof input.notes === "string" ? input.notes.trim() : "" };
 }
-const publicBooking = { _count: { select: { tickets: { where: { status: { not: "REISSUED" as const } } } } }, id: true, bookingNumber: true, groupId: true, customerId: true, branchId: true, seats: true, status: true, notes: true, flightItinerary: true, createdAt: true, updatedAt: true, group: { select: { groupNumber: true, sector: true, departureDate: true } }, customer: { select: { fullName: true } } } as const;
+const publicBooking = { _count: { select: { tickets: { where: { status: { not: "REISSUED" as const } } } } }, id: true, bookingNumber: true, groupId: true, customerId: true, branchId: true, seats: true, status: true, notes: true, flightItinerary: true, createdAt: true, updatedAt: true, group: { select: { groupNumber: true, supplierId: true, airlineId: true, sector: true, departureDate: true } }, customer: { select: { fullName: true } } } as const;
 const scope = (user: AuthUser) => ({ ...branchWhere(user), customer: customerBranchWhere(user) });
 const creationId = (user: AuthUser, key: unknown) => "tsb_" + submissionId("ticket-seats", [user.id], key).split(":")[1];
 

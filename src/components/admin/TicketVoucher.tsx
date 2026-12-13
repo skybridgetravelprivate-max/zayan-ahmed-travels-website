@@ -1,17 +1,18 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ticketGds, ticketSectorTypes } from "../../../backend/packages/config/ticket-route-details.cjs";
 import { ReferenceInput } from "./ManagementWorkspace";
 import { InvoiceContextFields } from "./InvoiceContextFields";
 import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
 import { invoiceContextPayload } from "@/lib/invoice-context";
+import { parseTicketAllocation, type TicketAllocation, type AllocationFlight } from "@/lib/ticket-allocation";
 import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
 
-type Row = { id: number; net: string; cost: string; flights: { id: number }[] };
+type Row = { id: number; net: string; cost: string; flights: { id: number; snapshot?: AllocationFlight }[] };
 type Confirmation = { id: string; voucherNumber: string; tickets: { id: string; ticketNumber: string; net: string; cost: string }[] };
 const control = "w-full rounded border border-line bg-white px-3 py-2";
 const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
@@ -26,11 +27,23 @@ function confirmation(raw: unknown): Confirmation {
 
 export function TicketVoucher({ username, seatBookingId = "" }: { username: string; seatBookingId?: string }) {
   const [revision, setRevision] = useState(0);
-  return <TicketVoucherForm key={revision} username={username} seatBookingId={seatBookingId} fresh={() => setRevision(v => v + 1)} />;
+  const [loaded, setLoaded] = useState<{ id: string; value?: TicketAllocation; error?: string }>({ id: "" });
+  useEffect(() => {
+    if (!seatBookingId) return;
+    const controller = new AbortController();
+    fetch(`/api/v1/workflows/ticket-seat-bookings/${encodeURIComponent(seatBookingId)}`, { cache: "no-store", redirect: "error", signal: controller.signal })
+      .then(async response => { if (!response.ok) throw new Error("Seat allocation is unavailable. Reload group seat bookings."); return parseTicketAllocation(await response.json(), seatBookingId); })
+      .then(value => { if (!controller.signal.aborted) setLoaded({ id: seatBookingId, value }); })
+      .catch(error => { if (!controller.signal.aborted) setLoaded({ id: seatBookingId, error: error instanceof Error ? error.message : "Seat allocation unavailable." }); });
+    return () => controller.abort();
+  }, [seatBookingId]);
+  if (seatBookingId && loaded.id !== seatBookingId) return <p role="status">Loading confirmed seat allocation…</p>;
+  if (seatBookingId && loaded.error) return <p role="alert">{loaded.error} <Link href="/admin/group-seats">Return to group seat bookings</Link></p>;
+  return <TicketVoucherForm key={`${seatBookingId}:${revision}`} username={username} allocation={seatBookingId ? loaded.value : undefined} fresh={() => setRevision(v => v + 1)} />;
 }
-function TicketVoucherForm({ username, fresh, seatBookingId }: { username: string; fresh: () => void; seatBookingId: string }) {
-  const [rows, setRows] = useState<Row[]>([{ id: 0, net: "", cost: "", flights: [] }]);
-  const serial = useRef(1), flightSerial = useRef(0), pending = useRef(false);
+function TicketVoucherForm({ username, fresh, allocation }: { username: string; fresh: () => void; allocation?: TicketAllocation }) {
+  const [rows, setRows] = useState<Row[]>([{ id: 0, net: "", cost: "", flights: allocation?.flights.map((snapshot, id) => ({ id, snapshot })) || [] }]);
+  const serial = useRef(1), flightSerial = useRef(allocation?.flights.length || 0), pending = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [saved, setSaved] = useState<Confirmation | null>(null), [uncertain, setUncertain] = useState(false);
   const scope = `ticket-voucher:${username}`;
@@ -69,17 +82,18 @@ function TicketVoucherForm({ username, fresh, seatBookingId }: { username: strin
   return <section className="space-y-4"><header><h1>Multi-ticket voucher</h1><p>PKR tickets saved together in one transaction. Customer selling and supplier buying are independent final amounts. Tickets are issued unpaid; record and review receipts from the saved ticket records. Voucher date is UTC; flight date/time inputs below are UTC.</p></header>
     {error && <p role="alert">{error}</p>}{savedKey === "!unavailable" && <p role="alert">Submission recovery storage is unavailable. Review ticket history before posting.</p>}
     {(uncertain || (savedKey && !blocked)) && !saved && <button className={button} disabled={busy} onClick={() => void recover()}>Check saved submission</button>}
-    {saved && <div className="rounded border border-line bg-white p-4"><p role="status">Voucher {saved.voucherNumber}: {saved.tickets.length} tickets confirmed.</p><Link className="underline" href={`/admin/manage/entry-vouchers?record=${encodeURIComponent(saved.id)}`}>Review saved voucher {saved.voucherNumber}</Link><ul>{saved.tickets.map(t => <li key={t.id}><Link className="underline" href={`/admin/manage/tickets?record=${encodeURIComponent(t.id)}`}>Review ticket {t.ticketNumber}</Link></li>)}</ul><button type="button" className={button} onClick={fresh}>Start another voucher</button></div>}
+    {saved && <div className="rounded border border-line bg-white p-4"><p role="status">Voucher {saved.voucherNumber}: {saved.tickets.length} tickets confirmed.</p><Link className="underline" href={`/admin/manage/entry-vouchers?record=${encodeURIComponent(saved.id)}`}>Review saved voucher {saved.voucherNumber}</Link><ul>{saved.tickets.map(t => <li key={t.id}><Link className="underline" href={`/admin/manage/tickets?record=${encodeURIComponent(t.id)}`}>Review ticket {t.ticketNumber}</Link></li>)}</ul>{allocation ? <Link className={button} href="/admin/group-seats">Review remaining group seats</Link> : <button type="button" className={button} onClick={fresh}>Start another voucher</button>}</div>}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"TICKET"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved || blocked} className="space-y-4"><legend className="sr-only">Ticket voucher details</legend>
-      <div className="grid gap-3 sm:grid-cols-2"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={referenceField("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
-      <label className="block">Confirmed group seat allocation (optional)<input name="seatBookingId" defaultValue={seatBookingId} className={control} maxLength={100} /><span className="block text-sm">Open this form from Group seat bookings to fill the allocation reference. Use its branch and billing customer, a distinct passenger for each seat, and the saved group flights. Enter reviewed final PKR prices. Issuance consumes existing reserved seats; it does not reserve them again.</span></label>
+      <div className="grid gap-3 sm:grid-cols-2"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={referenceField("branchId", "Branch (default if blank)", "branches")} value={allocation?.branchId || ""} disabled={busy || !!saved} /></div>
+      {allocation ? <input type="hidden" name="seatBookingId" value={allocation.id} /> : <p><Link className="underline" href="/admin/group-seats">Select confirmed group seats</Link> to issue tickets against an existing allocation.</p>}
+      {allocation && <p>Allocation {allocation.bookingNumber} · Group {allocation.groupNumber} · Customer {allocation.customerName} · {allocation.available} unissued seats when loaded. Availability is checked again atomically on posting.</p>}
       {rows.map((row, i) => <fieldset className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3" key={row.id}><legend>Ticket {i + 1}</legend>
         <label>Ticket number<input name={`ticket_${row.id}`} className={control} maxLength={300} required /></label>
-        <ReferenceInput field={referenceField(`customer_${row.id}`, `Customer for ticket ${i + 1}`, "customers", true)} value="" disabled={busy || !!saved} />
-        <ReferenceInput field={referenceField(`supplier_${row.id}`, `Supplier for ticket ${i + 1}`, "suppliers", requiresSupplier(row.cost))} value="" disabled={busy || !!saved} />
-        <ReferenceInput field={referenceField(`passenger_${row.id}`, `Passenger for ticket ${i + 1}`, "passengers")} value="" disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`customer_${row.id}`, `Customer for ticket ${i + 1}`, "customers", true)} value={allocation?.customerId || ""} disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`supplier_${row.id}`, `Supplier for ticket ${i + 1}`, "suppliers", requiresSupplier(row.cost))} value={allocation?.supplierId || ""} disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`passenger_${row.id}`, `Passenger for ticket ${i + 1}`, "passengers", !!allocation)} value="" disabled={busy || !!saved} />
         <ReferenceInput field={referenceField(`pnr_${row.id}`, `PNR for ticket ${i + 1}`, "pnr")} value="" disabled={busy || !!saved} />
-        <ReferenceInput field={referenceField(`airline_${row.id}`, `Airline for ticket ${i + 1}`, "airlines")} value="" disabled={busy || !!saved} />
+        <ReferenceInput field={referenceField(`airline_${row.id}`, `Airline for ticket ${i + 1}`, "airlines")} value={allocation?.airlineId || ""} disabled={busy || !!saved} />
         {[['sector','Sector'],['flight','Flight number'],['cabin','Cabin'],['baggage','Baggage']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} className={control} maxLength={300} /></label>)}
         <label>GDS<select name={`gds_${row.id}`} className={control}><option value="">Not recorded</option>{ticketGds.map(value => <option key={value} value={value}>{value}</option>)}</select></label><label>Sector type<select name={`sectorType_${row.id}`} className={control}><option value="">Not recorded</option>{ticketSectorTypes.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         <label>Departure (UTC)<input name={`departure_${row.id}`} type="datetime-local" className={control} /></label><label>Final arrival (UTC)<input name={`arrival_${row.id}`} type="datetime-local" className={control} /></label>
@@ -87,18 +101,18 @@ function TicketVoucherForm({ username, fresh, seatBookingId }: { username: strin
         <label>Customer final selling<input className={control} inputMode="decimal" required value={row.net} onChange={e => change(row.id, "net", e.target.value)} /></label><label>Supplier final buying<input className={control} inputMode="decimal" required value={row.cost} onChange={e => change(row.id, "cost", e.target.value)} /></label>
         <fieldset className="space-y-3 sm:col-span-2 xl:col-span-3"><legend>Flight itinerary for ticket {i + 1}</legend>
           {row.flights.map((leg, index) => <fieldset key={leg.id} className="grid gap-3 rounded border border-line p-3 sm:grid-cols-2 xl:grid-cols-3"><legend>Flight {index + 1}</legend>
-            <label>Flight number<input name={`leg_${row.id}_${leg.id}_number`} className={control} maxLength={40} required /></label>
-            <label>From airport code<input name={`leg_${row.id}_${leg.id}_from`} className={control} pattern="[A-Za-z0-9]{2,8}" maxLength={8} required /></label>
-            <label>To airport code<input name={`leg_${row.id}_${leg.id}_to`} className={control} pattern="[A-Za-z0-9]{2,8}" maxLength={8} required /></label>
-            <label>Flight departure (UTC)<input name={`leg_${row.id}_${leg.id}_departure`} type="datetime-local" className={control} required /></label>
-            <label>Flight arrival (UTC)<input name={`leg_${row.id}_${leg.id}_arrival`} type="datetime-local" className={control} required /></label>
-            <button type="button" className={button} onClick={() => setRows(old => old.map(r => r.id === row.id ? { ...r, flights: r.flights.filter(f => f.id !== leg.id) } : r))}>Remove flight {index + 1} from ticket {i + 1}</button>
+            <label>Flight number<input name={`leg_${row.id}_${leg.id}_number`} defaultValue={leg.snapshot?.flightNumber} readOnly={!!leg.snapshot} className={control} maxLength={40} required /></label>
+            <label>From airport code<input name={`leg_${row.id}_${leg.id}_from`} defaultValue={leg.snapshot?.from} readOnly={!!leg.snapshot} className={control} pattern="[A-Za-z0-9]{2,8}" maxLength={8} required /></label>
+            <label>To airport code<input name={`leg_${row.id}_${leg.id}_to`} defaultValue={leg.snapshot?.to} readOnly={!!leg.snapshot} className={control} pattern="[A-Za-z0-9]{2,8}" maxLength={8} required /></label>
+            <label>Flight departure (UTC)<input name={`leg_${row.id}_${leg.id}_departure`} defaultValue={leg.snapshot?.departureAt.slice(0, -1)} readOnly={!!leg.snapshot} type="datetime-local" step="any" className={control} required /></label>
+            <label>Flight arrival (UTC)<input name={`leg_${row.id}_${leg.id}_arrival`} defaultValue={leg.snapshot?.arrivalAt.slice(0, -1)} readOnly={!!leg.snapshot} type="datetime-local" step="any" className={control} required /></label>
+            <button type="button" className={button} disabled={!!allocation?.flights.length} onClick={() => setRows(old => old.map(r => r.id === row.id ? { ...r, flights: r.flights.filter(f => f.id !== leg.id) } : r))}>Remove flight {index + 1} from ticket {i + 1}</button>
           </fieldset>)}
-          <button type="button" className={button} disabled={row.flights.length >= 20} onClick={() => { const id = flightSerial.current++; setRows(old => old.map(r => r.id === row.id ? { ...r, flights: [...r.flights, { id }] } : r)); }}>Add flight to ticket {i + 1}</button>
+          <button type="button" className={button} disabled={!!allocation?.flights.length || row.flights.length >= 20} onClick={() => { const id = flightSerial.current++; setRows(old => old.map(r => r.id === row.id ? { ...r, flights: [...r.flights, { id }] } : r)); }}>Add flight to ticket {i + 1}</button>
         </fieldset>
         <button type="button" className={button} disabled={rows.length <= 1} onClick={() => setRows(old => old.filter(r => r.id !== row.id))}>Remove ticket {i + 1}</button>
       </fieldset>)}
-      <button className={button} type="button" disabled={rows.length >= 25} onClick={() => setRows(old => [...old, { id: serial.current++, net: "", cost: "", flights: [] }])}>Add ticket</button>
+      <button className={button} type="button" disabled={rows.length >= Math.min(25, allocation?.available ?? 25)} onClick={() => setRows(old => [...old, { id: serial.current++, net: "", cost: "", flights: allocation?.flights.map((snapshot, id) => ({ id, snapshot })) || [] }])}>Add ticket</button>
       <label className="block">Notes<textarea name="notes" className={control} maxLength={2000} /></label>
       <p aria-live="polite">{valid ? `Total selling ${formatMoneyCents(selling)} · Total buying ${formatMoneyCents(buying)} · Difference ${formatMoneyCents(selling - buying)}` : "Complete every buying/selling amount with up to two decimal places."}</p>
       <label className="flex gap-2"><input name="review" value="yes" type="checkbox" required />I reviewed every ticket, branch, customer, supplier and final amount and authorize issuance.</label>

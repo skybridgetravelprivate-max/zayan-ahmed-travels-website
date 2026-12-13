@@ -1,5 +1,6 @@
+import { WorkflowsController } from "./workflows.controller";
 import { flightLegsInput } from "./flight-legs";
-import { holdTicketSeats, changeTicketSeatBooking } from "./ticket-seat-bookings";
+import { holdTicketSeats, changeTicketSeatBooking, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { readInvoiceContext } from "../finance/invoice-context";
 import { ResourcesService } from "../resources/resources.service";
 import { ReportsService } from "../reports/reports.service";
@@ -127,12 +128,22 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     assert.equal(new Set(allocatedRows.map(row => row.id)).size, 1);
     assert.ok(allocatedRows[0].tickets.every(ticket => ticket.groupId === group.id && ticket.seatBookingId === held.id));
     assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 2);
+    const issuedDetails = await ticketSeatBookingDetails(db as never, user, held.id);
+    assert.equal(issuedDetails._count.tickets, 2);
+    assert.ok(!("fingerprint" in issuedDetails));
+    await assert.rejects(db.ticketSeatBooking.delete({ where: { id: held.id } }));
+    await assert.rejects(db.ticketSale.update({ where: { id: allocatedRows[0].tickets[0].id }, data: { seatBookingId: "missing-allocation" } }));
+    const reissued = await new WorkflowsController(db as never, seq, audit, accounting, {} as never).reissue(allocatedRows[0].tickets[0].id, { newTicketNumber: randomUUID(), reason: "Synthetic allocation reissue" }, { user } as never);
+    assert.equal(reissued.newTicket.seatBookingId, held.id);
+    assert.equal((await ticketSeatBookingDetails(db as never, user, held.id))._count.tickets, 2);
+
     await assert.rejects(changeTicketSeatBooking(db as never, audit, user, held.id, "release", randomUUID()), { status: 409 });
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...allocatedBody, tickets: [{ ...allocatedBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[2].id }] }, randomUUID()), { status: 409 });
     const secondHeld = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 2 }, randomUUID());
     const secondBody = { ...allocatedBody, seatBookingId: secondHeld.id, tickets: [{ ...allocatedBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[2].id }] };
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, secondBody, randomUUID()), { status: 409 }); // Holds cannot issue.
     await changeTicketSeatBooking(db as never, audit, user, secondHeld.id, "confirm", randomUUID());
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], passengerId: passengers[0].id }] }, randomUUID()), { status: 400 });
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, failing, user, secondBody, randomUUID()), /Synthetic batch audit failure/);
     assert.equal(await db.ticketSale.count({ where: { seatBookingId: secondHeld.id } }), 0);
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], customerId: other.id }] }, randomUUID()), { status: 400 });

@@ -19,8 +19,10 @@ export async function lockTicketAllocation(tx: Prisma.TransactionClient, user: A
   if (!proof?.after || typeof proof.after !== "object" || Array.isArray(proof.after) || proof.after.fingerprint !== booking.fingerprint) throw new ConflictException("Seat allocation audit evidence needs review");
   const tracked = await tx.ticketSeatBooking.aggregate({ where: { groupId: group.id, status: { in: ["HELD", "BOOKED"] } }, _sum: { seats: true } });
   if (!Number.isSafeInteger(booking.seats) || booking.seats < 1 || booking.seats > 1000 || group.reservedSeats < (tracked._sum.seats || 0) || group.reservedSeats > group.totalSeats || group.reservedSeats < booking.seats) throw new ConflictException("Group inventory needs reconciliation");
-  const issued = await tx.ticketSale.findMany({ where: { seatBookingId: id, status: { not: "REISSUED" } }, select: { passengerId: true } });
-  if (issued.length + tickets.length > booking.seats) throw new ConflictException("Not enough unissued seats in this allocation");
+  const issuedCount = await tx.ticketSale.count({ where: { seatBookingId: id, status: { not: "REISSUED" } } });
+  if (issuedCount + tickets.length > booking.seats) throw new ConflictException("Not enough unissued seats in this allocation");
+  const candidates = tickets.map(ticket => ticket.body.passengerId).filter((id): id is string => typeof id === "string");
+  const issued = await tx.ticketSale.findMany({ where: { groupId: group.id, passengerId: { in: candidates }, status: { not: "REISSUED" } }, select: { passengerId: true } });
   const passengers = new Set(issued.map(row => row.passengerId));
   const flights = groupFlightSnapshot(booking.flightItinerary);
   for (const ticket of tickets) {
