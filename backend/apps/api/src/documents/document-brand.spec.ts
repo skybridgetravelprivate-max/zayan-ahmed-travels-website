@@ -120,6 +120,25 @@ test("visa financial invoice prints passenger snapshots in both price modes with
 });
 
 
+test("general foreign invoice PDF exposes only selling quotation in included-price output", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { foreignPricing } = await import("../../../../packages/config/foreign-pricing.cjs");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [];
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+    const amount = new Prisma.Decimal("15227.61");
+    const pricing = foreignPricing({ buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.10", roe: "76.1" } });
+    const db = { serviceInvoice: { findUnique: async () => ({ kind: "GENERAL", foreignPricing: pricing, invoiceNumber: "INV-SYNTHETIC-FX", date: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, lines: [{ description: "Synthetic foreign service", qty: 1, unitPrice: amount, amount }], sellingPrice: amount, tax: new Prisma.Decimal(0), discount: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0) }) } };
+    await new PdfController(db as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.equal(output.includes("USD 200.10"), mode === "INCLUDED");
+    assert.equal(output.includes("76.1"), mode === "INCLUDED");
+    assert.equal(output.some(value => value.includes("15227.61")), mode === "INCLUDED");
+    for (const secret of ["SAR", "100.25", "75.1234", "7531.12"]) assert.ok(output.every(value => !value.includes(secret)));
+  }
+});
+
 test("grouped transport PDF scopes trips and hides supplier cost in both modes", async () => {
   const { Prisma } = await import("@prisma/client");
   for (const mode of ["INCLUDED", "EXCLUDED"] as const) {

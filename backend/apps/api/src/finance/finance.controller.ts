@@ -108,7 +108,7 @@ export class FinanceController {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Use a positive invoice page number");
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.serviceInvoice.count({ where: { kind } }),
-      this.prisma.serviceInvoice.findMany({ where: { kind }, orderBy: [{ date: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 50, select: { id: true, invoiceNumber: true, date: true, status: true, net: true, cost: true, paid: true, customer: { select: { fullName: true } }, supplier: { select: { name: true } } } }),
+      this.prisma.serviceInvoice.findMany({ where: { kind }, orderBy: [{ date: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 50, select: { id: true, invoiceNumber: true, foreignPricing: true, date: true, status: true, net: true, cost: true, paid: true, customer: { select: { fullName: true } }, supplier: { select: { name: true } } } }),
     ]);
     return { rows, total, page, pageSize: 50 };
   }

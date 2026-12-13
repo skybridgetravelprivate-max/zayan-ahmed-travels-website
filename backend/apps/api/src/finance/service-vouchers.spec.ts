@@ -59,6 +59,17 @@ test("service voucher uses exact quantity rates and independent supplier costs",
   assert.equal(input.cost.toFixed(2), "0.30");
   assert.equal(input.lines[0].cost.div(input.lines[0].qty).toFixed(2), "0.10");
 });
+
+test("general foreign quotation independently derives buying and selling PKR and rejects tampering", () => {
+  const foreignPricing = { buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.1", roe: "76.1" } };
+  const body = { ...valid, tax: "0", discount: "0", foreignPricing, lines: [{ description: "Synthetic foreign general invoice", qty: 1, unitPrice: "15227.61", cost: "7531.12" }] };
+  const input = serviceVoucherInput(body);
+  assert.equal(input.foreignPricing?.buying.baseAmount, "7531.12");
+  assert.equal(input.net.toFixed(2), "15227.61");
+  assert.equal(serviceVoucherInput(valid).foreignPricing, undefined);
+  for (const bad of [{ ...body, tax: "0.01" }, { ...body, discount: "0.01" }, { ...body, lines: [{ ...body.lines[0], qty: 2 }] }, { ...body, lines: [body.lines[0], body.lines[0]] }, { ...body, lines: [{ ...body.lines[0], cost: "0" }] }, { ...body, lines: [{ ...body.lines[0], unitPrice: "1" }] }, { ...body, foreignPricing: null }]) assert.throws(() => serviceVoucherInput(bad));
+  assert.throws(() => serviceVoucherInput(body, "VISA"));
+});
 test("service voucher rejects missing billing/supplier accounts, invalid dates and quantities", () => {
   for (const body of [{ ...valid, supplierId: undefined }, { ...valid, customerId: undefined }, { ...valid, date: "2035-02-30" }, { ...valid, lines: [] }, { ...valid, lines: [{ ...valid.lines[0], qty: 1.5 }] }, { ...valid, lines: [{ description: "Missing buying", unitPrice: "1" }] }, { ...valid, discount: "99" }, { ...valid, paid: "0.60" }]) assert.throws(() => serviceVoucherInput(body));
 });

@@ -2124,6 +2124,7 @@ model Expense {
 
 model ServiceInvoice {
   id            String               @id @default(cuid())
+  foreignPricing Json?
   kind          String               @default("GENERAL")
   invoiceNumber String               @unique
   customerId    String?

@@ -99,6 +99,29 @@ test("PG17 service invoice buying, supplier ledger, receipt allocation and retri
       await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, kind === "VISA" ? visaBody : body, orphanKey, kind), { status: 409 });
       assert.equal(await db.serviceInvoice.findUnique({ where: { id: orphanId } }), null);
     }
+    const foreignBody = { ...body, lines: [{ description: "Synthetic foreign service", qty: 1, unitPrice: "15227.61", cost: "7531.12" }], foreignPricing: { buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.10", roe: "76.1" } } };
+    const foreignKey = randomUUID();
+    const fxRows = await Promise.all(Array.from({ length: 4 }, () => postServiceVoucher(db as never, seq, accounting, audit, user, foreignBody, foreignKey)));
+    assert.equal(new Set(fxRows.map(row => row.id)).size, 1);
+    const fx = await db.serviceInvoice.findUniqueOrThrow({ where: { id: fxRows[0].id } });
+    assert.equal(fx.cost.toFixed(2), "7531.12"); assert.equal(fx.net.toFixed(2), "15227.61");
+    assert.equal((fx.foreignPricing as { buying: { currency: string; roe: string } }).buying.currency, "SAR");
+    assert.equal((fx.foreignPricing as { buying: { roe: string } }).buying.roe, "75.1234");
+    assert.equal(legacy.foreignPricing, null);
+    const fxJournals = await db.journalEntry.findMany({ where: { sourceId: fx.id }, include: { lines: true } });
+    assert.equal(fxJournals.length, 2);
+    for (const row of fxJournals) assert.equal(row.lines.reduce((n, line) => n.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, { ...foreignBody, foreignPricing: { ...foreignBody.foreignPricing, buying: { ...foreignBody.foreignPricing.buying, roe: "75.12339999" } } }, foreignKey), { status: 409 });
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, { ...foreignBody, customerId: other.id }, randomUUID()), { status: 404 });
+    const fxCount = await db.serviceInvoice.count();
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, failing, user, foreignBody, randomUUID()), /Synthetic invoice audit failure/);
+    assert.equal(await db.serviceInvoice.count(), fxCount);
+    await assert.rejects(db.serviceInvoice.update({ where: { id: fx.id }, data: { cost: "1" } }));
+    await assert.rejects(db.serviceInvoice.update({ where: { id: fx.id }, data: { foreignPricing: {} } }));
+    await assert.rejects(db.serviceInvoice.update({ where: { id: fx.id }, data: { kind: "VISA" } }));
+    const fxReceipt = await receipts.create({ serviceInvoiceId: fx.id, amount: "15227.61", method: "CASH" }, user, randomUUID());
+    await receipts.review(fxReceipt.id, true, user);
+    assert.equal((await db.serviceInvoice.findUniqueOrThrow({ where: { id: fx.id } })).paid.toFixed(2), "15227.61");
   } finally { await db.$disconnect(); }
 });
 

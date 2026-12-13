@@ -1,3 +1,4 @@
+import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
 import { receiptBatchDetails } from "../finance/receipt-operations";
@@ -567,6 +568,7 @@ export class PdfController {
     });
     if (!inv) return res.status(404).send("Not found");
     const m = this.pdf.parseMode(mode);
+    const pricing = readForeignPricing(inv.foreignPricing);
     return this.pdf.pipeA4(res, inv.invoiceNumber, m, (doc) => {
       doc.fontSize(16).text(`${inv.kind === "VISA" ? "Visa" : "Service"} Invoice ${inv.invoiceNumber}`);
       if (inv.kind === "VISA") doc.fontSize(10).text("Financial invoice only. This document does not issue or verify a visa.");
@@ -575,6 +577,7 @@ export class PdfController {
         ["Date", inv.date.toDateString()],
         ["Customer", inv.customer?.fullName ?? "-"],
       ]);
+      if (pricing && m !== "EXCLUDED") this.pdf.writeKV(doc, [["Selling quotation", `${pricing.selling.currency} ${pricing.selling.amount}`], ["ROE (PKR per unit)", pricing.selling.roe], ["Converted selling (PKR)", pricing.selling.baseAmount]]);
       inv.lines.forEach((l) => {
         if (inv.kind === "VISA" && l.visaDetails && typeof l.visaDetails === "object" && !Array.isArray(l.visaDetails)) {
           const details = l.visaDetails as Record<string, unknown>;
