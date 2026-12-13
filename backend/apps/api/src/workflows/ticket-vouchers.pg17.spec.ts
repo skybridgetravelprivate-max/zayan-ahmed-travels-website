@@ -29,7 +29,7 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     const supplier = await db.supplier.create({ data: { name: "Synthetic batch supplier" } });
     const user = { id: staff.id, isSuperAdmin: false, permissions: ["ticket.view", "ticket.create"], branchIds: [branch.id], defaultBranchId: branch.id } as AuthUser;
     const audit = new AuditService(db as never), seq = new SequenceService(db as never), accounting = new AccountingService(db as never, seq, audit);
-    const rows = [0, 1].map(i => ({ ticketNumber: `${tag}-${i}`, customerId: customer.id, supplierId: supplier.id, fare: "0.10", tax: "0.20", cost: "0.10", flights: [{ flightNumber: "SYN1", from: "ISB", to: "DOH", departureAt: "2035-01-02T10:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" }, { flightNumber: "SYN2", from: "DOH", to: "KUL", departureAt: "2035-01-02T14:00:00Z", arrivalAt: "2035-01-02T18:00:00Z" }] }));
+    const rows = [0, 1].map(i => ({ ticketNumber: `${tag}-${i}`, customerId: customer.id, supplierId: supplier.id, gds: i === 0 ? "SABRE" : "WEB", sectorType: "INTERNATIONAL", fare: "0.10", tax: "0.20", cost: "0.10", flights: [{ flightNumber: "SYN1", from: "ISB", to: "DOH", departureAt: "2035-01-02T10:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" }, { flightNumber: "SYN2", from: "DOH", to: "KUL", departureAt: "2035-01-02T14:00:00Z", arrivalAt: "2035-01-02T18:00:00Z" }] }));
     const body = { context: { manualVoucherNo: "SYN-TICKET" }, date: "2035-01-02", notes: "Synthetic two-ticket voucher", tickets: rows };
     const key = randomUUID(), id = ticketVoucherId(user.id, key);
     const results = await Promise.all(Array.from({ length: 4 }, () => postTicketVoucher(db as never, seq, accounting, audit, user, body, key)));
@@ -39,6 +39,24 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     assert.deepEqual(await readInvoiceContext(db as never, user, "TICKET", id), { manualVoucherNo: "SYN-TICKET", consultantName: null, shirkaName: null });
     assert.equal(await db.entryVoucher.count({ where: { id } }), 1);
     assert.equal(await db.ticketSale.count({ where: { id: { startsWith: `${id}_` } } }), 2);
+    assert.equal((results[0].tickets[0].sectors as { gds: string }).gds, "SABRE");
+    assert.equal((results[0].tickets[1].sectors as { sectorType: string }).sectorType, "INTERNATIONAL");
+    const gdsReports = new ReportsService(db as never, accounting);
+    const gdsBefore = await db.journalEntry.count();
+    const gdsRows = await gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02" });
+    const ownGdsRows = gdsRows.rows.filter(row => row.voucher === results[0].voucherNumber);
+    assert.equal(ownGdsRows.length, 2);
+    assert.deepEqual(new Set(ownGdsRows.map(row => row.gds)), new Set(["SABRE", "WEB"]));
+    assert.ok(ownGdsRows.every(row => row.buying === "0.10" && row.selling === "0.30" && row.profit === "0.20" && row.currency === "PKR"));
+    const sabre = await gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02", gds: "SABRE" });
+    assert.equal(sabre.rows.filter(row => row.voucher === results[0].voucherNumber).length, 1);
+    const unknownGds = await gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02", gds: "NOT_RECORDED" });
+    assert.ok(!unknownGds.rows.some(row => row.voucher === results[0].voucherNumber));
+    await assert.rejects(gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02", gds: "FORGED" }), { status: 400 });
+    await assert.rejects(gdsReports.run("gds-tickets", { from: "2035-01-02" }), { status: 400 });
+    assert.equal(await db.journalEntry.count(), gdsBefore);
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...body, tickets: body.tickets.map((row, index) => index === 0 ? { ...row, gds: "AMADEUS" } : row) }, key), { status: 409 });
+
     for (const ticket of results[0].tickets) {
       assert.equal(ticket.net.toFixed(2), "0.30"); assert.equal(ticket.profit.toFixed(2), "0.20");
       assert.equal(ticket.entryVoucherId, id);

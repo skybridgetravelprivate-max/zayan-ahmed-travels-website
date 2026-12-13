@@ -1,4 +1,5 @@
 import { flightLegsInput } from "./flight-legs";
+import { ticketRouteDetails } from "../../../../packages/config/ticket-route-details.cjs";
 import { invoiceContextInput, writeInvoiceContext } from "../finance/invoice-context";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -30,7 +31,10 @@ export function ticketVoucherInput(raw: unknown) {
   if (!Array.isArray(input.tickets) || input.tickets.length < 1 || input.tickets.length > 25) throw new BadRequestException("Use between 1 and 25 tickets");
   const tickets = input.tickets.map((raw: unknown) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadRequestException("Invalid ticket row");
-    const { flights: rawFlights, ...row } = raw as Record<string, unknown>;
+    const { flights: rawFlights, gds, sectorType, ...row } = raw as Record<string, unknown>;
+    let travelDetails: ReturnType<typeof ticketRouteDetails>;
+    try { travelDetails = ticketRouteDetails({ gds, sectorType }); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : "Invalid ticket route details"); }
     const flights = flightLegsInput(rawFlights);
     if (!money(row.paidAmount ?? 0).isZero() || row.paymentMethod !== undefined) throw new BadRequestException("Record ticket receipts separately after reviewing the saved voucher");
     if (row.groupId !== undefined) throw new BadRequestException("Group seats require the dedicated inventory allocation workflow");
@@ -48,7 +52,7 @@ export function ticketVoucherInput(raw: unknown) {
       for (const [field, value] of Object.entries(summary)) if (result[field] === undefined) result[field] = value;
     }
     for (const field of ["fare", "tax", "discount", "commission", "cost", "net"] as const) if (result[field] !== undefined) result[field] = money(result[field]).toFixed(2);
-    return { body: result, flights };
+    return { body: result, flights, ...(travelDetails ? { travelDetails } : {}) };
   });
   if (new Set(tickets.map(t => t.body.ticketNumber)).size !== tickets.length) throw new BadRequestException("Each ticket number must be distinct");
   return { date: input.date, branchId: input.branchId as string | undefined, notes: typeof input.notes === "string" ? input.notes.trim() : "", tickets, context: invoiceContextInput(input.context) };
@@ -98,7 +102,7 @@ export async function postTicketVoucher(db: PrismaService, seq: SequenceService,
     const createdVoucher = await tx.entryVoucher.create({ data: { id, voucherNumber: await seq.next("ticket-voucher", "ZAT-TV", tx), kind: "TICKET", date: new Date(input.date), branchId, createdById: user.id, fingerprint, notes: input.notes } });
     const tickets = [];
     await writeInvoiceContext(tx, user, "TICKET", id, branchId, input.context);
-    for (const [i, row] of input.tickets.entries()) tickets.push(await createIssuedTicket(tx, accounting, audit, user, { ...row.body, branchId }, String(row.body.ticketNumber), { id: ids[i], entryVoucherId: id, date: new Date(input.date), ...(row.flights.length ? { sectors: { version: 1, flights: row.flights } } : {}) }));
+    for (const [i, row] of input.tickets.entries()) tickets.push(await createIssuedTicket(tx, accounting, audit, user, { ...row.body, branchId }, String(row.body.ticketNumber), { id: ids[i], entryVoucherId: id, date: new Date(input.date), ...(row.travelDetails ? { sectors: { version: 2, flights: row.flights, ...row.travelDetails } } : row.flights.length ? { sectors: { version: 1, flights: row.flights } } : {}) }));
     await audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_TICKET_VOUCHER", entity: "ticketVoucher", entityId: id, after: { fingerprint, ticketIds: ids, date: input.date, notes: input.notes, branchId } });
     return { id, voucherNumber: createdVoucher.voucherNumber, date: input.date, notes: input.notes, tickets };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10000, timeout: 30000 });

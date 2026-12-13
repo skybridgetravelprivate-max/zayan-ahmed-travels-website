@@ -18,6 +18,15 @@ test("group itinerary validates revisions, explicit clearing and chronological f
 
 const row = { ticketNumber: " TKT-1 ", customerId: "customer", supplierId: "supplier", fare: "0.10", tax: "0.20", cost: "0.10" };
 const valid = { date: "2035-01-02", tickets: [row] };
+test("ticket vouchers persist observed GDS and sector details separately from scalar issuance fields", () => {
+  const input = ticketVoucherInput({ ...valid, tickets: [{ ...row, gds: "SABRE", sectorType: "INTERNATIONAL" }] });
+  assert.deepEqual(input.tickets[0].travelDetails, { gds: "SABRE", sectorType: "INTERNATIONAL" });
+  assert.equal(input.tickets[0].body.gds, undefined);
+  assert.equal(ticketVoucherInput(valid).tickets[0].travelDetails, undefined);
+  assert.deepEqual(storedFlightLegs({ version: 2, gds: "WEB", flights: [] }), []);
+  for (const details of [{ gds: "FORGED" }, { gds: null }, { sectorType: "other" }]) assert.throws(() => ticketVoucherInput({ ...valid, tickets: [{ ...row, ...details }] }));
+  for (const snapshot of [{ version: 2, gds: "FORGED", flights: [] }, { version: 2, flights: [] }, { version: 2, gds: "WEB", flights: [], cost: "1" }]) assert.throws(() => storedFlightLegs(snapshot));
+});
 test("ticket voucher preserves exact monetary inputs, distinct tickets and bounded actor-scoped identity", () => {
   const input = ticketVoucherInput(valid);
   assert.equal(input.tickets[0].body.ticketNumber, "TKT-1");
