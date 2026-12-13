@@ -1,5 +1,6 @@
 import { flightLegsInput } from "./flight-legs";
 import { ticketRouteDetails } from "../../../../packages/config/ticket-route-details.cjs";
+import { lockTicketAllocation } from "./ticket-allocation";
 import { invoiceContextInput, writeInvoiceContext } from "../finance/invoice-context";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -24,7 +25,8 @@ export const ticketVoucherId = (userId: string, key: unknown) => "tv_" + submiss
 export function ticketVoucherInput(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadRequestException("Expected a ticket voucher");
   const input = raw as Record<string, unknown>;
-  if (Object.keys(input).some(k => !["date", "branchId", "notes", "tickets", "context"].includes(k))) throw new BadRequestException("Unsupported ticket voucher field");
+  if (Object.keys(input).some(k => !["date", "branchId", "notes", "tickets", "context", "seatBookingId"].includes(k))) throw new BadRequestException("Unsupported ticket voucher field");
+  if (input.seatBookingId !== undefined && (typeof input.seatBookingId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(input.seatBookingId))) throw new BadRequestException("Select a valid confirmed seat allocation");
   if (typeof input.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !Number.isFinite(Date.parse(input.date)) || new Date(input.date).toISOString().slice(0, 10) !== input.date) throw new BadRequestException("Use a valid voucher date");
   if (input.branchId !== undefined && (typeof input.branchId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(input.branchId))) throw new BadRequestException("Select a branch");
   if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 2000)) throw new BadRequestException("Notes must be at most 2000 characters");
@@ -55,7 +57,7 @@ export function ticketVoucherInput(raw: unknown) {
     return { body: result, flights, ...(travelDetails ? { travelDetails } : {}) };
   });
   if (new Set(tickets.map(t => t.body.ticketNumber)).size !== tickets.length) throw new BadRequestException("Each ticket number must be distinct");
-  return { date: input.date, branchId: input.branchId as string | undefined, notes: typeof input.notes === "string" ? input.notes.trim() : "", tickets, context: invoiceContextInput(input.context) };
+  return { date: input.date, branchId: input.branchId as string | undefined, notes: typeof input.notes === "string" ? input.notes.trim() : "", tickets, context: invoiceContextInput(input.context), ...(input.seatBookingId ? { seatBookingId: input.seatBookingId as string } : {}) };
 }
 
 export async function postTicketVoucher(db: PrismaService, seq: SequenceService, accounting: AccountingService, audit: AuditService, user: AuthUser, raw: unknown, key: unknown) {
@@ -80,6 +82,7 @@ export async function postTicketVoucher(db: PrismaService, seq: SequenceService,
       }
       return { id, voucherNumber: voucher.voucherNumber, date: input.date, notes: input.notes, tickets: ids.map(id => existing.find(t => t.id === id)!) };
     }
+    const allocation = input.seatBookingId ? await lockTicketAllocation(tx, user, input.seatBookingId, branchId, input.tickets) : undefined;
     await tx.$queryRaw`SELECT id FROM "Branch" WHERE id = ${branchId} FOR SHARE`;
     const branch = await tx.branch.findUnique({ where: { id: branchId } });
     if (!branch || branch.status !== "ACTIVE") throw new NotFoundException("Voucher branch unavailable");
@@ -102,7 +105,7 @@ export async function postTicketVoucher(db: PrismaService, seq: SequenceService,
     const createdVoucher = await tx.entryVoucher.create({ data: { id, voucherNumber: await seq.next("ticket-voucher", "ZAT-TV", tx), kind: "TICKET", date: new Date(input.date), branchId, createdById: user.id, fingerprint, notes: input.notes } });
     const tickets = [];
     await writeInvoiceContext(tx, user, "TICKET", id, branchId, input.context);
-    for (const [i, row] of input.tickets.entries()) tickets.push(await createIssuedTicket(tx, accounting, audit, user, { ...row.body, branchId }, String(row.body.ticketNumber), { id: ids[i], entryVoucherId: id, date: new Date(input.date), ...(row.travelDetails ? { sectors: { version: 2, flights: row.flights, ...row.travelDetails } } : row.flights.length ? { sectors: { version: 1, flights: row.flights } } : {}) }));
+    for (const [i, row] of input.tickets.entries()) tickets.push(await createIssuedTicket(tx, accounting, audit, user, { ...row.body, branchId, ...(allocation ? { groupId: allocation.groupId } : {}) }, String(row.body.ticketNumber), { id: ids[i], entryVoucherId: id, ...(allocation ? { seatBookingId: allocation.seatBookingId } : {}), date: new Date(input.date), ...(row.travelDetails ? { sectors: { version: 2, flights: row.flights, ...row.travelDetails } } : row.flights.length ? { sectors: { version: 1, flights: row.flights } } : {}) }));
     await audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_TICKET_VOUCHER", entity: "ticketVoucher", entityId: id, after: { fingerprint, ticketIds: ids, date: input.date, notes: input.notes, branchId } });
     return { id, voucherNumber: createdVoucher.voucherNumber, date: input.date, notes: input.notes, tickets };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10000, timeout: 30000 });

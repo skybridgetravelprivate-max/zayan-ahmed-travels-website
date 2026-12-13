@@ -33,6 +33,9 @@ test("ticket voucher preserves exact monetary inputs, distinct tickets and bound
   assert.equal(input.tickets[0].body.fare, "0.10");
   assert.equal(input.tickets[0].body.tax, "0.20");
   assert.equal(input.tickets[0].body.paidAmount, 0);
+  assert.equal(ticketVoucherInput({ ...valid, seatBookingId: "tsb_valid" }).seatBookingId, "tsb_valid");
+  assert.equal(ticketVoucherInput(valid).seatBookingId, undefined);
+  for (const seatBookingId of [null, "", "bad/id", [], "x".repeat(101)]) assert.throws(() => ticketVoucherInput({ ...valid, seatBookingId }));
   const id = ticketVoucherId("actor", "synthetic-key");
   assert.ok(id.length + 3 <= 80);
   assert.notEqual(id, ticketVoucherId("other", "synthetic-key"));

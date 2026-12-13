@@ -1,3 +1,5 @@
+import { flightLegsInput } from "./flight-legs";
+import { holdTicketSeats, changeTicketSeatBooking } from "./ticket-seat-bookings";
 import { readInvoiceContext } from "../finance/invoice-context";
 import { ResourcesService } from "../resources/resources.service";
 import { ReportsService } from "../reports/reports.service";
@@ -115,5 +117,42 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     await db.auditLog.delete({ where: { id } });
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, body, key), { status: 409 });
     assert.equal(await db.ticketSale.count({ where: { id: { startsWith: `${id}_` } } }), 2);
+    const group = await db.ticketGroup.create({ data: { groupNumber: randomUUID(), totalSeats: 5, supplierId: supplier.id, flightItinerary: { version: 1, flights: flightLegsInput(rows[0].flights) } } });
+    const passengers = await Promise.all(Array.from({ length: 4 }, () => db.passenger.create({ data: { fullName: "Synthetic allocated passenger", customerId: customer.id } })));
+    const held = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 2 }, randomUUID());
+    await changeTicketSeatBooking(db as never, audit, user, held.id, "confirm", randomUUID());
+    const allocatedBody = { ...body, seatBookingId: held.id, tickets: rows.map((row, index) => ({ ...row, ticketNumber: randomUUID(), passengerId: passengers[index].id })) };
+    const allocatedKey = randomUUID();
+    const allocatedRows = await Promise.all(Array.from({ length: 4 }, () => postTicketVoucher(db as never, seq, accounting, audit, user, allocatedBody, allocatedKey)));
+    assert.equal(new Set(allocatedRows.map(row => row.id)).size, 1);
+    assert.ok(allocatedRows[0].tickets.every(ticket => ticket.groupId === group.id && ticket.seatBookingId === held.id));
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 2);
+    await assert.rejects(changeTicketSeatBooking(db as never, audit, user, held.id, "release", randomUUID()), { status: 409 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...allocatedBody, tickets: [{ ...allocatedBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[2].id }] }, randomUUID()), { status: 409 });
+    const secondHeld = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 2 }, randomUUID());
+    const secondBody = { ...allocatedBody, seatBookingId: secondHeld.id, tickets: [{ ...allocatedBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[2].id }] };
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, secondBody, randomUUID()), { status: 409 }); // Holds cannot issue.
+    await changeTicketSeatBooking(db as never, audit, user, secondHeld.id, "confirm", randomUUID());
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, failing, user, secondBody, randomUUID()), /Synthetic batch audit failure/);
+    assert.equal(await db.ticketSale.count({ where: { seatBookingId: secondHeld.id } }), 0);
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], customerId: other.id }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], passengerId: undefined }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], supplierId: "other-supplier" }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [secondBody.tickets[0], { ...secondBody.tickets[0], ticketNumber: randomUUID() }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], flights: secondBody.tickets[0].flights.map((leg, index) => index === 0 ? { ...leg, flightNumber: "SYN-OTHER" } : leg) }] }, randomUUID()), { status: 400 });
+    const wrongBranchUser = { ...user, isSuperAdmin: true, defaultBranchId: foreign.id };
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, wrongBranchUser, { ...secondBody, branchId: foreign.id }, randomUUID()), { status: 404 });
+    const oneHeld = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 1 }, randomUUID());
+    await changeTicketSeatBooking(db as never, audit, user, oneHeld.id, "confirm", randomUUID());
+    const racing = await Promise.allSettled([2,3].map(index => postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, seatBookingId: oneHeld.id, tickets: [{ ...secondBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[index].id }] }, randomUUID())));
+    assert.equal(racing.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(await db.ticketSale.count({ where: { seatBookingId: oneHeld.id } }), 1);
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 5);
+    const released = await changeTicketSeatBooking(db as never, audit, user, secondHeld.id, "release", randomUUID());
+    assert.equal(released.status, "RELEASED");
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 3);
+    const allAllocated = await db.ticketSale.findMany({ where: { groupId: group.id }, select: { id: true } });
+    const allocatedJournals = await db.journalEntry.findMany({ where: { sourceId: { in: allAllocated.map(row => row.id) } }, include: { lines: true } });
+    for (const entry of allocatedJournals) assert.equal(entry.lines.reduce((n, line) => n.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
   } finally { await db.$disconnect(); }
 });

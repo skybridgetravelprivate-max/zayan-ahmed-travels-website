@@ -1666,6 +1666,9 @@ model TicketSale {
   status        TicketStatus  @default(BOOKED)
   groupId       String?
   group         TicketGroup?  @relation(fields: [groupId], references: [id])
+  seatBookingId String?
+  seatBooking TicketSeatBooking? @relation(fields: [seatBookingId], references: [id], onDelete: Restrict)
+  @@index([seatBookingId])
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -1746,6 +1749,7 @@ model TicketGroup {
 }
 
 model TicketSeatBooking {
+  tickets TicketSale[]
   flightItinerary Json?
   id String @id
   bookingNumber String @unique

@@ -337,6 +337,7 @@ export class WorkflowsController {
         baggage: original.baggage,
         sectors: original.sectors ?? undefined,
         groupId: original.groupId,
+        seatBookingId: original.seatBookingId,
         exchangeRate: original.exchangeRate,
         discount: original.discount,
         commission: original.commission,
