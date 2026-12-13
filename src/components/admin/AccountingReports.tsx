@@ -73,6 +73,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
       if (!accountId) { setError("Select a ledger account."); return; }
       query.set(field, accountId);
     }
+    if (selected === "recovery") { const partyId = String(form.get("partyId") || ""); if (partyId) query.set("partyId", partyId); if (!chosenFrom || !chosenTo) { setError("Select the invoice sale period and recovery cutoff."); return; } }
     if (dated(selected)) { if (chosenFrom && !cutoff(selected)) query.set("from", queryFrom); if (chosenTo) query.set("to", queryTo); }
     setFrom(chosenFrom); setTo(chosenTo);
     void run(selected, query.toString());
@@ -87,6 +88,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
       {selected === "account-ledger" && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {["customer-ledger", "supplier-ledger", "customer-invoices"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected === "supplier-ledger" ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected === "supplier-ledger" ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {selected === "recovery" && <ReferenceInput field={{ name: "partyId", label: "Customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} />}
       {dated(selected) && <>{!cutoff(selected) && <label className="grid gap-1">From<input name="from" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : selected === "head-wise-trial-balance" ? "Through date (UTC)" : "To"}<input name="to" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
       <button className={control} disabled={loading || !selected}>Run report</button>
     </form>

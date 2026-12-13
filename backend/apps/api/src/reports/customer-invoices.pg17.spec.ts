@@ -59,5 +59,26 @@ test("PG17 combined customer invoices reconcile linked receivables and credits a
     for (const invalid of [{ ...q, partyId: "" }, { partyId: customer.id }, { ...q, to: "2095-02-01" }]) await assert.rejects(reports.run("customer-invoices", invalid), { status: 400 });
     await assert.rejects(reports.run("customer-invoices", { ...q, partyId: "missing-customer" }), { status: 404 });
     assert.equal(await db.journalEntry.count(), count + 1);
+    const recoveryCount = await db.journalEntry.count();
+    const recovery = await reports.run("recovery", { from: q.from, to: q.to });
+    const pendingTicket = recovery.rows.find(r => r.invoice === ticket.ticketNumber)!;
+    assert.equal(pendingTicket.balance, "0.08"); assert.equal(pendingTicket.daysPending, 30); assert.equal(pendingTicket.ageBand, "0–30");
+    assert.equal(recovery.rows.filter(row => row.customerNumber === customer.customerNumber).length, 6);
+    assert.match(recovery.dateBasis!, /not contractual overdue/);
+    assert.equal((await reports.run("recovery", { ...q, partyId: foreign.id })).total, 0);
+    const feb = await reports.run("recovery", { from: "2094-01-01", to: "2094-02-01", partyId: customer.id });
+    assert.ok(!feb.rows.some(row => row.invoice === ticket.ticketNumber)); // The later allocated credit is now included.
+    assert.equal(feb.rows.find(row => row.invoice === large.ticketNumber)?.balance, "90071992547409.91");
+    for (const [days, band] of [[30, "0–30"], [31, "31–60"], [60, "31–60"], [61, "61–90"], [90, "61–90"], [91, "91+"]] as const) {
+      const cutoff = new Date("2094-02-01T00:00:00.000Z"); cutoff.setUTCDate(cutoff.getUTCDate() + days);
+      const to = cutoff.toISOString().slice(0, 10);
+      const result = await reports.run("recovery", { from: "2094-02-01", to, partyId: customer.id });
+      const record = result.rows.find(row => row.invoice === large.ticketNumber)!;
+      assert.equal(record.daysPending, days); assert.equal(record.ageBand, band);
+    }
+    await assert.rejects(reports.run("recovery", { from: q.from }), { status: 400 });
+    await assert.rejects(reports.run("recovery", { ...q, partyId: "bad/id" }), { status: 400 });
+    await assert.rejects(reports.run("recovery", { ...q, partyId: "missing-customer" }), { status: 404 });
+    assert.equal(await db.journalEntry.count(), recoveryCount);
   } finally { await db.$disconnect(); }
 });
