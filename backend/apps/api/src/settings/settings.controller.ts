@@ -4,11 +4,24 @@ import { JwtAuthGuard } from "../auth/jwt.guard";
 import { PermissionGuard, RequirePermission } from "../auth/permission.guard";
 import { AuthUser, can } from "../auth/auth.types";
 import type { Request } from "express";
+import { readCompanyProfile, saveCompanyProfile } from "./company-profile";
 
 @Controller("v1/settings")
 @UseGuards(JwtAuthGuard, PermissionGuard)
 export class SettingsController {
   constructor(private prisma: PrismaService) {}
+
+  @Get("company/profile")
+  @RequirePermission("settings.manage")
+  profile(@Req() req: Request & { user: AuthUser }) {
+    return readCompanyProfile(this.prisma, req.user);
+  }
+
+  @Patch("company/profile")
+  @RequirePermission("settings.manage")
+  updateProfile(@Req() req: Request & { user: AuthUser }, @Body() body: unknown) {
+    return saveCompanyProfile(this.prisma, req.user, body);
+  }
 
   @Get("company")
   async company(@Req() req: Request & { user: AuthUser }) {
