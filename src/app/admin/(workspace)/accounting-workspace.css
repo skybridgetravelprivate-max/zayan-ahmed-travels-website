@@ -9,17 +9,20 @@
   --color-zayan-orange: #525ce5;
   --color-muted: #626b75;
   --foreground: #495057;
+  --color-surface: #ffffff;
+  --crm-surface: #ffffff;
+  color-scheme: light;
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   min-height: 100vh;
   padding-top: 70px;
-  background: #f5f7fa;
-  color: #495057;
+  background: var(--crm-canvas);
+  color: var(--crm-primary);
   font-family: var(--font-crm-inter), sans-serif;
   font-size: 14px;
   line-height: 1.5;
 }
-.accounting-topbar { position: fixed; z-index: 40; inset: 0 0 auto; height: 70px; display: flex; align-items: center; gap: 24px; background: white; box-shadow: 0 2px 4px rgb(126 142 177 / 10%); }
+.accounting-topbar { position: fixed; z-index: 40; inset: 0 0 auto; height: 70px; display: flex; align-items: center; gap: 24px; background: var(--crm-surface); box-shadow: 0 2px 4px rgb(126 142 177 / 10%); }
 .accounting-brand { display: flex; flex: 0 0 260px; height: 70px; align-items: center; justify-content: center; gap: 5px; font-size: 21px; color: #4d7732; }
 .accounting-brand strong { color: #276c9a; font-weight: 600; }
 .accounting-topbar-title { font-size: 14px; }
@@ -43,7 +46,46 @@
 .accounting-content table { font-size: 14px; }
 .accounting-content th { font-weight: 600; }
 .accounting-content td { vertical-align: top; }
-.accounting-overview-card { background: white; padding: 20px; box-shadow: 0 2px 4px rgb(126 142 177 / 10%); border: 1px solid #eaedf1; border-radius: 4px; }
+.accounting-overview-card { background: var(--crm-surface); padding: 20px; box-shadow: 0 2px 4px rgb(126 142 177 / 10%); border: 1px solid var(--crm-border); border-radius: 4px; }
+.accounting-theme-toggle { flex-shrink: 0; border: 1px solid var(--crm-border); border-radius: 4px; padding: 7px 10px; color: var(--crm-primary); background: var(--crm-surface); font-size: 13px; }
+.accounting-workspace[data-workspace-theme="dark"] {
+  color-scheme: dark;
+  --crm-canvas: #111827;
+  --crm-surface: #1f2937;
+  --crm-primary: #f1f5f9;
+  --crm-muted: #cbd5e1;
+  --crm-disabled: #a9b7c9;
+  --crm-alert: #fda4af;
+  --crm-link: #a9d4ff;
+  --crm-border: #64748b;
+  --crm-focus: #ffc38a;
+  --color-surface: #1f2937;
+  --color-line: #64748b;
+  --color-zayan-blue: #dbeafe;
+  --color-zayan-blue-dark: #bfdbfe;
+  --color-zayan-orange: #b8bfff;
+  --color-zayan-orange-dark: #939cff;
+  --color-muted: #cbd5e1;
+  --foreground: #f1f5f9;
+}
+.accounting-workspace[data-workspace-theme="dark"] .accounting-brand { color: #a9d483; }
+.accounting-workspace[data-workspace-theme="dark"] .accounting-brand strong { color: #9dd5ff; }
+.accounting-workspace[data-workspace-theme="dark"] :is(input, select, textarea) { background-color: var(--crm-surface); color: var(--crm-primary); }
+.accounting-workspace[data-workspace-theme="dark"] :is(.bg-white, .bg-slate-50, .bg-slate-100) { background-color: var(--crm-surface); }
+.accounting-workspace[data-workspace-theme="dark"] :is(.text-slate-900, .text-slate-800, .text-slate-700) { color: var(--crm-primary); }
+.accounting-workspace[data-workspace-theme="dark"] :is(.hover\:bg-slate-100:hover, nav a[aria-current="page"]) { background: #303c63; color: #eef2ff; }
+.accounting-workspace[data-workspace-theme="dark"] :is(.bg-zayan-blue, .bg-zayan-orange) { color: #111827; }
+.accounting-workspace[data-workspace-theme="dark"] .accounting-content :focus-visible { outline-color: var(--crm-focus); }
+@media print {
+  .accounting-workspace[data-workspace-theme="dark"] {
+    color-scheme: light;
+    --crm-canvas: white; --crm-surface: white; --crm-primary: #111827;
+    --crm-muted: #374151; --crm-border: #64748b; --crm-link: #174c7e;
+    --color-surface: white; --color-zayan-blue: #111827; --color-zayan-orange: #111827;
+    --color-muted: #374151; --foreground: #111827;
+  }
+  .accounting-theme-toggle { display: none; }
+}
 @media (max-width: 1023px) {
   .accounting-workspace { grid-template-columns: minmax(0, 1fr); }
   .accounting-sidebar { position: static; min-height: auto; max-height: none; }
@@ -51,5 +93,7 @@
   .accounting-brand { flex-basis: auto; padding-left: 16px; font-size: 18px; }
   .accounting-topbar-title { display: none; }
   .accounting-user-name { padding-right: 16px; font-size: 12px; }
+  .accounting-topbar { gap: 10px; }
+  .accounting-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .accounting-content { padding: 16px; }
 }

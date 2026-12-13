@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { WorkspaceTheme, WorkspaceThemeToggle } from "@/components/admin/WorkspaceTheme";
 import { redirect } from "next/navigation";
 import localFont from "next/font/local";
 import type { ReactNode } from "react";
@@ -52,6 +54,7 @@ export default async function StaffWorkspaceLayout({
   }
 
   const { user } = identity;
+  const initialTheme = (await cookies()).get("zat_workspace_theme")?.value === "dark" ? "dark" : "light";
   let modules: Awaited<ReturnType<typeof getStaffModules>> = [],
     unavailable = false;
   try {
@@ -76,10 +79,11 @@ export default async function StaffWorkspaceLayout({
     links.push({ key: "issued-ticket-invoices", title: "Issued ticket invoices", group: "Travel invoices" });
   }
   return (
-    <div className={`${typography} accounting-workspace`}>
+    <WorkspaceTheme initialTheme={initialTheme} className={`${typography} accounting-workspace`}>
       <header className="accounting-topbar">
         <Link href="/admin" className="accounting-brand">Zayan <strong>Accounts</strong></Link>
         <span className="accounting-topbar-title">Zayan Ahmed Travels</span>
+        <WorkspaceThemeToggle />
         <span className="accounting-user-name">{user.fullName}</span>
       </header>
       <a
@@ -97,6 +101,6 @@ export default async function StaffWorkspaceLayout({
         <StaffBreadcrumbs modules={links} />
         {children}
       </div>
-    </div>
+    </WorkspaceTheme>
   );
 }
