@@ -76,6 +76,7 @@ test("ticket invoice uses the airline PNR and handles a missing PNR", async () =
   let pnr: { pnr: string } | null = { pnr: "AB12CD" };
   const pnrLines: string[] = [];
   const pdf = new PdfController({
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ packageComponentLink: { findFirst: async () => null } }),
     ticketSale: { findUnique: async () => ({ id: "ticket-a", branchId: "a", ticketNumber: "TKT-A", pnrId: "internal-row", pnr }) },
   } as never, {
     parseMode: () => "EXCLUDED",
