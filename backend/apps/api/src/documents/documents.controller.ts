@@ -2,6 +2,7 @@ import { readForeignPricing } from "../../../../packages/config/foreign-pricing.
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
 import { assertHotelInvoiceQuotation } from "../reservation/hotel-invoice-quotation";
+import { foreignReceiptProjection } from "../finance/foreign-settlement-proof";
 import { packageBillingReference } from "../umrah/package-component-links";
 import { readVisaLineQuotations } from "../finance/visa-line-quotations";
 import { readTransportQuotation } from "../workflows/transport-quotation";
@@ -673,9 +674,10 @@ export class PdfController {
     await authorizeDocumentOwner(this.prisma, req.user, "receipt", id);
     const r = await this.prisma.receipt.findUnique({
       where: { id },
-      include: { customer: true },
+      include: { customer: true, foreignAllocations: { select: { id: true }, take: 1 } },
     });
     if (!r) return res.status(404).send("Not found");
+    const foreign = r.foreignAllocations?.length ? await foreignReceiptProjection(this.prisma, r.id) : null;
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, r.receiptNo, m, (doc) => {
       doc.fontSize(16).text(`Receipt ${r.receiptNo}`);
@@ -684,10 +686,12 @@ export class PdfController {
         ["Date", r.date.toDateString()],
         ["Customer", r.customer?.fullName ?? "-"],
         ["Method", r.method],
+        ...(foreign ? [["Settlement", foreign.settlementNumber], ["Invoice", foreign.reference]] as [string, string][] : []),
       ]);
       this.pdf
-        .customerLines(m, [{ label: "Amount", value: r.amount.toFixed(2) }])
+        .customerLines(m, [{ label: foreign ? "Received PKR (allocated share)" : "Amount", value: foreign?.receivedPKR ?? r.amount.toFixed(2) }])
         .forEach((l) => doc.text(`${l.label}: ${l.value}`));
+      if (foreign && m === "INCLUDED") doc.text(`Quoted balance settled: ${foreign.currency} ${foreign.nativeAmount}; agreed settlement ROE ${foreign.roe}. This receipt is part of ${foreign.settlementNumber}.`);
     });
   }
 

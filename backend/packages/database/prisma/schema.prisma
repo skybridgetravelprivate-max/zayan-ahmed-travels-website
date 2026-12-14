@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
@@ -346,6 +347,7 @@ model RolePermission {
 }
 
 model User {
+  foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
@@ -854,6 +856,7 @@ model ComplaintEvent {
 }
 
 model Customer {
+  foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   ticketSeatBookings TicketSeatBooking[]
   id                String    @id @default(cuid())
@@ -1985,6 +1988,9 @@ model AgentCommission {
 }
 
 model ChartOfAccount {
+  foreignSettlementCash ForeignSettlement[] @relation("ForeignSettlementCash")
+  foreignSettlementGains ForeignSettlement[] @relation("ForeignSettlementGain")
+  foreignSettlementLosses ForeignSettlement[] @relation("ForeignSettlementLoss")
   id        String           @id @default(cuid())
   code      String           @unique
   name      String
@@ -2006,6 +2012,7 @@ model ChartOfAccount {
 }
 
 model JournalEntry {
+  foreignSettlement ForeignSettlement?
   id           String        @id @default(cuid())
   entryNumber  String        @unique
   date         DateTime
@@ -2029,6 +2036,7 @@ model JournalEntry {
 }
 
 model JournalLine {
+  foreignSettlementAllocation ForeignSettlementAllocation?
   id        String         @id @default(cuid())
   foreignPricing Json?
   journalId String
@@ -2066,6 +2074,9 @@ model Payment {
 }
 
 model Receipt {
+  foreignAllocations ForeignSettlementAllocation[]
+  @@index([bookingId])
+  @@index([journalId])
   batchId String?
   batch ReceiptBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
   id              String         @id @default(cuid())
@@ -2482,4 +2493,57 @@ model TransportCancellationJournalLink {
   originalJournal JournalEntry? @relation("TransportCancellationOriginal", fields: [originalJournalId], references: [id], onDelete: Restrict)
   @@unique([lineId, role])
   @@index([originalJournalId])
+}
+
+model ForeignSettlement {
+  id String @id
+  settlementNumber String @unique
+  fingerprint String @db.VarChar(64)
+  date DateTime
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  currency String
+  roe String @db.VarChar(18)
+  nativeAmount Decimal @db.Decimal(18, 2)
+  bookedPKR Decimal @db.Decimal(18, 2)
+  receivedPKR Decimal @db.Decimal(18, 2)
+  gainPKR Decimal @db.Decimal(18, 2)
+  lossPKR Decimal @db.Decimal(18, 2)
+  method String
+  cashAccountId String
+  cashAccount ChartOfAccount @relation("ForeignSettlementCash", fields: [cashAccountId], references: [id], onDelete: Restrict)
+  gainAccountId String?
+  gainAccount ChartOfAccount? @relation("ForeignSettlementGain", fields: [gainAccountId], references: [id], onDelete: Restrict)
+  lossAccountId String?
+  lossAccount ChartOfAccount? @relation("ForeignSettlementLoss", fields: [lossAccountId], references: [id], onDelete: Restrict)
+  fxJournalId String? @unique
+  fxJournal JournalEntry? @relation(fields: [fxJournalId], references: [id], onDelete: Restrict)
+  pricing Json
+  createdAt DateTime @default(now())
+  allocations ForeignSettlementAllocation[]
+
+  @@index([customerId, date])
+  @@index([branchId, date])
+}
+
+model ForeignSettlementAllocation {
+  id String @id
+  settlementId String
+  settlement ForeignSettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  originalJournalLineId String @unique
+  originalJournalLine JournalLine @relation(fields: [originalJournalLineId], references: [id], onDelete: Restrict)
+  receiptId String
+  receipt Receipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  nativeAmount Decimal @db.Decimal(18, 2)
+  bookedPKR Decimal @db.Decimal(18, 2)
+  receivedPKR Decimal @db.Decimal(18, 2)
+  originalQuotation Json
+  createdAt DateTime @default(now())
+
+  @@index([settlementId])
+  @@index([receiptId])
 }

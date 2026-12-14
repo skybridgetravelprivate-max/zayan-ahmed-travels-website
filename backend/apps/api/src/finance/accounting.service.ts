@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { SequenceService } from "../common/sequence.service";
 import { AuditService } from "../common/audit.service";
-import { readForeignLinePricing, type ForeignPriceSide } from "../../../../packages/config/foreign-pricing.cjs";
+import { readForeignLinePricing, type ForeignPriceSide, type ForeignLineSnapshot } from "../../../../packages/config/foreign-pricing.cjs";
 import { journalForeignSide } from "./journal-quotation";
 
 export type JournalLineInput = {
@@ -260,6 +260,7 @@ export class AccountingService {
   }
 
   async postReceipt(opts: {
+    nominalQuotations?: ForeignLineSnapshot[];
     userId: string;
     db?: Db;
     amount: MoneyInput;
@@ -272,6 +273,7 @@ export class AccountingService {
     module?: string;
   }) {
     const amount = money(opts.amount, true);
+    if (opts.nominalQuotations && (!opts.nominalQuotations.length || opts.nominalQuotations.length > 100 || !opts.nominalQuotations.reduce((sum, quote) => sum.plus(money(quote.baseAmount, true)), new Prisma.Decimal(0)).equals(amount))) throw new BadRequestException("Original quoted receipt lines must equal the booked receipt amount");
     const cash = await this.accountByCode(this.moneyAccount(opts.method), opts.db);
     const ar = await this.accountByCode(GL.AR, opts.db);
     return this.postJournal({
@@ -283,7 +285,10 @@ export class AccountingService {
       kind: "RECEIPT",
       module: opts.module || "accounts",
       sourceId: opts.sourceId,
-      lines: [
+      lines: opts.nominalQuotations ? opts.nominalQuotations.flatMap(quotation => [
+        { accountId: cash.id, debit: money(quotation.baseAmount, true), credit: 0, foreignPricing: quotation },
+        { accountId: ar.id, debit: 0, credit: money(quotation.baseAmount, true), partyType: "customer", partyId: opts.customerId || undefined, foreignPricing: quotation },
+      ]) : [
         { accountId: cash.id, debit: amount, credit: 0 },
         { accountId: ar.id, debit: 0, credit: amount, partyType: "customer", partyId: opts.customerId || undefined },
       ],

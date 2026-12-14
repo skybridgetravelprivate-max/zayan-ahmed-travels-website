@@ -17,6 +17,7 @@ import { postBankVoucher, postCashVoucher, postManualVoucher } from "./manual-vo
 import { submissionId } from "../common/submission-id";
 import { postServiceVoucher } from "./service-vouchers";
 import { readVisaLineQuotations } from "./visa-line-quotations";
+import { ForeignSettlements } from "./foreign-settlements";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -31,6 +32,32 @@ export class FinanceController {
   private async account(code: string) {
     return this.accounting.accountByCode(code);
   }
+
+  private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+
+  @Post("foreign-settlements")
+  @RequirePermission("account.post")
+  foreignSettlement(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) { return this.foreignSettlements.post(req.user, body, key); }
+
+  @Get("foreign-settlements/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  foreignSettlementCandidates(@Query() query: { customerId?: string; branchId?: string; currency?: string }, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.candidates(query, req.user); }
+
+  @Get("foreign-settlements/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  foreignSettlementSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.submission(req.user, key); }
+
+  @Get("foreign-settlements/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  foreignSettlementDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.details(req.user, id); }
+
+  @Get("foreign-settlements")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  foreignSettlementHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.history(req.user, query); }
 
   @Post("cash-vouchers")
   @RequirePermission("account.post")
@@ -333,12 +360,16 @@ export class FinanceController {
   @Get("cash-flow")
   @RequirePermission("report.view")
   async cashFlow(@Query() q: { from?: string; to?: string }) {
-    const from = q.from ? new Date(q.from) : new Date(new Date().getFullYear(), 0, 1);
-    const to = q.to ? new Date(q.to) : new Date();
-    const receipts = await this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date: { gte: from, lte: to } } });
-    const payments = await this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date: { gte: from, lte: to } } });
-    const expenses = await this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date: { gte: from, lte: to } } });
-    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0);
+    const today = new Date().toISOString().slice(0,10);
+    const day = (value: string) => { if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).getUTCFullYear() < 1 || new Date(value).toISOString().slice(0,10) !== value) throw new BadRequestException("Select valid UTC cash-flow dates"); return new Date(value + "T00:00:00.000Z"); };
+    const from = day(q.from ?? today.slice(0,4) + "-01-01"), until = day(q.to ?? today); until.setUTCDate(until.getUTCDate() + 1);
+    if (from >= until) throw new BadRequestException("Select a valid cash-flow date range");
+    const date = { gte: from, lt: until };
+    const receipts = await this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } });
+    const foreign = await this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } });
+    const payments = await this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date } });
+    const expenses = await this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date } });
+    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0);
     const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0);
     return { inflows: inflows.toFixed(2), outflows: outflows.toFixed(2), net: inflows.minus(outflows).toFixed(2) };
   }

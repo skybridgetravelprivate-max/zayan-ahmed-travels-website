@@ -16,6 +16,7 @@ import { hotelInvoiceInput } from "./hotel-invoice-input";
 import { stayDetails, type StayDetails } from "./stay-details";
 import { writeInvoiceContext } from "../finance/invoice-context";
 import { assertHotelInvoiceQuotation, readHotelInvoiceQuotation, makeHotelInvoiceQuotation, postHotelQuotationJournals, type HotelInvoiceQuotation } from "./hotel-invoice-quotation";
+import { assertNoForeignSettledRefund } from "../finance/foreign-settlement-guards";
 
 export type StayRoomInput = {
   id?: string;
@@ -671,6 +672,7 @@ export class ReservationService {
       if (!booking) throw new NotFoundException();
       assertBranch(user, booking.branchId);
       if (booking.cancelledAt) throw new BadRequestException("Already cancelled.");
+      if (booking.invoiceForeignPricing != null) await assertNoForeignSettledRefund(tx, "hotelBookingId", bookingId);
       await assertHotelInvoiceQuotation(tx, booking);
       if (booking.staySegments.some(s => s.rooms.some(r => r.checkinAt || ["CHECKED_IN", "CHECKED_OUT"].includes(r.status)))) throw new BadRequestException("Cannot fully cancel a reservation after a stay has started.");
       const journals = await tx.journalEntry.findMany({

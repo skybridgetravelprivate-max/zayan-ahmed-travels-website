@@ -1,0 +1,54 @@
+import "reflect-metadata";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { PrismaClient, Prisma } from "@prisma/client";
+import { ForeignSettlements } from "./foreign-settlements";
+import { foreignReceiptProjection } from "./foreign-settlement-proof";
+import { ReservationService } from "../reservation/reservation.service";
+import { AccountingService } from "./accounting.service";
+import { SequenceService } from "../common/sequence.service";
+import { AuditService } from "../common/audit.service";
+import { ReportsService } from "../reports/reports.service";
+import type { AuthUser } from "../auth/auth.types";
+
+test("PG17 foreign settlement groups original invoice lines, preserves native ledgers and atomically rejects changed evidence", {skip:!process.env.ZAT_SYNTHETIC_DATABASE_URL},async()=>{
+ const url=new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!); assert.equal(url.hostname,"127.0.0.1"); assert.match(url.pathname,/^\/zat_synthetic_[a-z0-9_]+$/);
+ const db=new PrismaClient({datasourceUrl:url.toString()});
+ try {
+  for(const [code,type] of [["1100","ASSET"],["1200","ASSET"],["1300","ASSET"],["2100","LIABILITY"],["4300","REVENUE"],["5100","EXPENSE"],["4998","REVENUE"],["5998","EXPENSE"]] as const) await db.chartOfAccount.upsert({where:{code},update:{},create:{code,type,name:"Synthetic settlement ledger"}});
+  const tag=randomUUID(),branch=await db.branch.create({data:{code:tag,name:"Synthetic settlement branch"}}),staff=await db.user.create({data:{username:tag,email:tag+"@example.invalid",fullName:"Synthetic settlement operator",passwordHash:"invalid"}}),customer=await db.customer.create({data:{customerNumber:tag,fullName:"Synthetic settlement customer",branchId:branch.id}}),supplier=await db.supplier.create({data:{name:"Synthetic settlement supplier"}}),hotel=await db.hotel.create({data:{hotelNumber:tag,name:"Synthetic settlement hotel",city:"Makkah",country:"Saudi Arabia"}});
+  const actor={id:staff.id,isSuperAdmin:true,defaultBranchId:branch.id} as AuthUser;
+  const seq=new SequenceService(db as never),audit=new AuditService(db as never),accounting=new AccountingService(db as never,seq,audit),hotels=new ReservationService(db as never,seq,audit,accounting),settlements=new ForeignSettlements(db as never,seq,audit,accounting),reports=new ReportsService(db as never,accounting);
+  const gain=await db.chartOfAccount.findUniqueOrThrow({where:{code:"4998"}}),loss=await db.chartOfAccount.findUniqueOrThrow({where:{code:"5998"}});
+  const make=async()=>hotels.createInvoice(actor,{date:"2062-01-01",customerId:customer.id,stays:[0,1].map(i=>({hotelId:hotel.id,supplierId:supplier.id,checkIn:i?"2062-03-01":"2062-02-01",nights:1,rooms:1,occupancy:2,foreignNightlyPricing:{buying:{currency:"SAR",amount:"10",roe:"75"},selling:{currency:"USD",amount:"50",roe:i?"150":"100"}}}))},randomUUID());
+  const invoice=await make();
+  const query={customerId:customer.id,branchId:branch.id,currency:"USD"};
+  const candidates=await settlements.candidates(query,actor); assert.equal(candidates.rows.length,2);
+  const body={...query,date:"2062-01-02",roe:"150",method:"BANK",fxAccountId:gain.id,reviewed:true,lines:candidates.rows.map(row=>({lineId:row.lineId,reviewToken:row.reviewToken}))};
+  const key=randomUUID(),saved=await Promise.all(Array.from({length:4},()=>settlements.post(actor,body,key)));
+  assert.equal(new Set(saved.map(row=>row.id)).size,1); const result=saved[0];
+  assert.equal(result.allocations.length,1); assert.equal(result.bookedPKR,"12500.00"); assert.equal(result.receivedPKR,"15000.00"); assert.equal(result.gainPKR,"2500.00");
+  const receipt=await db.receipt.findUniqueOrThrow({where:{id:result.allocations[0].receiptId},include:{foreignAllocations:true}});
+  assert.equal(receipt.foreignAllocations.length,2); assert.equal(receipt.amount.toFixed(2),"12500.00");
+  const paid=await db.hotelBooking.findUniqueOrThrow({where:{id:invoice.id}}); assert.equal(paid.paid.toFixed(2),"12500.00"); assert.equal(paid.balance.toFixed(2),"0.00");
+  const projection=await foreignReceiptProjection(db as never,receipt.id); assert.equal(projection?.receivedPKR,"15000.00"); assert.equal(projection?.nativeAmount,"100.00"); assert.ok(!("gainPKR" in projection!));
+  const ledger=await reports.run("foreign-customer-ledger",{from:"2062-01-01",to:"2062-01-02",currency:"USD",partyId:customer.id}); assert.equal(ledger.rows.at(-1)?.balance,"0.00");
+  const header=await db.foreignSettlement.findUniqueOrThrow({where:{id:result.id}});
+  const journals=await db.journalEntry.findMany({where:{id:{in:[receipt.journalId!,header.fxJournalId!]}},include:{lines:true}});
+  assert.deepEqual(journals.map(row=>row.lines.length).sort(),[2,4]);
+  for(const journal of journals) assert.equal(journal.lines.reduce((sum,line)=>sum.plus(line.debit).minus(line.credit),new Prisma.Decimal(0)).toFixed(2),"0.00");
+  const counts=async()=>[await db.receipt.count(),await db.foreignSettlement.count(),await db.foreignSettlementAllocation.count(),await db.journalEntry.count()]; const before=await counts();
+  await assert.rejects(settlements.post(actor,{...body,roe:"151"},key),{status:409});
+  await assert.rejects(settlements.post(actor,body,randomUUID()),{status:409});
+  await assert.rejects(settlements.post({...actor,isSuperAdmin:false},body,randomUUID()),{status:403});
+  await assert.rejects(hotels.cancel(actor,invoice.id,"Synthetic cancellation review"),{status:409});
+  await assert.rejects(db.receipt.update({where:{id:receipt.id},data:{amount:"1"}}));
+  await assert.rejects(db.journalLine.update({where:{id:candidates.rows[0].lineId},data:{debit:"1"}}));
+  await assert.rejects(db.foreignSettlement.delete({where:{id:result.id}})); assert.deepEqual(await counts(),before);
+  const next=await make(),open=(await settlements.candidates(query,actor)).rows,other={...body,roe:"50",fxAccountId:loss.id,lines:open.map(row=>({lineId:row.lineId,reviewToken:row.reviewToken}))};
+  const badAudit={log:async()=>{throw new Error("Synthetic audit failure");}};
+  const beforeFailure=await counts(); await assert.rejects(new ForeignSettlements(db as never,seq,badAudit as never,accounting).post(actor,other,randomUUID())); assert.deepEqual(await counts(),beforeFailure);
+  const lossResult=await settlements.post(actor,other,randomUUID()); assert.equal(lossResult.lossPKR,"7500.00"); assert.equal(lossResult.allocations.length,1); assert.equal((await db.hotelBooking.findUniqueOrThrow({where:{id:next.id}})).balance.toFixed(2),"0.00");
+ } finally {await db.$disconnect();}
+});
