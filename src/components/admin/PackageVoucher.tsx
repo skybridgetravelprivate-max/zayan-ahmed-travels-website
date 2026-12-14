@@ -26,12 +26,12 @@ function verified(raw: unknown): Saved {
   return row;
 }
 
-export function PackageVoucher({ username }: { username: string }) {
+export function PackageVoucher({ username, canLink = false }: { username: string; canLink?: boolean }) {
   const [revision, setRevision] = useState(0);
-  return <PackageForm key={revision} username={username} onNew={() => setRevision(value => value + 1)} />;
+  return <PackageForm key={revision} username={username} canLink={canLink} onNew={() => setRevision(value => value + 1)} />;
 }
 
-function PackageForm({ username, onNew }: { username: string; onNew: () => void }) {
+function PackageForm({ username, canLink, onNew }: { username: string; canLink: boolean; onNew: () => void }) {
   const [rows, setRows] = useState<Row[]>(first), serial = useRef(1), pending = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState<Saved | null>(null);
   const scope = `package-voucher:${username}`;
@@ -76,7 +76,7 @@ function PackageForm({ username, onNew }: { username: string; onNew: () => void 
     {error && <p role="alert">{error}</p>}
     {!saved && <button type="button" className={button} disabled={busy} onClick={() => void recover()}>Check saved submission</button>}
     {saved && <div><p role="status">Package {saved.bookingNumber} confirmed.</p><Link className="underline" href={`/admin/manage/umrah-bookings?record=${encodeURIComponent(saved.id)}`}>Review package {saved.bookingNumber}</Link><a className="mx-3 underline" href={`/api/v1/pdf/umrah-booking/${encodeURIComponent(saved.id)}?mode=INCLUDED`} target="_blank" rel="noreferrer">Package PDF</a><a className="mr-3 underline" href={`/api/v1/pdf/umrah-booking/${encodeURIComponent(saved.id)}?mode=EXCLUDED`} target="_blank" rel="noreferrer">PDF without prices</a><button type="button" className={button} onClick={onNew}>Start another package</button></div>}
-    {saved && <PackageComponentLinks id={saved.id} />}
+    {saved && <PackageComponentLinks id={saved.id} canEdit={canLink} />}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"PACKAGE"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved} className="space-y-4"><legend className="sr-only">Package voucher details</legend>
       <div className="grid gap-3 sm:grid-cols-3"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={reference("customerId", "Billing customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={reference("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
       {rows.map((row, i) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3"><legend>Component {i + 1}</legend>

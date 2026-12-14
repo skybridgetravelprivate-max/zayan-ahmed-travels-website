@@ -1126,6 +1126,7 @@ export function ManagementWorkspace({
       {resource === "service-invoices" && isSuperAdmin && <Link href="/admin/invoices" className="ml-4 text-sm underline">New general / quick invoice</Link>}
       {resource === "ticket-groups" && <p className="mt-3 text-sm text-muted">Group prices are recorded per passenger category in the stated three-letter currency codes. They do not convert currency, determine seat usage, issue tickets or post ledger entries. Leave unknown prices blank; zero means a recorded zero price.</p>}
       {resource === "ticket-groups" && row && !creating && <Link className="mt-3 block underline" href={`/admin/group-itinerary?group=${encodeURIComponent(row.id)}`}>Group flight itinerary</Link>}
+      {resource === "umrah-bookings" && row?.packageComponents && !creating && (isSuperAdmin || permissions.includes("umrah.view")) ? <Link className="mt-3 block underline" href={`/admin/package-vouchers?booking=${encodeURIComponent(row.id)}`}>Review package operational booking links</Link> : null}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold text-zayan-blue">{contract.title}</h1>
         {contract.canCreate && !editing && (

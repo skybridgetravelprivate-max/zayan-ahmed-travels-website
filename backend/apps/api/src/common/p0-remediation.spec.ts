@@ -135,6 +135,7 @@ function workflowHarness(failCost = false) {
       umrahBooking: { findFirst: async () => active.bookings[0], create: async ({ data }: { data: object }) => { const b = { id: "booking", ...data }; active.bookings.push(b); return b; } },
       umrahGroup: { findUnique: async () => { assert.ok(locked); return { branchId: "a", reservedSeats: active.reserved, totalSeats: 5 }; }, update: async ({ data }: { data: { reservedSeats: number } }) => { active.reserved = data.reservedSeats; return data; } },
       auditLog: { findUnique: async () => null },
+      packageComponentLink: { findUnique: async () => null },
       ticketSale: {
         findUnique: async () => { assert.ok(locked); return { id: "ticket", branchId: "a", status: active.ticketStatus, fare: 100, net: 100, cost: 50, profit: 50, tax: 0, paidAmount: 100, paymentStatus: "PAID", currency: "PKR" }; },
         create: async ({ data }: { data: object }) => { const t = { id: "new-ticket", ...data }; active.tickets.push(t); return t; },
