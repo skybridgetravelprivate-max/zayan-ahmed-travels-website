@@ -4,6 +4,8 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { SequenceService } from "../common/sequence.service";
 import { AuditService } from "../common/audit.service";
+import { readForeignLinePricing, type ForeignPriceSide } from "../../../../packages/config/foreign-pricing.cjs";
+import { journalForeignSide } from "./journal-quotation";
 
 export type JournalLineInput = {
   accountId: string;
@@ -12,6 +14,7 @@ export type JournalLineInput = {
   memo?: string;
   partyType?: string;
   partyId?: string;
+  foreignPricing?: Prisma.InputJsonValue;
 };
 
 export const GL = {
@@ -110,6 +113,12 @@ export class AccountingService {
     for (const l of lines) {
       if (l.debit.greaterThan(0) && l.credit.greaterThan(0)) throw new BadRequestException("A line cannot be both debit and credit");
       if (l.debit.isZero() && l.credit.isZero()) throw new BadRequestException("Each line needs a debit or a credit");
+      if (l.foreignPricing !== undefined) {
+        try {
+          const quotation = readForeignLinePricing(l.foreignPricing);
+          if (!quotation || !money(quotation.baseAmount).equals(l.debit.plus(l.credit))) throw new Error("Foreign journal conversion must match its PKR line");
+        } catch (error) { throw new BadRequestException(error instanceof Error ? error.message : "Invalid foreign journal quotation"); }
+      }
     }
     const debit = lines.reduce((sum, line) => sum.plus(line.debit), new Prisma.Decimal(0));
     const credit = lines.reduce((sum, line) => sum.plus(line.credit), new Prisma.Decimal(0));
@@ -176,6 +185,7 @@ export class AccountingService {
         memo: "Reversal",
         partyType: l.partyType || undefined,
         partyId: l.partyId || undefined,
+        ...(l.foreignPricing ? { foreignPricing: l.foreignPricing as Prisma.InputJsonValue } : {}),
       })),
     });
     await tx.journalEntry.update({ where: { id }, data: { status: "REVERSED", reversedOfId: rev.id } });
@@ -184,6 +194,7 @@ export class AccountingService {
   }
 
   async postSale(opts: {
+    quotation?: ForeignPriceSide;
     userId: string;
     module: string;
     sourceId: string;
@@ -209,13 +220,14 @@ export class AccountingService {
       sourceId: opts.sourceId,
       db: opts.db,
       lines: [
-        { accountId: ar.id, debit: amount, credit: 0, partyType: "customer", partyId: opts.customerId || undefined },
-        { accountId: rev.id, debit: 0, credit: amount },
+        { accountId: ar.id, debit: amount, credit: 0, partyType: "customer", partyId: opts.customerId || undefined, ...(opts.quotation ? { foreignPricing: journalForeignSide(opts.quotation) } : {}) },
+        { accountId: rev.id, debit: 0, credit: amount, ...(opts.quotation ? { foreignPricing: journalForeignSide(opts.quotation) } : {}) },
       ],
     });
   }
 
   async postCost(opts: {
+    quotation?: ForeignPriceSide;
     userId: string;
     module: string;
     sourceId: string;
@@ -241,8 +253,8 @@ export class AccountingService {
       sourceId: opts.sourceId,
       db: opts.db,
       lines: [
-        { accountId: cogs.id, debit: amount, credit: 0 },
-        { accountId: ap.id, debit: 0, credit: amount, partyType: "supplier", partyId: opts.supplierId || undefined },
+        { accountId: cogs.id, debit: amount, credit: 0, ...(opts.quotation ? { foreignPricing: journalForeignSide(opts.quotation) } : {}) },
+        { accountId: ap.id, debit: 0, credit: amount, partyType: "supplier", partyId: opts.supplierId || undefined, ...(opts.quotation ? { foreignPricing: journalForeignSide(opts.quotation) } : {}) },
       ],
     });
   }

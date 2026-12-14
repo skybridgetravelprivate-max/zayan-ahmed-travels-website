@@ -9,6 +9,8 @@ import { ReceiptOperations } from "../finance/receipt-operations";
 import { assertBaseCurrency } from "../finance/base-currency";
 import { money } from "../finance/money";
 import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch } from "../auth/record-scope";
+import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
+import { journalForeignSide } from "../finance/journal-quotation";
 
 /** The same scalar validation is used by single and grouped ticket entry. */
 export function prepareTicketIssue(body: Record<string, unknown>) {
@@ -54,6 +56,7 @@ export async function createIssuedTicket(tx: Prisma.TransactionClient, accountin
       const net = money(body.net ?? fare.plus(tax).minus(discount));
       const cost = money(body.cost ?? 0);
       const profit = net.minus(cost);
+      const quotation = readForeignPricing(context?.foreignPricing);
       const ticket = await tx.ticketSale.create({
         data: {
           ...body,
@@ -95,8 +98,8 @@ export async function createIssuedTicket(tx: Prisma.TransactionClient, accountin
           module: "ticket",
           sourceId: ticket.id,
           lines: [
-            { accountId: ar.id, debit: net, credit: 0, partyType: "customer", partyId: ticket.customerId ?? undefined },
-            { accountId: rev.id, debit: 0, credit: net },
+            { accountId: ar.id, debit: net, credit: 0, partyType: "customer", partyId: ticket.customerId ?? undefined, ...(quotation ? { foreignPricing: journalForeignSide(quotation.selling) } : {}) },
+            { accountId: rev.id, debit: 0, credit: net, ...(quotation ? { foreignPricing: journalForeignSide(quotation.selling) } : {}) },
           ],
         });
       }
@@ -111,8 +114,8 @@ export async function createIssuedTicket(tx: Prisma.TransactionClient, accountin
           module: "ticket",
           sourceId: ticket.id,
           lines: [
-            { accountId: cogs.id, debit: cost, credit: 0 },
-            { accountId: ap.id, debit: 0, credit: cost, partyType: "supplier", partyId: ticket.supplierId ?? undefined },
+            { accountId: cogs.id, debit: cost, credit: 0, ...(quotation ? { foreignPricing: journalForeignSide(quotation.buying) } : {}) },
+            { accountId: ap.id, debit: 0, credit: cost, partyType: "supplier", partyId: ticket.supplierId ?? undefined, ...(quotation ? { foreignPricing: journalForeignSide(quotation.buying) } : {}) },
           ],
         });
       }

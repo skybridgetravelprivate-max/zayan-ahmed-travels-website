@@ -1,4 +1,5 @@
 import { consultantActivity, consultantActivityBasis } from "./consultant-activity";
+import { foreignLedger, foreignReportBasis } from "./foreign-ledger";
 import { ticketSales, ticketSalesBasis } from "./ticket-sales";
 import { voucherActivity, voucherActivityBasis } from "./voucher-activity";
 import { customerInvoices, customerInvoicesBasis, recoveryReportBasis } from "./customer-invoices";
@@ -29,6 +30,7 @@ function inRange(d: Date | null | undefined, from?: string, to?: string) {
 }
 
 const CATALOG = [
+  ...["account-ledger", "customer-ledger", "supplier-ledger", "trial-balance", "profit-loss"].map(kind => ({ key: `foreign-${kind}`, label: `Foreign ${kind.replaceAll("-", " ")}`, group: "Foreign accounting" })),
   { key: "consultant-activity", label: "Consultant ledger activity", group: "Views/Analysis" },
   { key: "gds-tickets", label: "GDS ticket sales", group: "Views/Analysis" },
   { key: "recovery", label: "Invoice recovery / age", group: "Financial" },
@@ -92,7 +94,9 @@ export class ReportsService {
     const pageSize = Math.min(maxPageSize, Math.max(1, Number(q.pageSize || (isCsv ? 50000 : 50))));
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) throw new BadRequestException("Use positive whole-number pagination");
     let rows: Record<string, unknown>[] = [];
-    if (key === "consultant-activity") {
+    if (key.startsWith("foreign-")) {
+      rows = await foreignLedger(this.prisma, key, q);
+    } else if (key === "consultant-activity") {
       rows = await consultantActivity(this.prisma, q);
     } else if (key === "gds-tickets") {
       rows = await ticketSales(this.prisma, q);
@@ -157,7 +161,7 @@ export class ReportsService {
     const positionDifference = key === "balance-sheet" ? String(rows.find(row => row.section === "SUMMARY" && row.account === "Difference")?.amount) : undefined;
     return {
       key,
-      dateBasis: key === "consultant-activity" ? consultantActivityBasis : key === "gds-tickets" ? ticketSalesBasis : key === "recovery" ? recoveryReportBasis : key === "customer-invoices" ? customerInvoicesBasis : key === "voucher-activity" ? voucherActivityBasis : key === "airline-ledger" ? airlineLedgerBasis : key === "monthly-profit-loss" ? monthlyProfitLossBasis : financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
+      dateBasis: key.startsWith("foreign-") ? foreignReportBasis : key === "consultant-activity" ? consultantActivityBasis : key === "gds-tickets" ? ticketSalesBasis : key === "recovery" ? recoveryReportBasis : key === "customer-invoices" ? customerInvoicesBasis : key === "voucher-activity" ? voucherActivityBasis : key === "airline-ledger" ? airlineLedgerBasis : key === "monthly-profit-loss" ? monthlyProfitLossBasis : financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
       total: rows.length,
       page,
       pageSize,

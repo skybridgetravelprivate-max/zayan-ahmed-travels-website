@@ -3,12 +3,15 @@
 import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ReferenceInput } from "./ManagementWorkspace";
+import { foreignLinePricing, type ForeignLineInput } from "../../../backend/packages/config/foreign-pricing.cjs";
+import { ForeignJournalLineFields } from "./ForeignJournalLineFields";
 import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents as cents, formatMoneyCents as amount } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
 
-type Line = { id: number; debit: string; credit: string; party: string };
+type Line = { id: number; debit: string; credit: string; party: string; quotation?: ForeignLineInput; side?: "debit" | "credit" };
 const control = "w-full rounded border border-line bg-white px-3 py-2";
+const positive = (value: string) => { try { return cents(value || "0") > BigInt(0); } catch { return false; } };
 const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
 const zero = (): Line[] => [{ id: 0, debit: "", credit: "", party: "" }, { id: 1, debit: "", credit: "", party: "" }];
 const subscribeStorage = (changed: () => void) => { window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); };
@@ -32,6 +35,13 @@ function JournalVoucherForm({ username, cash, bank, onNew }: { username: string;
   const storageBlocked = savedKey.startsWith("!");
 
   function update(id: number, key: "debit" | "credit" | "party", value: string) { setLines(prior => prior.map(line => line.id === id ? { ...line, [key]: value } : line)); }
+  function quote(id: number, quotation?: ForeignLineInput, side?: "debit" | "credit") { setLines(prior => prior.map(line => {
+    if (line.id !== id) return line;
+    if (!quotation) return { ...line, quotation: undefined, side: undefined };
+    const direction = side || line.side || (positive(line.credit) ? "credit" : "debit");
+    try { const value = foreignLinePricing(quotation); return { ...line, quotation, side: direction, debit: direction === "debit" ? value.baseAmount : "0.00", credit: direction === "credit" ? value.baseAmount : "0.00" }; }
+    catch { return { ...line, quotation, side: direction, debit: "", credit: "" }; }
+  })); }
   let debit = BigInt(0), credit = BigInt(0), valid = true;
   try { for (const line of lines) { const d = cents(line.debit), c = cents(line.credit); debit += d; credit += c; if ((d === BigInt(0)) === (c === BigInt(0))) valid = false; } } catch { valid = false; }
 
@@ -55,7 +65,7 @@ function JournalVoucherForm({ username, cash, bank, onNew }: { username: string;
     if (form.get("review") !== "yes") return;
     pending.current = true; setBusy(true); setError("");
     try {
-      const payload = { date: String(form.get("date")), memo: String(form.get("memo")), lines: lines.map(line => ({ accountId: String(form.get(`account_${line.id}`) || ""), debit: canonicalMoney(line.debit || "0"), credit: canonicalMoney(line.credit || "0"), memo: String(form.get(`memo_${line.id}`) || ""), ...(line.party ? { partyType: line.party, partyId: String(form.get(`party_${line.id}`) || "") } : {}) })) };
+      const payload = { date: String(form.get("date")), memo: String(form.get("memo")), lines: lines.map(line => ({ ...(line.quotation ? { foreignPricing: line.quotation } : {}), accountId: String(form.get(`account_${line.id}`) || ""), debit: canonicalMoney(line.debit || "0"), credit: canonicalMoney(line.credit || "0"), memo: String(form.get(`memo_${line.id}`) || ""), ...(line.party ? { partyType: line.party, partyId: String(form.get(`party_${line.id}`) || "") } : {}) })) };
       const key = await receiptRetryKey(localStorage, scope, payload);
       setRecovery(true);
       const response = await fetch(`/api/v1/finance/${bank ? "bank-vouchers" : cash ? "cash-vouchers" : "vouchers"}`, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
@@ -79,8 +89,10 @@ function JournalVoucherForm({ username, cash, bank, onNew }: { username: string;
       {lines.map((line, index) => <fieldset key={line.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-4"><legend>Line {index + 1}</legend>
         <div><ReferenceInput field={{ name: `account_${line.id}`, label: `Account for line ${index + 1}`, type: "String", reference: "chart-of-accounts", required: true, nullable: false }} value="" disabled={busy || !!saved} /></div>
         <label>Description<input className={control} name={`memo_${line.id}`} maxLength={500} /></label>
-        <label>{movement ? "Payment" : "Debit"}<input className={control} inputMode="decimal" value={line.debit} onChange={e => update(line.id, "debit", e.target.value)} /></label>
-        <label>{movement ? "Receipt" : "Credit"}<input className={control} inputMode="decimal" value={line.credit} onChange={e => update(line.id, "credit", e.target.value)} /></label>
+        <label>{movement ? "Payment (PKR)" : "Debit (PKR)"}<input className={control} readOnly={!!line.quotation} inputMode="decimal" value={line.debit} onChange={e => update(line.id, "debit", e.target.value)} /></label>
+        <label>{movement ? "Receipt (PKR)" : "Credit (PKR)"}<input className={control} readOnly={!!line.quotation} inputMode="decimal" value={line.credit} onChange={e => update(line.id, "credit", e.target.value)} /></label>
+        <label className="flex gap-2"><input type="checkbox" checked={!!line.quotation} onChange={e => quote(line.id, e.target.checked ? { currency: "PKR", amount: positive(line.debit) ? line.debit : line.credit, roe: "1", action: "MULTIPLY" } : undefined)} />Record original currency and ROE</label>
+        {line.quotation && <><label>Direction<select className={control} value={line.side} onChange={e => quote(line.id, line.quotation, e.target.value as "debit" | "credit")}><option value="debit">{movement ? "Payment" : "Debit"}</option><option value="credit">{movement ? "Receipt" : "Credit"}</option></select></label><ForeignJournalLineFields value={line.quotation} onChange={value => quote(line.id, value)} /></>}
         <label>Party type<select className={control} value={line.party} onChange={e => update(line.id, "party", e.target.value)}><option value="">No party</option><option value="customer">Customer</option><option value="supplier">Supplier</option></select></label>
         {line.party && <ReferenceInput key={line.party} field={{ name: `party_${line.id}`, label: `Party for line ${index + 1}`, type: "String", reference: line.party === "customer" ? "customers" : "suppliers", required: true, nullable: false }} value="" disabled={busy || !!saved} />}
         <button className={button} type="button" disabled={lines.length <= (movement ? 1 : 2)} onClick={() => setLines(prior => prior.filter(item => item.id !== line.id))}>Remove line {index + 1}</button>

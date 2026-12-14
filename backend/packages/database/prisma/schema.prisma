@@ -2015,6 +2015,7 @@ model JournalEntry {
 
 model JournalLine {
   id        String         @id @default(cuid())
+  foreignPricing Json?
   journalId String
   journal   JournalEntry   @relation(fields: [journalId], references: [id], onDelete: Cascade)
   accountId String

@@ -4,3 +4,7 @@ export type ForeignPricingSnapshot = { version: 1; baseCurrency: "PKR"; rounding
 export const quotationCurrencies: readonly string[];
 export function foreignPricing(raw: unknown): ForeignPricingSnapshot;
 export function readForeignPricing(raw: unknown): ForeignPricingSnapshot | null;
+export type ForeignLineInput = ForeignPriceSide & { action: "MULTIPLY" | "DIVIDE" };
+export type ForeignLineSnapshot = ForeignLineInput & { version: 1; baseAmount: string };
+export function foreignLinePricing(raw: unknown): ForeignLineSnapshot;
+export function readForeignLinePricing(raw: unknown): ForeignLineSnapshot | null;

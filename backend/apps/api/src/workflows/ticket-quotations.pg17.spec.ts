@@ -32,6 +32,8 @@ test("PG17 ticket quotation snapshot, PKR posting, retry and full audit rollback
     assert.equal((issued.foreignPricing as { buying: { roe: string } }).buying.roe, "75.1234");
     const entries = await db.journalEntry.findMany({ where: { module: "ticket", sourceId: issued.id }, include: { lines: true } });
     assert.equal(entries.length, 2);
+    assert.equal((entries.flatMap(row => row.lines).find(line => line.partyId === customer.id)?.foreignPricing as { amount: string }).amount, "200.10");
+    assert.equal((entries.flatMap(row => row.lines).find(line => line.partyId === supplier.id)?.foreignPricing as { amount: string }).amount, "100.25");
     for (const entry of entries) assert.equal(entry.lines.reduce((sum, line) => sum.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
     assert.equal(entries.flatMap(row => row.lines).find(line => line.partyId === customer.id)?.debit.toFixed(2), "15227.61");
     assert.equal(entries.flatMap(row => row.lines).find(line => line.partyId === supplier.id)?.credit.toFixed(2), "7531.12");

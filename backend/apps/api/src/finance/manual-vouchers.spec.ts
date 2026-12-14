@@ -2,8 +2,24 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cashVoucherInput, voucherInput } from "./manual-vouchers";
+import { foreignLedger } from "../reports/foreign-ledger";
 
 const valid = { date: "2035-01-02", memo: "Synthetic voucher", lines: [{ accountId: "cash", debit: "900719925474099.01", credit: "0" }, { accountId: "equity", debit: "0", credit: "900719925474099.01" }] };
+test("foreign reports validate currency, dates and account before reading data", async () => {
+  const query = { currency: "SAR", from: "2035-01-01", to: "2035-01-31", accountId: "account" };
+  for (const invalid of [{ ...query, currency: "PKR" }, { ...query, currency: "BAD" }, { ...query, from: "2035-02-30" }, { ...query, to: "2034-12-31" }, { ...query, from: "2030-01-01" }, { ...query, accountId: "bad/id" }]) await assert.rejects(foreignLedger({} as never, "foreign-account-ledger", invalid));
+});
+test("foreign manual and cash lines reconcile PKR while retaining nominal amounts", () => {
+  const foreignPricing = { currency: "SAR", amount: "100.25", roe: "75.1234", action: "MULTIPLY" };
+  const line = { accountId: "expense", debit: "7531.12", credit: "0", foreignPricing };
+  const parsed = voucherInput({ ...valid, lines: [line, { ...line, accountId: "cash", debit: "0", credit: "7531.12" }] });
+  assert.equal(parsed.lines[0].foreignPricing?.amount, "100.25");
+  const cash = cashVoucherInput({ ...valid, lines: [line] }, "cash");
+  assert.deepEqual(cash.lines.map(row => row.foreignPricing), [parsed.lines[0].foreignPricing, parsed.lines[0].foreignPricing]);
+  assert.equal(cash.lines[1].credit, "7531.12");
+  assert.throws(() => voucherInput({ ...valid, lines: [{ ...line, debit: "7531.13" }, { accountId: "cash", debit: "0", credit: "7531.13" }] }));
+  assert.throws(() => voucherInput({ ...valid, lines: [{ ...line, foreignPricing: { ...foreignPricing, baseAmount: "7531.12" } }, parsed.lines[1]] }));
+});
 test("manual voucher preserves large decimal cents and normalizes equivalent inputs", () => {
   const result = voucherInput(valid);
   assert.equal(result.lines[0].debit, "900719925474099.01");
