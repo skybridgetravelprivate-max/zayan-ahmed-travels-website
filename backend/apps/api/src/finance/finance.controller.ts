@@ -365,10 +365,12 @@ export class FinanceController {
     const from = day(q.from ?? today.slice(0,4) + "-01-01"), until = day(q.to ?? today); until.setUTCDate(until.getUTCDate() + 1);
     if (from >= until) throw new BadRequestException("Select a valid cash-flow date range");
     const date = { gte: from, lt: until };
-    const receipts = await this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } });
-    const foreign = await this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } });
-    const payments = await this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date } });
-    const expenses = await this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date } });
+    const [receipts, foreign, payments, expenses] = await this.prisma.$transaction([
+      this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } }),
+      this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
+      this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date } }),
+      this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date } }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0);
     const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0);
     return { inflows: inflows.toFixed(2), outflows: outflows.toFixed(2), net: inflows.minus(outflows).toFixed(2) };

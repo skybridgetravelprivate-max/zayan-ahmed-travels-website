@@ -7,6 +7,7 @@ import { postPackageVoucher } from "../umrah/package-vouchers";
 import { postServiceVoucher } from "./service-vouchers";
 import { postTransportInvoice } from "../workflows/transport-invoices";
 import { postTicketVoucher } from "../workflows/ticket-vouchers";
+import { FinanceController } from "./finance.controller";
 import { ForeignSettlements } from "./foreign-settlements";
 import { foreignReceiptProjection } from "./foreign-settlement-proof";
 import { ReservationService } from "../reservation/reservation.service";
@@ -26,6 +27,8 @@ test("PG17 foreign settlement groups original invoice lines, preserves native le
   const seq=new SequenceService(db as never),audit=new AuditService(db as never),accounting=new AccountingService(db as never,seq,audit),hotels=new ReservationService(db as never,seq,audit,accounting),settlements=new ForeignSettlements(db as never,seq,audit,accounting),reports=new ReportsService(db as never,accounting);
   const gain=await db.chartOfAccount.findUniqueOrThrow({where:{code:"4998"}}),loss=await db.chartOfAccount.findUniqueOrThrow({where:{code:"5998"}});
   const make=async()=>hotels.createInvoice(actor,{date:"2062-01-01",customerId:customer.id,stays:[0,1].map(i=>({hotelId:hotel.id,supplierId:supplier.id,checkIn:i?"2062-03-01":"2062-02-01",nights:1,rooms:1,occupancy:2,foreignNightlyPricing:{buying:{currency:"SAR",amount:"10",roe:"75"},selling:{currency:"USD",amount:"50",roe:i?"150":"100"}}}))},randomUUID());
+  const finance=new FinanceController(db as never,seq,audit,accounting);
+  const cashBefore=await finance.cashFlow({from:"2062-01-02",to:"2062-01-02"});
   const invoice=await make();
   const query={customerId:customer.id,branchId:branch.id,currency:"USD"};
   const candidates=await settlements.candidates(query,actor); assert.equal(candidates.rows.length,2);
@@ -38,6 +41,9 @@ test("PG17 foreign settlement groups original invoice lines, preserves native le
   const paid=await db.hotelBooking.findUniqueOrThrow({where:{id:invoice.id}}); assert.equal(paid.paid.toFixed(2),"12500.00"); assert.equal(paid.balance.toFixed(2),"0.00");
   const projection=await foreignReceiptProjection(db as never,receipt.id); assert.equal(projection?.receivedPKR,"15000.00"); assert.equal(projection?.nativeAmount,"100.00"); assert.ok(!("gainPKR" in projection!));
   const ledger=await reports.run("foreign-customer-ledger",{from:"2062-01-01",to:"2062-01-02",currency:"USD",partyId:customer.id}); assert.equal(ledger.rows.at(-1)?.balance,"0.00");
+  const cashAfter=await finance.cashFlow({from:"2062-01-02",to:"2062-01-02"});
+  assert.equal(new Prisma.Decimal(cashAfter.inflows).minus(cashBefore.inflows).toFixed(2),"15000.00");
+  await assert.rejects(finance.cashFlow({from:"2062-02-30",to:"2062-03-01"}),{status:400});
   const header=await db.foreignSettlement.findUniqueOrThrow({where:{id:result.id}});
   const journals=await db.journalEntry.findMany({where:{id:{in:[receipt.journalId!,header.fxJournalId!]}},include:{lines:true}});
   assert.deepEqual(journals.map(row=>row.lines.length).sort(),[2,4]);
