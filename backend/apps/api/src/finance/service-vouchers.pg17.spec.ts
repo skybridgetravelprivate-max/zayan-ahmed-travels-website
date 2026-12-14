@@ -122,6 +122,35 @@ test("PG17 service invoice buying, supplier ledger, receipt allocation and retri
     const fxReceipt = await receipts.create({ serviceInvoiceId: fx.id, amount: "15227.61", method: "CASH" }, user, randomUUID());
     await receipts.review(fxReceipt.id, true, user);
     assert.equal((await db.serviceInvoice.findUniqueOrThrow({ where: { id: fx.id } })).paid.toFixed(2), "15227.61");
+    const linkedPassenger = await db.passenger.create({ data: { fullName: "Synthetic linked passenger", passportNumber: "SYN-LINKED", customerId: customer.id } });
+    const application = await db.visaApplication.create({ data: { applicationNo: randomUUID(), category: "UMRAH", customerId: customer.id, passengerId: linkedPassenger.id, branchId: branch.id, country: "Synthetic country", status: "APPROVED", visaNumber: "SYN-APPROVED" } });
+    const linkedBody = { ...body, lines: [{ description: "Synthetic linked visa processing", qty: 1, unitPrice: "0.31", cost: "0.12", passengerId: linkedPassenger.id, visaApplicationId: application.id, visaDetails: { fullName: linkedPassenger.fullName, passportNo: linkedPassenger.passportNumber, country: application.country, visaNumber: application.visaNumber } }] };
+    const linkedKey = randomUUID();
+    const linkedRows = await Promise.all(Array.from({ length: 4 }, () => postServiceVoucher(db as never, seq, accounting, audit, user, linkedBody, linkedKey, "VISA")));
+    assert.equal(new Set(linkedRows.map(row => row.id)).size, 1);
+    const linkedLine = linkedRows[0].lines[0];
+    assert.equal(linkedLine.passengerId, linkedPassenger.id); assert.equal(linkedLine.visaApplicationId, application.id);
+    assert.equal((linkedLine.visaDetails as { applicationNo: string }).applicationNo, application.applicationNo);
+    assert.equal(visa.lines[0].passengerId, null);
+    assert.equal(await db.journalEntry.count({ where: { sourceId: application.id } }), 0);
+    assert.equal((await db.visaApplication.findUniqueOrThrow({ where: { id: application.id } })).status, "APPROVED");
+    for (const change of [{ passportNo: "WRONG" }, { fullName: "Another passenger" }, { country: "Another country" }, { visaNumber: "UNVERIFIED" }]) await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, { ...linkedBody, lines: [{ ...linkedBody.lines[0], visaDetails: { ...linkedBody.lines[0].visaDetails, ...change } }] }, randomUUID(), "VISA"), { status: 400 });
+    const linkedCount = await db.serviceInvoice.count();
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, failing, user, linkedBody, randomUUID(), "VISA"), /Synthetic invoice audit failure/);
+    assert.equal(await db.serviceInvoice.count(), linkedCount);
+    await assert.rejects(db.passenger.delete({ where: { id: linkedPassenger.id } }));
+    await assert.rejects(db.visaApplication.delete({ where: { id: application.id } }));
+    await db.visaApplication.update({ where: { id: application.id }, data: { branchId: foreign.id } });
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, linkedBody, randomUUID(), "VISA"), { status: 404 });
+    await db.visaApplication.update({ where: { id: application.id }, data: { branchId: branch.id, customerId: other.id } });
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, linkedBody, randomUUID(), "VISA"), { status: 400 });
+    await db.visaApplication.update({ where: { id: application.id }, data: { customerId: customer.id, status: "PROCESSING" } });
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, linkedBody, randomUUID(), "VISA"), { status: 400 });
+    assert.equal((await postServiceVoucher(db as never, seq, accounting, audit, user, linkedBody, linkedKey, "VISA")).id, linkedRows[0].id);
+    assert.equal((await db.serviceInvoiceLine.findUniqueOrThrow({ where: { id: linkedLine.id } })).visaApplicationId, application.id);
+    const foreignPassenger = await db.passenger.create({ data: { fullName: linkedPassenger.fullName, passportNumber: linkedPassenger.passportNumber, customerId: other.id } });
+    await assert.rejects(postServiceVoucher(db as never, seq, accounting, audit, user, { ...linkedBody, lines: [{ ...linkedBody.lines[0], passengerId: foreignPassenger.id, visaApplicationId: undefined }] }, randomUUID(), "VISA"), { status: 404 });
+    assert.equal(await db.serviceInvoice.count(), linkedCount);
   } finally { await db.$disconnect(); }
 });
 

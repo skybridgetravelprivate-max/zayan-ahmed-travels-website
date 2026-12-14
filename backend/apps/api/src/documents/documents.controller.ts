@@ -581,7 +581,7 @@ export class PdfController {
       inv.lines.forEach((l) => {
         if (inv.kind === "VISA" && l.visaDetails && typeof l.visaDetails === "object" && !Array.isArray(l.visaDetails)) {
           const details = l.visaDetails as Record<string, unknown>;
-          this.pdf.writeKV(doc, Object.entries({ fullName: "Passenger", fatherName: "Father", phone: "Phone", passportNo: "Passport", country: "Country", visaType: "Visa type", visaNumber: "Recorded visa number", travelDate: "Travel date", exitDate: "Exit date" }).flatMap(([key, label]) => typeof details[key] === "string" && details[key] ? [[label, details[key] as string] as [string, string]] : []));
+          this.pdf.writeKV(doc, Object.entries({ applicationNo: "Linked application", fullName: "Passenger", fatherName: "Father", phone: "Phone", passportNo: "Passport", country: "Country", visaType: "Visa type", visaNumber: "Recorded visa number", travelDate: "Travel date", exitDate: "Exit date" }).flatMap(([key, label]) => typeof details[key] === "string" && details[key] ? [[label, details[key] as string] as [string, string]] : []));
         }
         doc.text(
           `${l.description}  x${l.qty}${m === "EXCLUDED" ? "" : `  @ ${l.unitPrice.toFixed(2)}  = ${l.amount.toFixed(2)}`}`,

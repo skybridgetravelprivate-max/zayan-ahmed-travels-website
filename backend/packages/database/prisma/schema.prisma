@@ -910,6 +910,7 @@ model Customer {
 }
 
 model Passenger {
+  invoiceLines ServiceInvoiceLine[]
   id                 String    @id @default(cuid())
   fullName           String
   fatherName         String?
@@ -1904,6 +1905,7 @@ model TransportVoucher {
 }
 
 model VisaApplication {
+  invoiceLines ServiceInvoiceLine[]
   id            String       @id @default(cuid())
   applicationNo String       @unique
   category      VisaCategory
@@ -2158,6 +2160,12 @@ model ServiceInvoice {
 }
 
 model ServiceInvoiceLine {
+  passengerId String?
+  passenger Passenger? @relation(fields: [passengerId], references: [id], onDelete: Restrict)
+  visaApplicationId String?
+  visaApplication VisaApplication? @relation(fields: [visaApplicationId], references: [id], onDelete: Restrict)
+  @@index([passengerId])
+  @@index([visaApplicationId])
   id          String         @id @default(cuid())
   visaDetails Json?
   invoiceId   String

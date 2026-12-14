@@ -110,9 +110,10 @@ test("visa financial invoice prints passenger snapshots in both price modes with
     const pdf = new DocumentPdfService({} as never);
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
     const amount = new Prisma.Decimal("123.45");
-    const db = { serviceInvoice: { findUnique: async () => ({ kind: "VISA", invoiceNumber: "VSI-SYNTHETIC", date: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, lines: [{ description: "Visa processing", qty: 1, unitPrice: amount, amount, unitCost: new Prisma.Decimal("98765.43"), visaDetails: { fullName: "Synthetic passenger", passportNo: "SYN-PASSPORT", country: "Synthetic country" } }], sellingPrice: amount, tax: new Prisma.Decimal(0), discount: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0) }) } };
+    const db = { serviceInvoice: { findUnique: async () => ({ kind: "VISA", invoiceNumber: "VSI-SYNTHETIC", date: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, lines: [{ description: "Visa processing", qty: 1, unitPrice: amount, amount, unitCost: new Prisma.Decimal("98765.43"), visaDetails: { applicationNo: "SYN-APPLICATION", fullName: "Synthetic passenger", passportNo: "SYN-PASSPORT", country: "Synthetic country" } }], sellingPrice: amount, tax: new Prisma.Decimal(0), discount: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0) }) } };
     await new PdfController(db as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
     assert.ok(output.includes("SYN-PASSPORT"));
+    assert.ok(output.includes("SYN-APPLICATION"));
     assert.ok(output.some(value => value.includes("does not issue or verify a visa")));
     assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
     assert.ok(output.every(value => !value.includes("98765.43")));

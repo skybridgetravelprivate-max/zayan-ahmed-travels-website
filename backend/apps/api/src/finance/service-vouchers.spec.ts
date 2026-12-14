@@ -53,6 +53,15 @@ test("legacy posting without commercial context performs no database operation",
 });
 
 const valid = { date: "2035-01-02", customerId: "customer", supplierId: "supplier", tax: "0.20", discount: "0.20", lines: [{ description: "Synthetic service", qty: 3, unitPrice: "0.20", cost: "0.10" }] };
+
+test("visa line links require explicit valid passengers, reject duplicates and preserve legacy hash inputs", () => {
+  const line = { description: "Visa processing", qty: 1, unitPrice: "1", cost: "0", visaDetails: { fullName: "Synthetic", passportNo: "SYN", country: "Synthetic country" } };
+  const body = { ...valid, tax: "0", discount: "0", lines: [line] };
+  assert.equal(serviceVoucherInput(body, "VISA").visaLinks, undefined);
+  assert.deepEqual(serviceVoucherInput({ ...body, lines: [{ ...line, passengerId: "person", visaApplicationId: "application" }] }, "VISA").visaLinks, [{ passengerId: "person", visaApplicationId: "application" }]);
+  for (const lines of [[{ ...line, visaApplicationId: "application" }], [{ ...line, passengerId: "bad/id" }], [{ ...line, passengerId: "person" }, { ...line, passengerId: "person" }], [{ ...line, passengerId: "person", visaDetails: { ...line.visaDetails, applicationNo: "forged" } }]]) assert.throws(() => serviceVoucherInput({ ...body, lines }, "VISA"));
+  assert.throws(() => serviceVoucherInput({ ...valid, lines: [{ ...valid.lines[0], passengerId: "person" }] }));
+});
 test("service voucher uses exact quantity rates and independent supplier costs", () => {
   const input = serviceVoucherInput(valid);
   assert.equal(input.net.toFixed(2), "0.60");

@@ -12,6 +12,7 @@ import { money } from "./money";
 import { invoiceContextInput, writeInvoiceContext } from "./invoice-context";
 import type { SequenceService } from "../common/sequence.service";
 import { foreignPricing } from "../../../../packages/config/foreign-pricing.cjs";
+import { validateVisaInvoiceLinks } from "./visa-invoice-links";
 
 export type InvoiceKind = "GENERAL" | "VISA";
 export function serviceVoucherInput(body: unknown, kind: InvoiceKind = "GENERAL") {
@@ -31,9 +32,19 @@ export function serviceVoucherInput(body: unknown, kind: InvoiceKind = "GENERAL"
   };
   if (typeof input.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !Number.isFinite(Date.parse(input.date)) || new Date(input.date).toISOString().slice(0, 10) !== input.date) throw new BadRequestException("A valid invoice date is required");
   if (input.notes !== undefined && (typeof input.notes !== "string" || input.notes.length > 2000)) throw new BadRequestException("Invoice notes must be at most 2000 characters");
-  if (!Array.isArray(input.lines) || input.lines.some(line => !line || typeof line !== "object" || Array.isArray(line) || Object.keys(line).some(k => !["serviceId", "description", "qty", "unitPrice", "cost", ...(kind === "VISA" ? ["visaDetails"] : [])].includes(k)) || !["string", "number"].includes(typeof line.cost) || !["string", "number"].includes(typeof line.unitPrice))) throw new BadRequestException("Provide selling and buying rates for each invoice line");
+  if (!Array.isArray(input.lines) || input.lines.some(line => !line || typeof line !== "object" || Array.isArray(line) || Object.keys(line).some(k => !["serviceId", "description", "qty", "unitPrice", "cost", ...(kind === "VISA" ? ["visaDetails", "passengerId", "visaApplicationId"] : [])].includes(k)) || !["string", "number"].includes(typeof line.cost) || !["string", "number"].includes(typeof line.unitPrice))) throw new BadRequestException("Provide selling and buying rates for each invoice line");
   const lines = invoiceLines(input.lines);
   if (kind === "VISA" && lines.length > 50) throw new BadRequestException("Use at most 50 passengers per visa invoice");
+  const selectedLinks = kind === "VISA" ? input.lines.map(line => {
+    const passengerId = reference(line.passengerId), visaApplicationId = reference(line.visaApplicationId);
+    if (visaApplicationId && !passengerId) throw new BadRequestException("Select a passenger when linking a visa application");
+    return { ...(passengerId ? { passengerId } : {}), ...(visaApplicationId ? { visaApplicationId } : {}) };
+  }) : undefined;
+  if (selectedLinks) for (const field of ["passengerId", "visaApplicationId"] as const) {
+    const ids = selectedLinks.map(row => row[field]).filter(Boolean);
+    if (new Set(ids).size !== ids.length) throw new BadRequestException("Select each passenger and application only once per invoice");
+  }
+  const visaLinks = selectedLinks?.some(row => row.passengerId) ? selectedLinks : undefined;
   const visaDetails = kind === "VISA" ? input.lines.map(line => {
     const details = line.visaDetails;
     if (line.serviceId || line.qty !== 1 || !details || typeof details !== "object" || Array.isArray(details)) throw new BadRequestException("Use one passenger per visa line");
@@ -57,7 +68,7 @@ export function serviceVoucherInput(body: unknown, kind: InvoiceKind = "GENERAL"
   const net = money(sellingPrice.plus(tax).minus(discount));
   const supplierId = reference(input.supplierId, cost.greaterThan(0));
   if (kind === "VISA" && (tax.greaterThan(0) || discount.greaterThan(0))) throw new BadRequestException("Enter final visa buying and selling rates without tax or discount adjustments");
-  return { date: input.date, branchId: reference(input.branchId), customerId: reference(input.customerId, true)!, supplierId, notes: typeof input.notes === "string" ? input.notes.trim() : "", tax, discount, net, cost, sellingPrice, lines, ...(visaDetails ? { visaDetails } : {}), ...(pricing ? { foreignPricing: pricing } : {}), context: invoiceContextInput(input.context) };
+  return { date: input.date, branchId: reference(input.branchId), customerId: reference(input.customerId, true)!, supplierId, notes: typeof input.notes === "string" ? input.notes.trim() : "", tax, discount, net, cost, sellingPrice, lines, ...(visaDetails ? { visaDetails } : {}), ...(visaLinks ? { visaLinks } : {}), ...(pricing ? { foreignPricing: pricing } : {}), context: invoiceContextInput(input.context) };
 }
 
 export async function postServiceVoucher(db: PrismaService, seq: SequenceService, accounting: AccountingService, audit: AuditService, user: AuthUser, body: unknown, key: unknown, kind: InvoiceKind = "GENERAL") {
@@ -80,6 +91,7 @@ export async function postServiceVoucher(db: PrismaService, seq: SequenceService
     const branch = await tx.branch.findUnique({ where: { id: branchId } });
     if (!branch || branch.status !== "ACTIVE") throw new NotFoundException("Invoice branch unavailable");
     await assertBaseCurrency(tx, { currency: "PKR" });
+    const visaSnapshots = await validateVisaInvoiceLinks(tx, branchId, input.customerId, input.visaLinks, input.visaDetails);
     await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR SHARE`;
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer || customer.deletedAt) throw new NotFoundException("Invoice customer unavailable");
@@ -96,7 +108,7 @@ export async function postServiceVoucher(db: PrismaService, seq: SequenceService
       }
     }
     const date = new Date(input.date);
-    const invoice = await tx.serviceInvoice.create({ data: { id, kind, ...(input.foreignPricing ? { foreignPricing: input.foreignPricing } : {}), invoiceNumber: await seq.next(kind === "VISA" ? "visa-inv" : "inv", kind === "VISA" ? "VSI" : "INV", tx), date, customerId: input.customerId, supplierId: input.supplierId, branchId, status: "POSTED", notes: input.notes, tax: input.tax, discount: input.discount, cost: input.cost, sellingPrice: input.sellingPrice, net: input.net, lines: { create: input.lines.map((line, index) => ({ serviceId: line.serviceId, description: line.description, qty: line.qty, unitPrice: line.unitPrice, unitCost: line.cost.div(line.qty), amount: line.amount, ...(input.visaDetails ? { visaDetails: input.visaDetails[index] } : {}) })) } }, include: { lines: true } });
+    const invoice = await tx.serviceInvoice.create({ data: { id, kind, ...(input.foreignPricing ? { foreignPricing: input.foreignPricing } : {}), invoiceNumber: await seq.next(kind === "VISA" ? "visa-inv" : "inv", kind === "VISA" ? "VSI" : "INV", tx), date, customerId: input.customerId, supplierId: input.supplierId, branchId, status: "POSTED", notes: input.notes, tax: input.tax, discount: input.discount, cost: input.cost, sellingPrice: input.sellingPrice, net: input.net, lines: { create: input.lines.map((line, index) => ({ serviceId: line.serviceId, description: line.description, qty: line.qty, unitPrice: line.unitPrice, unitCost: line.cost.div(line.qty), amount: line.amount, ...(input.visaDetails ? { visaDetails: { ...input.visaDetails[index], ...(visaSnapshots?.[index] || {}) } } : {}), ...(input.visaLinks?.[index] || {}) })) } }, include: { lines: true } });
     await writeInvoiceContext(tx, user, kind, invoice.id, branchId, input.context);
     const sale = await accounting.postSale({ db: tx, userId: user.id, module, sourceId: invoice.id, amount: input.net, customerId: input.customerId, branchId, date, memo: `${kind === "VISA" ? "Visa" : "Service"} invoice ${invoice.invoiceNumber}` });
     await accounting.postCost({ db: tx, userId: user.id, module, sourceId: invoice.id, amount: input.cost, supplierId: input.supplierId, branchId, date, memo: `${kind === "VISA" ? "Visa" : "Service"} cost ${invoice.invoiceNumber}` });
