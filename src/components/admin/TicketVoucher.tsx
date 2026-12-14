@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ticketGds, ticketSectorTypes } from "../../../backend/packages/config/ticket-route-details.cjs";
-import { foreignPricing, type ForeignPricingInput } from "../../../backend/packages/config/foreign-pricing.cjs";
+import { foreignPricing, readForeignPricing, type ForeignPricingInput, type ForeignPricingSnapshot } from "../../../backend/packages/config/foreign-pricing.cjs";
 import { QuotationCurrencyFields } from "./QuotationCurrencyFields";
 import { ReferenceInput } from "./ManagementWorkspace";
 import { InvoiceContextFields } from "./InvoiceContextFields";
@@ -15,7 +15,7 @@ import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
 
 type Row = { id: number; net: string; cost: string; quotation?: ForeignPricingInput; flights: { id: number; snapshot?: AllocationFlight }[] };
-type Confirmation = { id: string; voucherNumber: string; tickets: { id: string; ticketNumber: string; net: string; cost: string }[] };
+type Confirmation = { id: string; voucherNumber: string; tickets: { id: string; ticketNumber: string; net: string; cost: string; currency?: string; foreignPricing?: ForeignPricingSnapshot | null }[] };
 const control = "w-full rounded border border-line bg-white px-3 py-2";
 const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
 const subscribe = (changed: () => void) => { window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); };
@@ -24,6 +24,10 @@ function requiresSupplier(cost: string) { try { return moneyCents(cost || "0") >
 function confirmation(raw: unknown): Confirmation {
   const value = raw as Confirmation;
   if (!value || typeof value.id !== "string" || typeof value.voucherNumber !== "string" || !Array.isArray(value.tickets) || !value.tickets.length || value.tickets.length > 25 || value.tickets.some(t => !t || typeof t.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(t.id) || typeof t.ticketNumber !== "string" || typeof t.net !== "string" || typeof t.cost !== "string")) throw new Error("Ticket confirmation could not be verified. Check saved submission.");
+  for (const ticket of value.tickets) {
+    const quotation = readForeignPricing(ticket.foreignPricing);
+    if (quotation && (ticket.currency !== "PKR" || quotation.buying.baseAmount !== canonicalMoney(ticket.cost) || quotation.selling.baseAmount !== canonicalMoney(ticket.net))) throw new Error("Saved ticket quotation does not reconcile. Review its voucher history.");
+  }
   return value;
 }
 
@@ -90,7 +94,7 @@ function TicketVoucherForm({ username, fresh, allocation }: { username: string; 
   return <section className="space-y-4"><header><h1>Multi-ticket voucher</h1><p>PKR tickets saved together in one transaction. Customer selling and supplier buying are independent final amounts. Tickets are issued unpaid; record and review receipts from the saved ticket records. Voucher date is UTC; flight date/time inputs below are UTC.</p></header>
     {error && <p role="alert">{error}</p>}{savedKey === "!unavailable" && <p role="alert">Submission recovery storage is unavailable. Review ticket history before posting.</p>}
     {(uncertain || (savedKey && !blocked)) && !saved && <button className={button} disabled={busy} onClick={() => void recover()}>Check saved submission</button>}
-    {saved && <div className="rounded border border-line bg-white p-4"><p role="status">Voucher {saved.voucherNumber}: {saved.tickets.length} tickets confirmed.</p><Link className="underline" href={`/admin/manage/entry-vouchers?record=${encodeURIComponent(saved.id)}`}>Review saved voucher {saved.voucherNumber}</Link><ul>{saved.tickets.map(t => <li key={t.id}><Link className="underline" href={`/admin/manage/tickets?record=${encodeURIComponent(t.id)}`}>Review ticket {t.ticketNumber}</Link></li>)}</ul>{allocation ? <Link className={button} href="/admin/group-seats">Review remaining group seats</Link> : <button type="button" className={button} onClick={fresh}>Start another voucher</button>}</div>}
+    {saved && <div className="rounded border border-line bg-white p-4"><p role="status">Voucher {saved.voucherNumber}: {saved.tickets.length} tickets confirmed.</p><Link className="underline" href={`/admin/manage/entry-vouchers?record=${encodeURIComponent(saved.id)}`}>Review saved voucher {saved.voucherNumber}</Link><ul>{saved.tickets.map(t => <li key={t.id}><Link className="underline" href={`/admin/manage/tickets?record=${encodeURIComponent(t.id)}`}>Review ticket {t.ticketNumber}</Link>{t.foreignPricing && <details><summary>Saved quotation currencies / ROE</summary><p>Buying {t.foreignPricing.buying.currency} {t.foreignPricing.buying.amount} × {t.foreignPricing.buying.roe} = PKR {t.foreignPricing.buying.baseAmount}</p><p>Selling {t.foreignPricing.selling.currency} {t.foreignPricing.selling.amount} × {t.foreignPricing.selling.roe} = PKR {t.foreignPricing.selling.baseAmount}</p></details>}</li>)}</ul>{allocation ? <Link className={button} href="/admin/group-seats">Review remaining group seats</Link> : <button type="button" className={button} onClick={fresh}>Start another voucher</button>}</div>}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"TICKET"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved || blocked} className="space-y-4"><legend className="sr-only">Ticket voucher details</legend>
       <div className="grid gap-3 sm:grid-cols-2"><label>Voucher date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={referenceField("branchId", "Branch (default if blank)", "branches")} value={allocation?.branchId || ""} disabled={busy || !!saved} /></div>
       {allocation ? <input type="hidden" name="seatBookingId" value={allocation.id} /> : <p><Link className="underline" href="/admin/group-seats">Select confirmed group seats</Link> to issue tickets against an existing allocation.</p>}
@@ -105,7 +109,7 @@ function TicketVoucherForm({ username, fresh, allocation }: { username: string; 
         {[['sector','Sector'],['flight','Flight number'],['cabin','Cabin'],['baggage','Baggage']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} className={control} maxLength={300} /></label>)}
         <label>GDS<select name={`gds_${row.id}`} className={control}><option value="">Not recorded</option>{ticketGds.map(value => <option key={value} value={value}>{value}</option>)}</select></label><label>Sector type<select name={`sectorType_${row.id}`} className={control}><option value="">Not recorded</option>{ticketSectorTypes.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         <label>Departure (UTC)<input name={`departure_${row.id}`} type="datetime-local" className={control} /></label><label>Final arrival (UTC)<input name={`arrival_${row.id}`} type="datetime-local" className={control} /></label>
-        {[['fare','Fare component'],['tax','Tax component'],['discount','Discount']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} inputMode="decimal" className={control} /></label>)}
+        {[['fare','Fare component (PKR)'],['tax','Tax component (PKR)'],['discount','Discount (PKR)']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} inputMode="decimal" className={control} /></label>)}
         <label className="flex gap-2"><input type="checkbox" checked={!!row.quotation} onChange={e => changeQuotation(row.id, e.target.checked ? { buying: { currency: "PKR", amount: row.cost, roe: "1" }, selling: { currency: "PKR", amount: row.net, roe: "1" } } : undefined)} />Separate quotation currencies and ROE</label>
         {row.quotation && <QuotationCurrencyFields label={`Ticket ${i + 1}`} value={row.quotation} onChange={value => changeQuotation(row.id, value)} />}
         <label>Customer final selling (PKR)<input className={control} inputMode="decimal" required readOnly={!!row.quotation} value={row.net} onChange={e => change(row.id, "net", e.target.value)} /></label><label>Supplier final buying (PKR)<input className={control} inputMode="decimal" required readOnly={!!row.quotation} value={row.cost} onChange={e => change(row.id, "cost", e.target.value)} /></label>
