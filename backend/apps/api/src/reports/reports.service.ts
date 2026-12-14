@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { AccountingService } from "../finance/accounting.service";
 import { upcomingServices } from "./upcoming-services";
+import { serviceReportFilters, matchesServiceFilters } from "./service-report-filters";
 import { accountLedger } from "./account-ledger";
 import { periodTrialBalance } from "./period-trial-balance";
 import { balanceSheet, dailyControlFlow, financialReportBasis } from "./financial-position";
@@ -226,12 +227,14 @@ export class ReportsService {
   }
 
   private async ksa(key: string, q: Record<string, string>) {
+    const filters = serviceReportFilters(q);
     const rows: Record<string, unknown>[] = [];
     if (key === "ksa-arrival" || key === "ksa-departure") {
       const umrah = await this.prisma.umrahBooking.findMany({
         include: { customer: true, passengers: true },
       });
       umrah.forEach((u) => {
+        if (!matchesServiceFilters(u, filters)) return;
         const d = key === "ksa-arrival" ? u.departureDate : u.returnDate;
         if (!inRange(d, q.from, q.to)) return;
         if (q.customerId && u.customerId !== q.customerId) return;
@@ -243,11 +246,13 @@ export class ReportsService {
           hotel: "",
           city: key === "ksa-arrival" ? "Arrival" : "Departure",
           module: "UMRAH",
+          status: u.status,
         });
       });
     }
     const stays = await this.stayRows();
     stays.forEach((s) => {
+      if (!matchesServiceFilters(s, filters)) return;
       let d: Date | null = null;
       if (key === "ksa-arrival") d = s.checkIn;
       else if (key === "ksa-departure") d = s.checkOut;
@@ -267,14 +272,17 @@ export class ReportsService {
         city: s.city,
         rooms: s.rooms,
         module: "RESERVATION",
+        status: s.status,
       });
     });
     return rows;
   }
 
   private async occupancySummary(city: string, q: Record<string, string>) {
+    const filters = serviceReportFilters(q);
     const map: Record<string, { hotel: string; city: string; bookings: number; rooms: number; pax: number; nights: number }> = {};
     (await this.stayRows()).forEach((s) => {
+      if (!matchesServiceFilters(s, filters)) return;
       if (s.city !== city) return;
       if (q.hotel && q.hotel !== "all" && s.hotel !== q.hotel) return;
       if (q.from && s.checkOut.toISOString().slice(0, 10) < q.from) return;
@@ -289,7 +297,9 @@ export class ReportsService {
   }
 
   private async occupancyDetail(key: string, q: Record<string, string>) {
+    const filters = serviceReportFilters(q);
     const stays = (await this.stayRows()).filter((s) => {
+      if (!matchesServiceFilters(s, filters)) return false;
       if (q.hotel && q.hotel !== "all" && s.hotel !== q.hotel) return false;
       if (q.from && s.checkOut.toISOString().slice(0, 10) < q.from) return false;
       if (q.to && s.checkIn.toISOString().slice(0, 10) > q.to) return false;
@@ -340,9 +350,10 @@ export class ReportsService {
   }
 
   private async approvalBooking(q: Record<string, string>) {
+    const filters = serviceReportFilters({ status: q.status });
     const map: Record<string, { module: string; status: string; count: number; sale: string }> = {};
     const bump = (module: string, status: string, sale: string) => {
-      if (q.status && q.status !== "all" && status !== q.status) return;
+      if (!matchesServiceFilters({ status }, filters)) return;
       const k = module + status;
       if (!map[k]) map[k] = { module, status, count: 0, sale: "0.00" };
       map[k].count += 1;
@@ -364,6 +375,7 @@ export class ReportsService {
   }
 
   private async approvalPax(q: Record<string, string>) {
+    const filters = serviceReportFilters({ status: q.status });
     const dateWhere = q.from || q.to ? {
       createdAt: {
         ...(q.from ? { gte: new Date(q.from) } : {}),
@@ -377,7 +389,7 @@ export class ReportsService {
     const map: Record<string, { status: string; count: number }> = {};
     passengers.forEach((p) => {
       const st = p.booking.status;
-      if (q.status && q.status !== "all" && st !== q.status) return;
+      if (!matchesServiceFilters({ status: st }, filters)) return;
       if (!map[st]) map[st] = { status: st, count: 0 };
       map[st].count += 1;
     });
