@@ -2,6 +2,7 @@ import { readForeignPricing } from "../../../../packages/config/foreign-pricing.
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
 import { packageBillingReference } from "../umrah/package-component-links";
+import { customerTicketPricing, readTicketPricing } from "../../../../packages/config/ticket-pricing.cjs";
 import { receiptBatchDetails } from "../finance/receipt-operations";
 import { sumMoney } from "../finance/invoice-lines";
 import { ticketSeatBookingDetails } from "../workflows/ticket-seat-bookings";
@@ -520,7 +521,10 @@ export class PdfController {
     const packageRef = await packageBillingReference(this.prisma, "TICKET", t.id);
     const itinerary = storedFlightLegs(t.sectors);
     const quotation = readForeignPricing(t.foreignPricing);
+    const pricingSnapshot = readTicketPricing(t.ticketPricing);
+    const detailedPricing = customerTicketPricing(pricingSnapshot);
     if (quotation && (quotation.buying.baseAmount !== t.cost.toFixed(2) || quotation.selling.baseAmount !== t.net.toFixed(2) || t.currency !== "PKR")) throw new BadRequestException("Saved ticket quotation needs review");
+    if (pricingSnapshot && (!quotation || quotation.buying.amount !== pricingSnapshot.buying || quotation.selling.amount !== pricingSnapshot.selling)) throw new BadRequestException("Saved ticket price adjustments need review");
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, t.ticketNumber || t.id, m, (doc) => {
       doc.fontSize(16).text(`Ticket Invoice ${t.ticketNumber || t.id}`);
@@ -533,11 +537,14 @@ export class PdfController {
       ]);
       this.writeFlightItinerary(doc, itinerary);
       if (m === "INCLUDED" && quotation) this.pdf.writeKV(doc, [["Selling quotation", `${quotation.selling.currency} ${quotation.selling.amount}`], ["Selling ROE (PKR per unit)", quotation.selling.roe]]);
+      if (m === "INCLUDED" && detailedPricing && quotation) this.pdf.writeKV(doc, [
+        ["Selling before adjustments", `${quotation.selling.currency} ${detailedPricing.sellingBase}`],
+        ...[["Fare charge", detailedPricing.fareCharge.amount], ["Selling PSF", detailedPricing.psf], ["Party commission reduction", detailedPricing.partyCommission], ["Agreed withholding price adjustment", detailedPricing.partyWithholding]].filter(([, amount]) => amount !== "0.00").map(([label, amount]): [string, string] => [label, `${quotation.selling.currency} ${amount}`]),
+      ]);
       if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf
         .customerLines(packageRef ? "EXCLUDED" : m, [
-          { label: "Fare", value: String(t.fare) },
-          { label: "Tax", value: String(t.tax) },
+          ...(!detailedPricing ? [{ label: "Fare", value: String(t.fare) }, { label: "Tax", value: String(t.tax) }] : []),
           { label: "Net", value: String(t.net) },
           { label: "Paid", value: String(t.paidAmount) },
         ])

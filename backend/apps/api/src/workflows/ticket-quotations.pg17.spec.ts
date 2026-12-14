@@ -8,6 +8,9 @@ import { AccountingService } from "../finance/accounting.service";
 import { AuditService } from "../common/audit.service";
 import { SequenceService } from "../common/sequence.service";
 import type { AuthUser } from "../auth/auth.types";
+import { ticketPricing, readTicketPricing } from "../../../../packages/config/ticket-pricing.cjs";
+import { PdfController } from "../documents/documents.controller";
+import { DocumentPdfService } from "../documents/document-pdf.service";
 
 test("PG17 ticket quotation snapshot, PKR posting, retry and full audit rollback", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
   const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
@@ -45,5 +48,35 @@ test("PG17 ticket quotation snapshot, PKR posting, retry and full audit rollback
     const broken = { log: async (entry: Parameters<AuditService["log"]>[0]) => { if (entry.action === "SUBMIT_TICKET_VOUCHER") throw new Error("Synthetic quotation audit failure"); return audit.log(entry); } } as AuditService;
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, broken, user, { ...body, tickets: [{ ...ticket, ticketNumber: randomUUID() }] }, randomUUID()), /Synthetic quotation audit failure/);
     assert.deepEqual({ tickets: await db.ticketSale.count(), vouchers: await db.entryVoucher.count(), journals: await db.journalEntry.count() }, counts);
+    const detail = { baseFare: "10000", otherTaxes: "2000", sellingBase: "15000", extraTaxes: [{ code: "EMD", amount: "100" }, { code: "CC", amount: "200" }], fareCharge: { basis: "BASIC", amount: "750" }, buyingPsf: "1000", partyCommission: "600", airlineCommission: "400", psf: "1000", partyWithholding: "20", airlineWithholding: "30" };
+    const charged = { ...ticket, ticketNumber: randomUUID(), cost: "969750", net: "1228920", ticketPricing: detail, foreignPricing: { buying: { currency: "SAR", amount: "12930", roe: "75" }, selling: { currency: "USD", amount: "16170", roe: "76" } } };
+    const chargedBody = { ...body, tickets: [charged] }, chargedKey = randomUUID();
+    const chargedResults = await Promise.all(Array.from({ length: 4 }, () => postTicketVoucher(db as never, seq, accounting, audit, user, chargedBody, chargedKey)));
+    assert.equal(new Set(chargedResults.map(row => row.id)).size, 1);
+    const chargedTicket = chargedResults[0].tickets[0];
+    assert.deepEqual(readTicketPricing(chargedTicket.ticketPricing), ticketPricing(detail));
+    assert.equal(chargedTicket.cost.toFixed(2), "969750.00"); assert.equal(chargedTicket.net.toFixed(2), "1228920.00");
+    const chargedJournals = await db.journalEntry.findMany({ where: { sourceId: chargedTicket.id, module: "ticket" }, include: { lines: true } });
+    assert.equal(chargedJournals.length, 2);
+    for (const journal of chargedJournals) assert.equal(journal.lines.reduce((sum, line) => sum.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...chargedBody, tickets: [{ ...charged, ticketPricing: { ...detail, partyCommission: "601", psf: "1001" } }] }, chargedKey), { status: 409 });
+    const chargedCounts = { tickets: await db.ticketSale.count(), vouchers: await db.entryVoucher.count(), journals: await db.journalEntry.count() };
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, broken, user, { ...chargedBody, tickets: [{ ...charged, ticketNumber: randomUUID() }] }, randomUUID()), /Synthetic quotation audit failure/);
+    assert.deepEqual({ tickets: await db.ticketSale.count(), vouchers: await db.entryVoucher.count(), journals: await db.journalEntry.count() }, chargedCounts);
+    for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+      const output: string[] = [], document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+      const pdf = new DocumentPdfService(db as never), renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
+      await new PdfController(db as never, renderer as never).ticketInvoice(chargedTicket.id, mode, {} as never, { user } as never);
+      assert.equal(output.includes("USD 16170.00"), mode === "INCLUDED");
+      assert.equal(output.includes("Party commission reduction"), mode === "INCLUDED");
+      for (const secret of ["SAR 12930.00", "969750.00", "Airline commission", "Buying PSF", "EMD"]) assert.ok(output.every(value => !value.includes(secret)));
+      assert.ok(output.every(value => !/^(Fare|Tax):/.test(value)));
+    }
+    await assert.rejects(db.ticketSale.update({ where: { id: chargedTicket.id }, data: { ticketPricing: { ...ticketPricing(detail), buying: "1.00" } } }));
+    await db.ticketSale.update({ where: { id: chargedTicket.id }, data: { ticketPricing: { ...ticketPricing(detail), baseFare: "9999.00" } } });
+    let draws = 0;
+    await assert.rejects(new PdfController(db as never, { pipeA4: () => { draws++; } } as never).ticketInvoice(chargedTicket.id, "INCLUDED", {} as never, { user } as never), /does not reconcile/);
+    assert.equal(draws, 0);
+    await db.ticketSale.update({ where: { id: chargedTicket.id }, data: { ticketPricing: ticketPricing(detail) } });
   } finally { await db.$disconnect(); }
 });

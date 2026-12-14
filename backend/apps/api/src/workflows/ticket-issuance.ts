@@ -10,6 +10,7 @@ import { assertBaseCurrency } from "../finance/base-currency";
 import { money } from "../finance/money";
 import { assertBranch, assertPeopleLinks, assertPeopleLinksInBranch } from "../auth/record-scope";
 import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
+import { readTicketPricing } from "../../../../packages/config/ticket-pricing.cjs";
 import { journalForeignSide } from "../finance/journal-quotation";
 
 /** The same scalar validation is used by single and grouped ticket entry. */
@@ -44,7 +45,7 @@ export async function issueTicket(db: PrismaService, seq: SequenceService, audit
 }
 
 /** Caller owns the transaction: a multi-ticket/package adapter can use the same posting logic. */
-export async function createIssuedTicket(tx: Prisma.TransactionClient, accounting: AccountingService, audit: AuditService, user: AuthUser, body: Record<string, unknown>, ticketNumber?: string, context?: { id?: string; date?: Date; sectors?: Prisma.InputJsonValue; foreignPricing?: Prisma.InputJsonValue; entryVoucherId?: string; seatBookingId?: string }) {
+export async function createIssuedTicket(tx: Prisma.TransactionClient, accounting: AccountingService, audit: AuditService, user: AuthUser, body: Record<string, unknown>, ticketNumber?: string, context?: { id?: string; date?: Date; sectors?: Prisma.InputJsonValue; foreignPricing?: Prisma.InputJsonValue; ticketPricing?: Prisma.InputJsonValue; entryVoucherId?: string; seatBookingId?: string }) {
 
       const currencyBasis = await assertBaseCurrency(tx, body);
       assertBranch(user, body.branchId || user.defaultBranchId);
@@ -57,6 +58,8 @@ export async function createIssuedTicket(tx: Prisma.TransactionClient, accountin
       const cost = money(body.cost ?? 0);
       const profit = net.minus(cost);
       const quotation = readForeignPricing(context?.foreignPricing);
+      const detailedPricing = readTicketPricing(context?.ticketPricing);
+      if (detailedPricing && (!quotation || quotation.buying.amount !== detailedPricing.buying || quotation.selling.amount !== detailedPricing.selling || !cost.equals(quotation.buying.baseAmount) || !net.equals(quotation.selling.baseAmount) || [fare, tax, discount, money(body.commission ?? 0)].some(value => !value.isZero()))) throw new BadRequestException("Detailed ticket pricing does not reconcile with issuance");
       const ticket = await tx.ticketSale.create({
         data: {
           ...body,
@@ -65,6 +68,7 @@ export async function createIssuedTicket(tx: Prisma.TransactionClient, accountin
           seatBookingId: context?.seatBookingId,
           sectors: context?.sectors,
           foreignPricing: context?.foreignPricing,
+          ticketPricing: context?.ticketPricing,
           ...currencyBasis,
           fare,
           tax,

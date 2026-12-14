@@ -1638,6 +1638,7 @@ model Airline {
 
 model TicketSale {
   id            String        @id @default(cuid())
+  ticketPricing Json?
   foreignPricing Json?
   ticketNumber  String?       @unique
   customerId    String?
