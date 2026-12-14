@@ -212,7 +212,7 @@ test("hotel customer PDFs retain stay details in both modes without exposing buy
 test("package PDF prints every component and ticket itinerary, hides buying and rejects inconsistent snapshots before headers", async () => {
   const { Prisma } = await import("@prisma/client");
   const { packageVoucherInput } = await import("../umrah/package-voucher-input");
-  const parsed = packageVoucherInput({ date: "2035-01-02", customerId: "customer", components: ["VISA", "TICKET", "HOTEL", "TRANSPORT"].map(kind => ({ kind, description: `Synthetic ${kind} component`, qty: 2, buying: "11111.11", selling: "123.45", supplierId: "PRIVATE-SUPPLIER", ...(kind === "TICKET" ? { flights: [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }] } : {}) })) });
+  const parsed = packageVoucherInput({ date: "2035-01-02", customerId: "customer", components: ["VISA", "TICKET", "HOTEL", "TRANSPORT"].map(kind => ({ kind, description: `Synthetic ${kind} component`, qty: 2, buying: "11111.11", selling: "123.45", foreignPricing: { buying: { currency: "SAR", amount: "11111.11", roe: "1" }, selling: { currency: "USD", amount: "123.45", roe: "1" } }, supplierId: "PRIVATE-SUPPLIER", ...(kind === "TICKET" ? { flights: [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00Z", arrivalAt: "2035-01-02T09:00Z" }] } : {}) })) });
   for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
     const output: string[] = [];
     const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
@@ -225,7 +225,11 @@ test("package PDF prints every component and ticket itinerary, hides buying and 
     for (const kind of ["VISA", "TICKET", "HOTEL", "TRANSPORT"]) assert.ok(output.includes(`Synthetic ${kind} component`));
     assert.ok(output.includes("2035-01-02") && output.includes("PKR") && output.includes("SYN42 | ISB -> JED"));
     assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
-    assert.ok(output.every(value => !/11111\.11|PRIVATE-SUPPLIER/.test(value)));
+    assert.ok(output.every(value => !/11111\.11|PRIVATE-SUPPLIER|SAR/.test(value)));
+    assert.equal(output.some(value => value.includes("Unit quotation USD")), mode === "INCLUDED");
+    booking.packageComponents.components[0].foreignPricing!.buying.roe = "7";
+    await assert.rejects(controller.umrahBooking("package", mode, {} as never, { user: { isSuperAdmin: true } } as never), /Stored package components need review/);
+    booking.packageComponents.components[0].foreignPricing!.buying.roe = "1";
     booking.net = new Prisma.Decimal("999.99");
     await assert.rejects(controller.umrahBooking("package", mode, {} as never, { user: { isSuperAdmin: true } } as never), /Package totals need review/);
     assert.equal(draws, 1);

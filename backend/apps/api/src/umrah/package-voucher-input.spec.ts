@@ -8,6 +8,26 @@ import { assertPackageLinkSource, PACKAGE_LINK_TYPES } from "./package-link-poli
 const component = { kind: "HOTEL", description: "Synthetic agreed whole-stay component", qty: 2, buying: "0.10", selling: "0.20", supplierId: "supplier" };
 const body = { date: "2035-01-02", customerId: "customer", components: [component] };
 
+test("package unit quotations preserve per-unit rounding, original currencies and private buying fields", () => {
+  const foreignPricing = { buying: { currency: "SAR", amount: "0.01", roe: "1.5" }, selling: { currency: "USD", amount: "0.01", roe: "1.5" } };
+  const row = { ...component, buying: "0.02", selling: "0.02", foreignPricing };
+  const input = packageVoucherInput({ ...body, components: [row, component] });
+  assert.equal(input.components[0].net, "0.04"); assert.equal(input.components[0].cost, "0.04");
+  assert.equal(input.net.toFixed(2), "0.44"); assert.equal(input.cost.toFixed(2), "0.24");
+  const snapshot = { version: 1, date: input.date, components: input.components };
+  assert.equal(storedPackageFinancials(snapshot)!.components[0].foreignPricing?.buying.currency, "SAR");
+  const customer = storedPackageVoucher(snapshot)!;
+  assert.equal(customer.components[0].sellingQuotation?.currency, "USD");
+  assert.doesNotMatch(JSON.stringify(customer), /SAR|buying|supplier|cost/);
+  assert.throws(() => packageVoucherInput({ ...body, components: [{ ...row, buying: "0.03" }] }));
+  assert.throws(() => packageVoucherInput({ ...body, components: [{ ...row, buying: "0.00", foreignPricing: { ...foreignPricing, buying: { ...foreignPricing.buying, roe: "0.1" } } }] }));
+  assert.throws(() => packageVoucherInput({ ...body, components: [{ ...row, qty: 101 }] }));
+  assert.throws(() => packageVoucherInput({ ...body, components: [{ ...row, qty: 51 }, { ...row, qty: 50 }] }));
+  const quote = input.components[0].foreignPricing!;
+  assert.throws(() => storedPackageFinancials({ ...snapshot, components: [{ ...input.components[0], foreignPricing: { ...quote, buying: { ...quote.buying, roe: "9" } } }] }));
+  assert.equal("foreignPricing" in packageVoucherInput(body).components[0], false);
+});
+
 test("package operational link policy rejects separate billing and ownership drift", () => {
   const parent = { id: "parent", customerId: "customer", branchId: "branch" };
   for (const kind of ["TICKET", "HOTEL", "TRANSPORT"] as const) {

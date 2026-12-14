@@ -332,6 +332,7 @@ export class PdfController {
         this.pdf.writeKV(doc, [[`Component ${index + 1}`, row.kind], ["Description", row.description], ["Quantity", String(row.qty)]]);
         this.writeFlightItinerary(doc, row.flights);
         this.pdf.customerLines(m, [{ label: "Unit selling", value: row.selling }, { label: "Component total", value: row.net }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
+        if (m === "INCLUDED" && row.sellingQuotation) doc.text(`Unit quotation ${row.sellingQuotation.currency} ${row.sellingQuotation.amount} x ROE ${row.sellingQuotation.roe} = PKR ${row.sellingQuotation.baseAmount}; rounded per unit`);
       }
       this.pdf
         .customerLines(m, [
