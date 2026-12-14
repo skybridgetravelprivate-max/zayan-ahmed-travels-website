@@ -103,6 +103,7 @@ function refundsHarness(fail = false) {
     let draft: typeof state; let locked = false;
     const tx = { $queryRaw: async (sql: TemplateStringsArray | { values: string[] }, id: string) => { if (!Array.isArray(sql)) return (sql as { values: string[] }).values.map(id => ({ id, isPosting: true, status: "ACTIVE", deletedAt: null })); assert.match((sql as TemplateStringsArray).join("?"), /TicketSale.*FOR UPDATE/); assert.equal(id, "t"); await before; locked = true; draft = JSON.parse(JSON.stringify(state)); },
       ticketSale: { findUnique: async () => { assert.ok(locked); return { id: "t", branchId: "a", net: 100, paidAmount: 100, paymentStatus: "PAID", status: draft.status, refunds: draft.refunds }; }, update: async ({ data }: { data: Record<string, unknown> }) => { draft.status = String(data.status); } },
+      packageComponentLink: { findUnique: async () => null },
       ticketRefund: { findUnique: async () => null, create: async ({ data }: { data: Record<string, unknown> }) => { if (fail) throw Error("injected insert failure"); draft.refunds.push({ netRefund: String(data.netRefund) }); return data; } },
       chartOfAccount: { findUnique: async ({ where }: { where: { id: string; code?: string; customer?: unknown } }) => ({ id: where.code }) },
       journalEntry: { create: async ({ data }: { data: Record<string, unknown> }) => { draft.journals.push(data); return { id: "j", ...data }; } },

@@ -383,6 +383,7 @@ model User {
   entryVouchers EntryVoucher[]
   transportInvoices TransportInvoice[]
   transportCancellations TransportCancellationRecord[]
+  packageComponentLinks PackageComponentLink[]
 }
 
 model UserRole {
@@ -1155,6 +1156,7 @@ model UmrahBooking {
   intimations  Intimation[]
   ziyaratLinks ZiyaratAssignment[]
   transports   TransportBooking[]
+  componentLinks PackageComponentLink[]
 }
 
 model UmrahBookingPassenger {
@@ -1414,6 +1416,7 @@ model HotelBooking {
   @@index([status])
   receipts Receipt[]
 
+  packageComponentLink PackageComponentLink?
 }
 
 /// Additive multi-hotel stay (does not replace existing HotelBooking columns).
@@ -1688,6 +1691,7 @@ model TicketSale {
   entryVoucher EntryVoucher? @relation(fields: [entryVoucherId], references: [id], onDelete: Restrict)
   @@index([entryVoucherId])
 
+  packageComponentLink PackageComponentLink?
 }
 
 model TicketRefund {
@@ -1900,6 +1904,7 @@ model TransportBooking {
   receipts Receipt[]
 
   cancellationLine TransportCancellationLine?
+  packageComponentLink PackageComponentLink?
 }
 
 model TransportVoucher {
@@ -2419,6 +2424,26 @@ model TransportCancellationRecord {
   createdAt DateTime @default(now())
   lines TransportCancellationLine[]
   @@index([branchId, date])
+}
+
+model PackageComponentLink {
+  id String @id
+  bookingId String
+  booking UmrahBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  componentIndex Int
+  kind String
+  ticketSaleId String? @unique
+  ticketSale TicketSale? @relation(fields: [ticketSaleId], references: [id], onDelete: Restrict)
+  hotelBookingId String? @unique
+  hotelBooking HotelBooking? @relation(fields: [hotelBookingId], references: [id], onDelete: Restrict)
+  transportBookingId String? @unique
+  transportBooking TransportBooking? @relation(fields: [transportBookingId], references: [id], onDelete: Restrict)
+  componentHash String @db.VarChar(64)
+  requestHash String @db.VarChar(64)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  @@unique([bookingId, componentIndex])
 }
 
 model TransportCancellationLine {

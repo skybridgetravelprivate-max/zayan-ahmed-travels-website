@@ -1,8 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
 import { packageVoucherInput } from "./package-voucher-input";
 
-/** Validate the versioned posting snapshot and project only customer-facing fields. */
-export function storedPackageVoucher(raw: unknown) {
+/** Internal financial snapshot; callers must explicitly project customer-facing fields. */
+export function storedPackageFinancials(raw: unknown) {
   if (raw == null) return null;
   const fail = () => { throw new BadRequestException("Stored package components need review"); };
   if (typeof raw !== "object" || Array.isArray(raw)) return fail();
@@ -17,5 +17,12 @@ export function storedPackageVoucher(raw: unknown) {
   });
   const parsed = packageVoucherInput({ date: value.date, customerId: "snapshot", components: rows.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, buying: row.buying, selling: row.selling, supplierId: row.supplierId ?? undefined, ...(row.passengerId !== undefined ? { passengerId: row.passengerId } : {}), ...(Array.isArray(row.flights) && row.flights.length ? { flights: row.flights } : {}) })) });
   for (const [index, row] of rows.entries()) if (row.cost !== parsed.components[index].cost || row.net !== parsed.components[index].net) return fail();
+  return { date: parsed.date, net: parsed.net, cost: parsed.cost, components: parsed.components };
+}
+
+/** Validate the versioned posting snapshot and project only customer-facing fields. */
+export function storedPackageVoucher(raw: unknown) {
+  const parsed = storedPackageFinancials(raw);
+  if (!parsed) return null;
   return { date: parsed.date, net: parsed.net, components: parsed.components.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, selling: row.selling, net: row.net, flights: row.flights })) };
 }

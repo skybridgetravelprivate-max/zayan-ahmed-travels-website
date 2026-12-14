@@ -203,6 +203,7 @@ export class ReceiptOperations {
     const table = { bookingId: "UmrahBooking", ticketSaleId: "TicketSale", hotelBookingId: "HotelBooking", transportBookingId: "TransportBooking", starBookingId: "StarBooking", serviceInvoiceId: "ServiceInvoice" }[field];
     // Identifiers come only from the fixed server map; request identifiers remain bound parameters.
     await tx.$queryRaw(Prisma.sql`SELECT id FROM ${Prisma.raw(`"${table}"`)} WHERE id = ${id} FOR UPDATE`);
+    if (["ticketSaleId", "hotelBookingId", "transportBookingId"].includes(field) && await tx.packageComponentLink.findFirst({ where: { [field]: id } })) throw new ConflictException("This operational booking is billed through its package; record the receipt on the package");
     if (field === "bookingId") {
       const row = await tx.umrahBooking.findUnique({ where: { id } });
       if (!row) throw new NotFoundException("Booking not found");

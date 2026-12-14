@@ -2,10 +2,26 @@ import "reflect-metadata";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { packageVoucherInput } from "./package-voucher-input";
-import { storedPackageVoucher } from "./stored-package-voucher";
+import { storedPackageVoucher, storedPackageFinancials } from "./stored-package-voucher";
+import { assertPackageLinkSource, PACKAGE_LINK_TYPES } from "./package-link-policy";
 
 const component = { kind: "HOTEL", description: "Synthetic agreed whole-stay component", qty: 2, buying: "0.10", selling: "0.20", supplierId: "supplier" };
 const body = { date: "2035-01-02", customerId: "customer", components: [component] };
+
+test("package operational link policy rejects separate billing and ownership drift", () => {
+  const parent = { id: "parent", customerId: "customer", branchId: "branch" };
+  for (const kind of ["TICKET", "HOTEL", "TRANSPORT"] as const) {
+    const source: Record<string, unknown> = { ...Object.fromEntries(PACKAGE_LINK_TYPES[kind].amounts.map(key => [key, "0.00"])), customerId: "customer", branchId: "branch", supplierId: "supplier", status: "BOOKED", paymentStatus: "UNPAID", currency: "PKR", exchangeRate: "1", foreignPricing: null };
+    assert.doesNotThrow(() => assertPackageLinkSource(kind, source, parent, { cost: "0.10", supplierId: "supplier" }));
+    for (const change of [{ customerId: "other" }, { branchId: "other" }, { supplierId: "other" }, { net: "0.01" }, { currency: "SAR" }, { exchangeRate: "2" }, { paymentStatus: "PAID" }, { foreignPricing: {} }, { status: "CANCELLED" }]) assert.throws(() => assertPackageLinkSource(kind, { ...source, ...change }, parent, { cost: "0.10", supplierId: "supplier" }));
+    assert.doesNotThrow(() => assertPackageLinkSource(kind, { ...source, status: "CANCELLED" }, parent, { cost: "0.10", supplierId: "supplier" }, false));
+    for (const amount of PACKAGE_LINK_TYPES[kind].amounts) assert.throws(() => assertPackageLinkSource(kind, { ...source, [amount]: "0.01" }, parent, { cost: "0.10", supplierId: "supplier" }));
+  }
+  const input = packageVoucherInput(body), snapshot = { version: 1, date: input.date, components: input.components };
+  assert.equal(storedPackageFinancials(snapshot)!.components[0].supplierId, "supplier");
+  assert.equal(storedPackageFinancials(snapshot)!.cost.toFixed(2), "0.20");
+  assert.doesNotMatch(JSON.stringify(storedPackageVoucher(snapshot)), /supplier|cost|buying/);
+});
 
 test("a package visa may link exactly one passenger without changing legacy component inputs", () => {
   assert.equal(packageVoucherInput(body).components[0].passengerId, undefined);

@@ -1,6 +1,7 @@
 import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
+import { packageBillingReference } from "../umrah/package-component-links";
 import { receiptBatchDetails } from "../finance/receipt-operations";
 import { sumMoney } from "../finance/invoice-lines";
 import { ticketSeatBookingDetails } from "../workflows/ticket-seat-bookings";
@@ -363,9 +364,11 @@ export class PdfController {
       include: { booking: { include: { hotel: true, customer: true } } },
     });
     if (!v) return res.status(404).send("Not found");
+    const packageRef = await packageBillingReference(this.prisma, "HOTEL", v.booking.id);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
       doc.fontSize(16).text(`Accommodation Voucher ${v.voucherNo}`);
+      if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf.writeKV(doc, [
         ["Document no.", v.voucherNo],
         ["Hotel", v.booking.hotel.name],
@@ -395,6 +398,7 @@ export class PdfController {
       },
     });
     if (!b) return res.status(404).send("Not found");
+    const packageRef = await packageBillingReference(this.prisma, "HOTEL", b.id);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
       doc.fontSize(16).text(`Hotel Reservation ${b.bookingNumber}`);
@@ -419,7 +423,8 @@ export class PdfController {
           ]),
         ]);
       }
-      this.pdf.writeKV(doc, this.pdf.customerLines(m, [
+      if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
+      this.pdf.writeKV(doc, this.pdf.customerLines(packageRef ? "EXCLUDED" : m, [
         { label: "Selling", value: b.sellingPrice.toFixed(2) },
         { label: "Discount", value: b.discount.toFixed(2) },
         { label: "Tax", value: b.tax.toFixed(2) },
@@ -445,10 +450,12 @@ export class PdfController {
     });
     if (!v) return res.status(404).send("Not found");
     const itinerary = storedFlightLegs(v.booking.flightItinerary);
+    const packageRef = await packageBillingReference(this.prisma, "TRANSPORT", v.booking.id);
     const cancellation = v.booking.invoiceId && v.booking.status.toUpperCase() === "CANCELLED" ? (await transportInvoiceDetails(this.prisma, req.user, v.booking.invoiceId)).cancellation : null;
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
       doc.fontSize(16).text(`Transport Voucher ${v.voucherNo}${cancellation ? " - CANCELLED" : ""}`);
+      if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf.writeKV(doc, [
         ["Document no.", v.voucherNo],
         ["Route", `${v.booking.pickup} -> ${v.booking.dropoff}`],
@@ -470,6 +477,7 @@ export class PdfController {
       include: { customer: true },
     });
     if (!booking) return res.status(404).send("Not found");
+    const packageRef = await packageBillingReference(this.prisma, "TRANSPORT", booking.id);
     const itinerary = storedFlightLegs(booking.flightItinerary);
     const cancellation = booking.invoiceId ? (await transportInvoiceDetails(this.prisma, req.user, booking.invoiceId)).cancellation : null;
     const priceMode = this.pdf.parseMode(mode);
@@ -486,8 +494,9 @@ export class PdfController {
       ]);
       this.writeFlightItinerary(doc, itinerary);
       this.writeTransportSettlement(doc,cancellation,booking.id,priceMode);
+      if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf
-        .customerLines(priceMode, [
+        .customerLines(packageRef ? "EXCLUDED" : priceMode, [
           { label: cancellation ? "Original selling" : "Total", value: String(booking.sellingPrice) },
           { label: cancellation ? "Original received" : "Paid", value: String(booking.paid) },
         ])
@@ -508,6 +517,7 @@ export class PdfController {
       include: { customer: true, passenger: true, airline: true, pnr: { select: { pnr: true } } },
     });
     if (!t) throw new NotFoundException();
+    const packageRef = await packageBillingReference(this.prisma, "TICKET", t.id);
     const itinerary = storedFlightLegs(t.sectors);
     const quotation = readForeignPricing(t.foreignPricing);
     if (quotation && (quotation.buying.baseAmount !== t.cost.toFixed(2) || quotation.selling.baseAmount !== t.net.toFixed(2) || t.currency !== "PKR")) throw new BadRequestException("Saved ticket quotation needs review");
@@ -523,8 +533,9 @@ export class PdfController {
       ]);
       this.writeFlightItinerary(doc, itinerary);
       if (m === "INCLUDED" && quotation) this.pdf.writeKV(doc, [["Selling quotation", `${quotation.selling.currency} ${quotation.selling.amount}`], ["Selling ROE (PKR per unit)", quotation.selling.roe]]);
+      if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf
-        .customerLines(m, [
+        .customerLines(packageRef ? "EXCLUDED" : m, [
           { label: "Fare", value: String(t.fare) },
           { label: "Tax", value: String(t.tax) },
           { label: "Net", value: String(t.net) },
@@ -693,6 +704,7 @@ export class PdfController {
   async transportInvoice(@Param("id") id: string, @Query("mode") mode: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
     await authorizeDocumentOwner(this.prisma, req.user, "transportInvoice", id);
     const invoice = await transportInvoiceDetails(this.prisma, req.user, id);
+    const packageRefs = new Map(await Promise.all(invoice.bookings.map(async booking => [booking.id, await packageBillingReference(this.prisma, "TRANSPORT", booking.id)] as const)));
     const itineraries = new Map(invoice.bookings.map(row => [row.id, storedFlightLegs(row.flightItinerary)]));
     const customers = await this.prisma.customer.findMany({ where: { id: { in: [...new Set(invoice.bookings.map(row => row.customerId).filter((v): v is string => !!v))] } }, select: { id: true, fullName: true } });
     const m = this.pdf.parseMode(mode);
@@ -707,10 +719,13 @@ export class PdfController {
         this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Customer", customers.find(customer => customer.id === row.customerId)?.fullName || "-"], ["Trip (UTC)", row.tripDate.toISOString().slice(0, 16).replace("T", " ")], ["Route", `${row.pickup || "-"} -> ${row.dropoff || "-"}`], ["Passengers", String(row.paxCount)], ["Vehicle", row.vehicleType || "-"], ["Driver", row.driverName || "-"], ["Driver contact", row.driverContact || "-"]]);
         this.writeFlightItinerary(doc, itineraries.get(row.id) || []);
         this.writeTransportSettlement(doc,invoice.cancellation,row.id,m);
-        this.pdf.customerLines(m, [{ label: invoice.cancellation ? "Original selling" : "Selling", value: row.sellingPrice.toFixed(2) }, { label: invoice.cancellation ? "Original received" : "Paid", value: row.paid.toFixed(2) }, { label: "Balance", value: invoice.cancellation ? "0.00" : row.sellingPrice.minus(row.paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
+        if (packageRefs.get(row.id)) doc.text(`Billed through package ${packageRefs.get(row.id)}. Prices and receipts are recorded on the package invoice.`);
+        this.pdf.customerLines(packageRefs.get(row.id) ? "EXCLUDED" : m, [{ label: invoice.cancellation ? "Original selling" : "Selling", value: row.sellingPrice.toFixed(2) }, { label: invoice.cancellation ? "Original received" : "Paid", value: row.paid.toFixed(2) }, { label: "Balance", value: invoice.cancellation ? "0.00" : row.sellingPrice.minus(row.paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
       }
       const selling = sumMoney(invoice.bookings.map(row => row.sellingPrice)), paid = sumMoney(invoice.bookings.map(row => row.paid));
-      this.pdf.customerLines(m, [{ label: invoice.cancellation ? "Original invoice total" : "Invoice total", value: selling.toFixed(2) }, { label: invoice.cancellation ? "Original received total" : "Invoice paid", value: paid.toFixed(2) }, { label: "Invoice balance", value: invoice.cancellation ? "0.00" : selling.minus(paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
+      const hasPackageBookings = [...packageRefs.values()].some(Boolean);
+      if (hasPackageBookings) doc.text("This document includes package-billed operational bookings; refer to their package invoices for complete totals.");
+      this.pdf.customerLines(hasPackageBookings ? "EXCLUDED" : m, [{ label: invoice.cancellation ? "Original invoice total" : "Invoice total", value: selling.toFixed(2) }, { label: invoice.cancellation ? "Original received total" : "Invoice paid", value: paid.toFixed(2) }, { label: "Invoice balance", value: invoice.cancellation ? "0.00" : selling.minus(paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
       if (invoice.notes) doc.text(invoice.notes);
     });
   }

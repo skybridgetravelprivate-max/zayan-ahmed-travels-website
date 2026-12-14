@@ -23,6 +23,7 @@ import { assertBookablePackage } from "./package-catalog";
 
 import { bookingTotals } from "./booking-totals";
 import { packageSubmission, postPackageVoucher } from "./package-vouchers";
+import { linkPackageComponent, readPackageComponentLinks } from "./package-component-links";
 
 export const UMRAH_LIFECYCLE = [
   "Draft",
@@ -57,6 +58,14 @@ export class UmrahOpsService {
 
   packageSubmission(user: AuthUser, key: unknown) {
     return packageSubmission(this.prisma, user, key);
+  }
+
+  packageComponentLink(user: AuthUser, id: string, body: unknown) {
+    return linkPackageComponent(this.prisma, this.audit, user, id, body);
+  }
+
+  packageComponentLinks(user: AuthUser, id: string) {
+    return readPackageComponentLinks(this.prisma, user, id);
   }
 
   async save(

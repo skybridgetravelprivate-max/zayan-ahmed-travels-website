@@ -29,6 +29,19 @@ export class UmrahOpsController {
     return this.umrah.dashboards(req.user);
   }
 
+  @Post("package-vouchers/:id/component-links")
+  @RequirePermission("umrah.edit")
+  packageComponentLink(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }) {
+    return this.umrah.packageComponentLink(req.user, id, body);
+  }
+
+  @Get("package-vouchers/:id/component-links")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("umrah.view")
+  packageComponentLinks(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return this.umrah.packageComponentLinks(req.user, id);
+  }
+
   @Post()
   @RequirePermission("umrah.create")
   save(@Body() body: Record<string, unknown>, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") requestKey?: string) {

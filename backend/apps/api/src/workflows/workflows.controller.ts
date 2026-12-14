@@ -227,6 +227,7 @@ export class WorkflowsController {
       if (!ticket) throw new BadRequestException("Ticket not found");
       assertBranch(req.user, ticket.branchId);
       await assertPeopleLinks(tx, req.user, ticket);
+      if (await tx.packageComponentLink.findUnique({ where: { ticketSaleId: id } })) throw new ConflictException("This ticket is billed through a package; review the package instead");
       await assertBaseCurrency(tx, ticket);
       if (typeof body?.reason !== "string" || !body.reason.trim() || body.reason.length > 500) throw new BadRequestException("Refund reason is required (maximum 500 characters)");
       const reason = body.reason.trim();
@@ -313,6 +314,7 @@ export class WorkflowsController {
     if (!original) throw new BadRequestException();
     assertBranch(req.user, original.branchId);
     await assertPeopleLinks(tx, req.user, original);
+    if (await tx.packageComponentLink.findUnique({ where: { ticketSaleId: id } })) throw new ConflictException("This ticket is billed through a package; review the package instead");
     await assertBaseCurrency(tx, original);
     if (["REISSUED", "REFUNDED", "CANCELLED"].includes(original.status)) throw new ConflictException("Ticket cannot be reissued in its current state");
     const fees = [body.airlineChangeFee ?? 0, body.agencyFee ?? 0, body.fareDifference ?? 0];

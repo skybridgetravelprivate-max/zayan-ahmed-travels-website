@@ -9,6 +9,9 @@ import type { AuthUser } from "../auth/auth.types";
 import { bookingDocumentUrl, bookingFieldSection } from "../../../../../src/lib/booking-presentation";
 import { PdfController } from "./documents.controller";
 
+// These document fixtures represent independent, unlinked bookings.
+const unlinkedPackageDb = { $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ packageComponentLink: { findFirst: async () => null } }) };
+
 test("branded PDF retains privacy headers, safe filename and valid output", async () => {
   const headers: Record<string, unknown> = {};
   const stream = new PassThrough();
@@ -51,7 +54,7 @@ test("new booking summaries authorize owners before fetching printable details",
   let draws = 0;
   const pdf = { parseMode: () => "INCLUDED", pipeA4: () => { draws++; } };
   const db = { transportBooking: { findUnique: async () => ({ id: "t", branchId: "b" }) }, visaApplication: { findUnique: async () => ({ id: "v", branchId: "b" }) } };
-  const controller = new PdfController(db as never, pdf as never);
+  const controller = new PdfController({ ...db, ...unlinkedPackageDb } as never, pdf as never);
   await assert.rejects(controller.transportBooking("t", "INCLUDED", {} as never, { user } as never));
   await assert.rejects(controller.visaApplication("v", {} as never, { user } as never));
   assert.equal(draws, 0);
@@ -93,7 +96,7 @@ test("ticket PDF includes versioned flights in both price modes and omits suppli
     const pdf = new DocumentPdfService({} as never);
     const renderer = { parseMode: (value: string) => pdf.parseMode(value), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
     const db = { ticketSale: { findUnique: async () => ({ ticketNumber: "SYN-TICKET", sectors: itinerary, currency: "PKR", fare: "100.25", tax: "0.00", net: "100.25", paidAmount: "0.00", cost: "987654.32" }) } };
-    await new PdfController(db as never, renderer as never).ticketInvoice("ticket", mode, {} as never, { user } as never);
+    await new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never).ticketInvoice("ticket", mode, {} as never, { user } as never);
     assert.ok(output.some(line => line.includes("SYN-FLIGHT | ISB -> DOH")));
     assert.ok(output.includes("2035-01-02 10:00:00 UTC"));
     assert.equal(output.some(line => line.includes("100.25")), mode === "INCLUDED");
@@ -113,7 +116,7 @@ test("ticket quotation PDF exposes only selling quotation and rejects inconsiste
     const pdf = new DocumentPdfService({} as never); let draws = 0;
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => { draws++; return draw(document); } };
     const ticket = { ticketNumber: "SYN-FX", sectors: null, currency: "PKR", foreignPricing: quotation, fare: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), net: new Prisma.Decimal("15227.61"), cost: new Prisma.Decimal("7531.12"), paidAmount: new Prisma.Decimal(0) };
-    const controller = new PdfController({ ticketSale: { findUnique: async () => ticket } } as never, renderer as never);
+    const controller = new PdfController({ ...unlinkedPackageDb, ticketSale: { findUnique: async () => ticket } } as never, renderer as never);
     await controller.ticketInvoice("ticket", mode, {} as never, { user } as never);
     assert.equal(output.includes("USD 200.10"), mode === "INCLUDED");
     assert.equal(output.includes("76.1"), mode === "INCLUDED");
@@ -133,7 +136,7 @@ test("visa financial invoice prints passenger snapshots in both price modes with
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
     const amount = new Prisma.Decimal("123.45");
     const db = { serviceInvoice: { findUnique: async () => ({ kind: "VISA", invoiceNumber: "VSI-SYNTHETIC", date: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, lines: [{ description: "Visa processing", qty: 1, unitPrice: amount, amount, unitCost: new Prisma.Decimal("98765.43"), visaDetails: { applicationNo: "SYN-APPLICATION", fullName: "Synthetic passenger", passportNo: "SYN-PASSPORT", country: "Synthetic country" } }], sellingPrice: amount, tax: new Prisma.Decimal(0), discount: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0) }) } };
-    await new PdfController(db as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    await new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
     assert.ok(output.includes("SYN-PASSPORT"));
     assert.ok(output.includes("SYN-APPLICATION"));
     assert.ok(output.some(value => value.includes("does not issue or verify a visa")));
@@ -154,7 +157,7 @@ test("general foreign invoice PDF exposes only selling quotation in included-pri
     const amount = new Prisma.Decimal("15227.61");
     const pricing = foreignPricing({ buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.10", roe: "76.1" } });
     const db = { serviceInvoice: { findUnique: async () => ({ kind: "GENERAL", foreignPricing: pricing, invoiceNumber: "INV-SYNTHETIC-FX", date: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, lines: [{ description: "Synthetic foreign service", qty: 1, unitPrice: amount, amount }], sellingPrice: amount, tax: new Prisma.Decimal(0), discount: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0) }) } };
-    await new PdfController(db as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    await new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
     assert.equal(output.includes("USD 200.10"), mode === "INCLUDED");
     assert.equal(output.includes("76.1"), mode === "INCLUDED");
     assert.equal(output.some(value => value.includes("15227.61")), mode === "INCLUDED");
@@ -171,7 +174,7 @@ test("grouped transport PDF scopes trips and hides supplier cost in both modes",
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
     const invoice = { id: "group", branchId: "a", invoiceNumber: "TRI-SYNTHETIC", date: new Date("2035-01-01"), notes: "", bookings: [1, 2].map(i => ({ id: "trip" + i, bookingNumber: "TRN-SYNTHETIC-" + i, branchId: "a", customerId: "customer", tripDate: new Date("2035-01-02T23:59:00Z"), pickup: "Airport", dropoff: "Hotel", paxCount: 2, flightItinerary: { version: 1, flights: [{ flightNumber: "SYN42", from: "ISB", to: "JED", departureAt: "2035-01-02T05:00:00Z", arrivalAt: "2035-01-02T09:00:00Z" }] }, vehicleType: "Synthetic vehicle", sellingPrice: new Prisma.Decimal("123.45"), paid: new Prisma.Decimal(0), cost: new Prisma.Decimal("987654.32") })) };
     const db = { transportInvoice: { findUnique: async () => invoice }, customer: { findUnique: async () => ({ branchId: "a", leadId: null }), findMany: async () => [{ id: "customer", fullName: "Synthetic customer" }] } };
-    await new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["a"] } } as never);
+    await new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["a"] } } as never);
     assert.ok(output.includes("TRN-SYNTHETIC-1") && output.includes("TRN-SYNTHETIC-2"));
     assert.ok(output.includes("PKR") && output.includes("2035-01-02 23:59"));
     assert.ok(output.includes("Airport -> Hotel"));
@@ -179,7 +182,7 @@ test("grouped transport PDF scopes trips and hides supplier cost in both modes",
     assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
     assert.equal(output.includes("Invoice total: 246.90"), mode === "INCLUDED");
     assert.ok(output.every(value => !value.includes("987654.32")));
-    await assert.rejects(new PdfController(db as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["foreign"] } } as never));
+    await assert.rejects(new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never).transportInvoice("group", mode, {} as never, { user: { isSuperAdmin: false, permissions: ["transport.view"], branchIds: ["foreign"] } } as never));
   }
 });
 
@@ -192,7 +195,7 @@ test("hotel customer PDFs retain stay details in both modes without exposing buy
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
     const booking = { id: "synthetic", bookingNumber: "HTL-SYN", customer: { fullName: "Synthetic guest" }, hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), sellingPrice: amount, discount: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0), balance: amount,
       staySegments: [{ hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), mealPlan: "Breakfast", roomView: "City", adultsPerRoom: 1, childrenPerRoom: 1, cancellationDeadline: new Date("2044-02-19T14:30:00.000Z"), rooms: [{ status: "ALLOCATED", pax: [{ passenger: { fullName: "Synthetic room guest A", customerId: "PRIVATE-OWNER-A", passportNumber: "PRIVATE-PASSPORT-A" } }, { passenger: { fullName: "Synthetic room guest B", customerId: "PRIVATE-OWNER-B", passportNumber: "PRIVATE-PASSPORT-B" } }], supplierCost: "987654.32" }] }] };
-    await new PdfController({ hotelBooking: { findUnique: async () => booking } } as never, renderer as never).hotelReservation("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    await new PdfController({ ...unlinkedPackageDb, hotelBooking: { findUnique: async () => booking } } as never, renderer as never).hotelReservation("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
     assert.ok(output.includes("Breakfast") && output.includes("City") && output.includes("1 adults / 1 children"));
     assert.ok(output.includes("2044-02-19T14:30:00.000Z"));
     assert.ok(output.includes("Number to be confirmed | ALLOCATED | Guests: Synthetic room guest A, Synthetic room guest B"));
@@ -237,7 +240,7 @@ test("receipt batch PDF prints reconciled allocations and requires global financ
     const fingerprint = createHash("sha256").update(JSON.stringify(receiptBatchInput({ customerId: "customer", branchId: "branch", amount: "0.30", method: "CASH", allocations: [{ source: "serviceInvoiceId", sourceId: "invoice", amount: "0.30" }] }))).digest("hex");
     const batch = { id: reference, batchNumber: "RB-SYN", customerId: "customer", branchId: "branch", amount: new Prisma.Decimal("0.30"), method: "CASH", createdAt: new Date("2035-01-02"), customer: { fullName: "Synthetic customer" }, branch: { name: "Synthetic branch" }, notes: "", receipts: [receipt], fingerprint, createdById: "actor" };
     const db = { receiptBatch: { findUnique: async () => { reads++; return batch; } }, auditLog: { findUnique: async () => ({ action: "CREATE_RECEIPT_BATCH", entity: "ReceiptBatch", userId: "actor", after: { fingerprint } }), findFirst: async () => null }, $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db) };
-    const controller = new PdfController(db as never, renderer as never);
+    const controller = new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never);
     await assert.rejects(controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: false, permissions: ["account.view", "document.view"] } } as never), { status: 403 });
     assert.equal(reads, 0);
     await controller.receiptBatch(reference, mode, {} as never, { user: { isSuperAdmin: true } } as never);
@@ -257,7 +260,7 @@ test("seat record PDF labels manual allocation and enforces view and branch scop
   let reads = 0, writes = 0;
   const db = { ticketSeatBooking: { findFirst: async ({ where }: { where: { branchId?: { in: string[] } } }) => { reads++; return where.branchId?.in.includes("a") ? row : null; } } };
   const renderer = { pipeA4: (_res: unknown, _name: string, mode: string, draw: (doc: unknown) => void) => { writes++; assert.equal(mode, "EXCLUDED"); draw(doc); }, writeKV: (_doc: unknown, pairs: string[][]) => output.push(...pairs.flat()) };
-  const controller = new PdfController(db as never, renderer as never);
+  const controller = new PdfController({ ...db, ...unlinkedPackageDb } as never, renderer as never);
   await controller.ticketSeatBooking("seat", {} as never, { user } as never);
   assert.ok(output.includes("Group Seat Record GB-SYN - RELEASED"));
   assert.ok(output.some(text => text.includes("not an issued ticket")));
