@@ -52,5 +52,14 @@ test("PG17 nominal foreign journals preserve currency, opening, receipts, revers
     const reversed = await accounting.reverse(saved[0].id, user.id); assert.ok(reversed.lines.every(line => (line.foreignPricing as { amount: string }).amount === "40.00"));
     const today = new Date().toISOString().slice(0,10);
     const after = await reports.run("foreign-customer-ledger", { ...q, from: today, to: today }); assert.equal(after.rows[0].balance, "60.00"); assert.equal(after.rows.at(-1)?.balance, "100.00");
+    // Reversing a future quotation cannot create a nominal credit before its original debit.
+    const future = await postManualVoucher(db as never, accounting, audit, user, { ...opening, date: "2098-01-01", lines: opening.lines.map(line => ({ ...line, debit: line.debit === "0" ? "0" : "6.00", credit: line.credit === "0" ? "0" : "6.00", foreignPricing: { currency: "SAR", amount: "3", roe: "2", action: "MULTIPLY" } })) }, randomUUID());
+    const futureOffset = await accounting.reverse(future.id, user.id);
+    assert.equal(futureOffset.date.toISOString(), "2098-01-01T00:00:00.000Z");
+    assert.ok(futureOffset.lines.every(line => (line.foreignPricing as { amount: string }).amount === "3.00"));
+    const unchanged = await reports.run("foreign-customer-ledger", { ...q, from: today, to: today });
+    assert.deepEqual(unchanged.rows, after.rows);
+    const futureLedger = await reports.run("foreign-customer-ledger", { ...q, from: "2098-01-01", to: "2098-01-01" });
+    assert.equal(futureLedger.rows.at(-1)?.balance, "100.00");
   } finally { await db.$disconnect(); }
 });

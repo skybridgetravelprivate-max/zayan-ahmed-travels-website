@@ -177,9 +177,9 @@ test("receipt posting propagates transaction failures", async () => {
 
 test("journal reversal claims original once and posts in the same transaction", async () => {
   let claimed = false;
-  const tx = { journalEntry: { findUnique: async () => ({ id: "journal", status: "POSTED", entryNumber: "J1", kind: "MANUAL", lines: [{ accountId: "a", debit: 10, credit: 0 }, { accountId: "b", debit: 0, credit: 10 }] }), updateMany: async () => ({ count: claimed ? 0 : (claimed = true, 1) }), update: async () => ({}) } };
+  const tx = { journalEntry: { findUnique: async () => ({ id: "journal", status: "POSTED", entryNumber: "J1", kind: "MANUAL", date: new Date("2098-01-01T00:00:00.000Z"), lines: [{ accountId: "a", debit: 10, credit: 0 }, { accountId: "b", debit: 0, credit: 10 }] }), updateMany: async () => ({ count: claimed ? 0 : (claimed = true, 1) }), update: async () => ({}) } };
   const service = new AccountingService({ $transaction: async (fn: (db: typeof tx) => unknown) => fn(tx) } as never, {} as never, {} as never);
-  service.postJournal = async (input) => { assert.equal(input.db, tx); assert.equal(input.lines[0].credit, 10); return { id: "reversal" } as never; };
+  service.postJournal = async (input) => { assert.equal(input.db, tx); assert.equal(input.lines[0].credit, 10); assert.equal(input.date.toISOString(), "2098-01-01T00:00:00.000Z"); return { id: "reversal" } as never; };
   await service.reverse("journal", "staff");
   await assert.rejects(service.reverse("journal", "staff"), { status: 400 });
 });

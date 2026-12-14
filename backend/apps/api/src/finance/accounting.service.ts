@@ -171,7 +171,7 @@ export class AccountingService {
     if (claimed.count !== 1) throw new BadRequestException("Journal already reversed");
     const rev = await this.postJournal({
       db: tx,
-      date: new Date(),
+      date: new Date(Math.max(Date.now(), j.date.getTime())),
       memo: `Reversal of ${j.entryNumber}`,
       branchId: j.branchId,
       userId,
