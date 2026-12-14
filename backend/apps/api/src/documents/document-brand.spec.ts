@@ -169,10 +169,12 @@ test("hotel customer PDFs retain stay details in both modes without exposing buy
     const pdf = new DocumentPdfService({} as never);
     const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => { output.push(...pairs.flat()); }, pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => draw(document) };
     const booking = { id: "synthetic", bookingNumber: "HTL-SYN", customer: { fullName: "Synthetic guest" }, hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), sellingPrice: amount, discount: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), net: amount, paid: new Prisma.Decimal(0), balance: amount,
-      staySegments: [{ hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), mealPlan: "Breakfast", roomView: "City", adultsPerRoom: 1, childrenPerRoom: 1, cancellationDeadline: new Date("2044-02-19T14:30:00.000Z"), rooms: [{ status: "VACANT", pax: [], supplierCost: "987654.32" }] }] };
+      staySegments: [{ hotel: { name: "Synthetic hotel" }, checkIn: new Date("2044-02-20"), checkOut: new Date("2044-02-22"), mealPlan: "Breakfast", roomView: "City", adultsPerRoom: 1, childrenPerRoom: 1, cancellationDeadline: new Date("2044-02-19T14:30:00.000Z"), rooms: [{ status: "ALLOCATED", pax: [{ passenger: { fullName: "Synthetic room guest A", customerId: "PRIVATE-OWNER-A", passportNumber: "PRIVATE-PASSPORT-A" } }, { passenger: { fullName: "Synthetic room guest B", customerId: "PRIVATE-OWNER-B", passportNumber: "PRIVATE-PASSPORT-B" } }], supplierCost: "987654.32" }] }] };
     await new PdfController({ hotelBooking: { findUnique: async () => booking } } as never, renderer as never).hotelReservation("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
     assert.ok(output.includes("Breakfast") && output.includes("City") && output.includes("1 adults / 1 children"));
     assert.ok(output.includes("2044-02-19T14:30:00.000Z"));
+    assert.ok(output.includes("Number to be confirmed | ALLOCATED | Guests: Synthetic room guest A, Synthetic room guest B"));
+    for (const secret of ["PRIVATE-OWNER", "PRIVATE-PASSPORT"]) assert.ok(output.every(value => !value.includes(secret)));
     assert.equal(output.some(value => value.includes("123.45")), mode === "INCLUDED");
     assert.ok(output.every(value => !value.includes("987654.32")));
   }
