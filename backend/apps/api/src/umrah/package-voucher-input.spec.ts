@@ -33,7 +33,7 @@ test("package operational link policy rejects separate billing and ownership dri
   for (const kind of ["TICKET", "HOTEL", "TRANSPORT"] as const) {
     const source: Record<string, unknown> = { ...Object.fromEntries(PACKAGE_LINK_TYPES[kind].amounts.map(key => [key, "0.00"])), customerId: "customer", branchId: "branch", supplierId: "supplier", status: "BOOKED", paymentStatus: "UNPAID", currency: "PKR", exchangeRate: "1", foreignPricing: null };
     assert.doesNotThrow(() => assertPackageLinkSource(kind, source, parent, { cost: "0.10", supplierId: "supplier" }));
-    for (const change of [{ customerId: "other" }, { branchId: "other" }, { supplierId: "other" }, { net: "0.01" }, { currency: "SAR" }, { exchangeRate: "2" }, { paymentStatus: "PAID" }, { foreignPricing: {} }, { status: "CANCELLED" }]) assert.throws(() => assertPackageLinkSource(kind, { ...source, ...change }, parent, { cost: "0.10", supplierId: "supplier" }));
+    for (const change of [{ customerId: "other" }, { branchId: "other" }, { supplierId: "other" }, { net: "0.01" }, { currency: "SAR" }, { exchangeRate: "2" }, { paymentStatus: "PAID" }, { foreignPricing: {} }, { invoiceForeignPricing: {} }, { status: "CANCELLED" }]) assert.throws(() => assertPackageLinkSource(kind, { ...source, ...change }, parent, { cost: "0.10", supplierId: "supplier" }));
     assert.doesNotThrow(() => assertPackageLinkSource(kind, { ...source, status: "CANCELLED" }, parent, { cost: "0.10", supplierId: "supplier" }, false));
     for (const amount of PACKAGE_LINK_TYPES[kind].amounts) assert.throws(() => assertPackageLinkSource(kind, { ...source, [amount]: "0.01" }, parent, { cost: "0.10", supplierId: "supplier" }));
   }

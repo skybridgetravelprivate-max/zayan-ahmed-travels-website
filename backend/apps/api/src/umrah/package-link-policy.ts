@@ -19,6 +19,7 @@ export function assertPackageLinkSource(kind: PackageLinkKind, source: Record<st
   if (source.currency !== undefined && source.currency !== "PKR") fail();
   if (source.exchangeRate !== undefined && !money(String(source.exchangeRate)).equals(1)) fail();
   if (source.foreignPricing != null) fail();
+  if (source.invoiceForeignPricing != null) fail();
   if (source.paymentStatus !== undefined && source.paymentStatus !== "UNPAID") fail();
   if (kind === "TRANSPORT" && source.umrahBookingId != null && source.umrahBookingId !== parent.id) fail();
   if (initial && /CANCEL|REFUND|REISSU|VOID|COMPLET|CHECKED_OUT/i.test(String(source.status))) fail();

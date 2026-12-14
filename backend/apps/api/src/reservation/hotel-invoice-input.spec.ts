@@ -5,6 +5,18 @@ import { hotelInvoiceInput } from "./hotel-invoice-input";
 const row = { hotelId: "hotel", supplierId: "supplier", checkIn: "2044-02-28", nights: 2, rooms: 3, occupancy: 2, buyingPerNight: "0.10", sellingPerNight: "0.30" };
 const input = { date: "2044-02-27", customerId: "customer", stays: [row] };
 
+test("quoted hotel rows convert aggregate native nightly rates and distribute exact room cents", () => {
+  const foreignNightlyPricing = { buying: { currency: "SAR", amount: "0.01", roe: "1.5" }, selling: { currency: "USD", amount: "0.02", roe: "1.5" } };
+  const quoted = { ...row, nights: 3, rooms: 2, buyingPerNight: undefined, sellingPerNight: undefined, foreignNightlyPricing };
+  const result = hotelInvoiceInput({ ...input, stays: [quoted, row] });
+  assert.equal(result.stays[0].nightlyPricing!.quotation.buying.baseAmount, "0.09");
+  assert.deepEqual(result.reservation.segments[0].rooms.map(room => room.supplierCost), ["0.05", "0.04"]);
+  assert.deepEqual(result.reservation.segments[0].rooms.map(room => room.sellingPrice), ["0.09", "0.09"]);
+  assert.throws(() => hotelInvoiceInput({ ...input, stays: [{ ...quoted, buyingPerNight: "0.01" }] }));
+  assert.throws(() => hotelInvoiceInput({ ...input, stays: [{ ...quoted, foreignNightlyPricing: { ...foreignNightlyPricing, buying: { ...foreignNightlyPricing.buying, roe: "0" } } }] }));
+  assert.equal("nightlyPricing" in hotelInvoiceInput(input).stays[0], false);
+});
+
 test("hotel invoice guest lists map to exact rooms without changing empty legacy inputs", () => {
   assert.deepEqual(hotelInvoiceInput({ ...input, stays: [{ ...row, roomPassengers: [[], [], []] }] }), hotelInvoiceInput(input));
   const parsed = hotelInvoiceInput({ ...input, stays: [{ ...row, roomPassengers: [["person-b", "person-a"], [], ["person-c"]] }] });

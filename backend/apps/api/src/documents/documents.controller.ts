@@ -1,6 +1,7 @@
 import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
+import { assertHotelInvoiceQuotation } from "../reservation/hotel-invoice-quotation";
 import { packageBillingReference } from "../umrah/package-component-links";
 import { readVisaLineQuotations } from "../finance/visa-line-quotations";
 import { readTransportQuotation } from "../workflows/transport-quotation";
@@ -371,6 +372,7 @@ export class PdfController {
     });
     if (!v) return res.status(404).send("Not found");
     const packageRef = await packageBillingReference(this.prisma, "HOTEL", v.booking.id);
+    await assertHotelInvoiceQuotation(this.prisma, v.booking);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
       doc.fontSize(16).text(`Accommodation Voucher ${v.voucherNo}`);
@@ -405,6 +407,7 @@ export class PdfController {
     });
     if (!b) return res.status(404).send("Not found");
     const packageRef = await packageBillingReference(this.prisma, "HOTEL", b.id);
+    const quotation = await assertHotelInvoiceQuotation(this.prisma, b);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
       doc.fontSize(16).text(`Hotel Reservation ${b.bookingNumber}`);
@@ -430,6 +433,10 @@ export class PdfController {
         ]);
       }
       if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
+      if (!packageRef && m === "INCLUDED") for (const [index, row] of (quotation?.rows || []).entries()) if (row.nightlyPricing) {
+        const original = row.nightlyPricing;
+        doc.text(`Original priced stay ${index + 1}: ${original.nightly.selling.currency} ${original.nightly.selling.amount} per room/night x ${row.nights} nights x ${row.rooms} rooms = ${original.quotation.selling.amount}; ROE ${original.quotation.selling.roe}; PKR ${original.quotation.selling.baseAmount}`);
+      }
       this.pdf.writeKV(doc, this.pdf.customerLines(packageRef ? "EXCLUDED" : m, [
         { label: "Selling", value: b.sellingPrice.toFixed(2) },
         { label: "Discount", value: b.discount.toFixed(2) },

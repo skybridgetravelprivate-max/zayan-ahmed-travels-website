@@ -15,6 +15,7 @@ import { submissionId } from "../common/submission-id";
 import { hotelInvoiceInput } from "./hotel-invoice-input";
 import { stayDetails, type StayDetails } from "./stay-details";
 import { writeInvoiceContext } from "../finance/invoice-context";
+import { assertHotelInvoiceQuotation, readHotelInvoiceQuotation, makeHotelInvoiceQuotation, postHotelQuotationJournals, type HotelInvoiceQuotation } from "./hotel-invoice-quotation";
 
 export type StayRoomInput = {
   id?: string;
@@ -196,7 +197,8 @@ export class ReservationService {
     const booking = await this.get(user, proof.entityId, db);
     await assertPeopleLinks(db, user, booking);
     await assertPeopleLinksInBranch(db, booking, booking.branchId);
-    return { id: booking.id, bookingNumber: booking.bookingNumber, cost: booking.cost, net: booking.net, paid: booking.paid, balance: booking.balance };
+    const quotation = readHotelInvoiceQuotation(booking);
+    return { id: booking.id, bookingNumber: booking.bookingNumber, cost: booking.cost, net: booking.net, paid: booking.paid, balance: booking.balance, ...(quotation ? { invoiceForeignPricing: quotation } : {}) };
   }
 
   async createInvoice(user: AuthUser, raw: unknown, key: unknown, ip?: string) {
@@ -225,14 +227,15 @@ export class ReservationService {
       const hotels = [...new Set(input.stays.map(row => row.hotelId))].sort();
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Hotel" WHERE id IN (${Prisma.join(hotels)}) ORDER BY id FOR SHARE`);
       if (await tx.hotel.count({ where: { id: { in: hotels }, deletedAt: null, status: "ACTIVE" } }) !== hotels.length) throw new NotFoundException("Invoice hotel unavailable");
-      const booking = await this.save(user, { ...input.reservation, branchId }, ip, tx, undefined, new Date(input.date + "T00:00:00.000Z"), bookingId);
+      const booking = await this.save(user, { ...input.reservation, branchId }, ip, tx, undefined, new Date(input.date + "T00:00:00.000Z"), bookingId, makeHotelInvoiceQuotation(input, branchId));
       await writeInvoiceContext(tx, user, "HOTEL", booking.id, branchId, input.context);
       await this.audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_HOTEL_INVOICE", entity: "hotelInvoice", entityId: booking.id, after: { fingerprint, date: input.date, stays: input.stays }, ipAddress: ip });
       return this.invoiceSubmission(user, key, tx);
     }, { maxWait: 10000, timeout: 30000 });
   }
 
-  async save(user: AuthUser, input: ReservationInput, ip?: string, transaction?: Prisma.TransactionClient, requestKey?: string, postingDate?: Date, creationId?: string): Promise<Awaited<ReturnType<ReservationService["get"]>>> {
+  async save(user: AuthUser, input: ReservationInput, ip?: string, transaction?: Prisma.TransactionClient, requestKey?: string, postingDate?: Date, creationId?: string, invoiceQuotation?: HotelInvoiceQuotation): Promise<Awaited<ReturnType<ReservationService["get"]>>> {
+    if (invoiceQuotation && (input.id || !creationId)) throw new BadRequestException("Original invoice quotations can only be set during invoice creation");
     if (!input.id && input.paid !== undefined && !money(input.paid).isZero()) {
       const result = await new ReceiptOperations(this.prisma, this.seq, this.audit, this.accounting).initial(user, { ...input }, requestKey, "hotelBookingId", input.paid,
         tx => this.save(user, { ...input, paid: 0, paymentMethod: undefined }, ip, tx));
@@ -360,6 +363,7 @@ export class ReservationService {
         const row = await tx.hotelBooking.create({
           data: {
             id: creationId,
+            ...(invoiceQuotation ? { invoiceForeignPricing: invoiceQuotation as unknown as Prisma.InputJsonValue } : {}),
             bookingNumber,
             kind: input.kind || "RESERVATION",
             type: "DEFINITE",
@@ -387,6 +391,14 @@ export class ReservationService {
           },
         });
         await persistSegments(row.id, tx);
+        if (invoiceQuotation) {
+          const ids = supplierCosts(input.segments, input.supplierId || first.supplierId).map(([id]) => id).filter(Boolean);
+          if (ids.length) {
+            const suppliers = await tx.$queryRaw<{ id: string; status: string; deletedAt: Date | null }[]>(Prisma.sql`SELECT id, status, "deletedAt" FROM "Supplier" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
+            if (suppliers.length !== ids.length || suppliers.some(supplier => supplier.status !== "ACTIVE" || supplier.deletedAt)) throw new BadRequestException("Hotel suppliers must be active and available.");
+          }
+          await postHotelQuotationJournals(tx, this.accounting, user.id, row, invoiceQuotation);
+        } else {
         await this.accounting.postSale({
           userId: user.id,
           module: "reservation",
@@ -415,6 +427,7 @@ export class ReservationService {
             lines: [{ accountId: cogs.id, debit: tot.cost, credit: 0 }, ...costs.map(([supplierId, amount]) => ({ accountId: ap.id, debit: 0, credit: amount, partyType: "supplier", partyId: supplierId || undefined }))],
           });
         }
+        }
         await this.audit.log({ userId: user.id, action: "create", entity: "HotelBooking", entityId: row.id, after: row, ipAddress: ip, db: tx });
         return row.id;
       };
@@ -435,6 +448,7 @@ export class ReservationService {
     const row = await db.hotelBooking.findUnique({ where: { id }, include: this.include() });
     if (!row) throw new NotFoundException();
     assertBranch(user, row.branchId);
+    await assertHotelInvoiceQuotation(db, row);
     return row;
   }
 
@@ -657,6 +671,7 @@ export class ReservationService {
       if (!booking) throw new NotFoundException();
       assertBranch(user, booking.branchId);
       if (booking.cancelledAt) throw new BadRequestException("Already cancelled.");
+      await assertHotelInvoiceQuotation(tx, booking);
       if (booking.staySegments.some(s => s.rooms.some(r => r.checkinAt || ["CHECKED_IN", "CHECKED_OUT"].includes(r.status)))) throw new BadRequestException("Cannot fully cancel a reservation after a stay has started.");
       const journals = await tx.journalEntry.findMany({
         where: { module: "reservation", sourceId: bookingId, status: "POSTED", kind: { in: ["SALE", "COST"] } }, include: { lines: true },

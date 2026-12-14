@@ -1361,6 +1361,7 @@ model HotelInventoryDay {
 }
 
 model HotelBooking {
+  invoiceForeignPricing Json?
   id               String             @id @default(cuid())
   bookingNumber    String             @unique
   type             HotelBookingType   @default(TENTATIVE)
