@@ -24,7 +24,7 @@ test("PG17 consultant activity joins six voucher families once, preserves snapsh
     const ticketVoucher = await db.entryVoucher.create({ data: { id: randomUUID(), voucherNumber: randomUUID(), kind: "TICKET", date, branchId: branch.id, createdById: user.id, fingerprint: "synthetic" } });
     const tickets = await Promise.all([0,1].map(() => db.ticketSale.create({ data: { ticketNumber: randomUUID(), customerId: customer.id, branchId: branch.id, entryVoucherId: ticketVoucher.id } })));
     const transport = await db.transportInvoice.create({ data: { invoiceNumber: randomUUID(), branchId: branch.id, createdById: user.id, fingerprint: "synthetic", date } });
-    const trip = await db.transportBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id, invoiceId: transport.id } });
+    const trip = await db.transportBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id, invoiceId: transport.id, tripDate: date } });
     const hotel = await db.hotel.create({ data: { hotelNumber: randomUUID(), name: "Synthetic consultant hotel", city: "Makkah", country: "Saudi Arabia" } });
     const stay = await db.hotelBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id, hotelId: hotel.id, checkIn: date, checkOut: new Date("2096-01-02T00:00:00Z"), nights: 1 } });
     const pkg = await db.umrahBooking.create({ data: { bookingNumber: randomUUID(), customerId: customer.id, branchId: branch.id } });
