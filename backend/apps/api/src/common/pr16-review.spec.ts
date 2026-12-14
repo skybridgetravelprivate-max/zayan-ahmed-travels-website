@@ -119,8 +119,8 @@ test("priced reservation split cannot duplicate posted accounting", async () => 
 
 test("cancellation posts balanced party-preserving offsets and audit through the real accounting helper; failures roll back", async () => {
   for (const fail of [false, true]) {
-    let committed = { cancelled: false, journals: [] as { lines: { create: { debit: number; credit: number; partyId?: string }[] } }[], audits: 0 };
-    const originals = [100, 50].map((n, i) => ({ entryNumber: "J" + i, branchId: "a", lines: [{ accountId: "debit", debit: n, credit: 0, partyType: "customer", partyId: "c" }, { accountId: "credit", debit: 0, credit: n, partyType: "supplier", partyId: "s" }] }));
+    let committed = { cancelled: false, journals: [] as { date: Date; lines: { create: { debit: number; credit: number; partyId?: string; foreignPricing?: unknown }[] } }[], audits: 0 };
+    const originals = [100, 50].map((n, i) => ({ entryNumber: "J" + i, branchId: "a", date: new Date("2098-01-01T00:00:00.000Z"), lines: [{ accountId: "debit", debit: n, credit: 0, partyType: "customer", partyId: "c", foreignPricing: { version: 1, currency: "USD", amount: String(n / 2) + ".00", roe: "2", action: "MULTIPLY", baseAmount: String(n) + ".00" } }, { accountId: "credit", debit: 0, credit: n, partyType: "supplier", partyId: "s", foreignPricing: { version: 1, currency: "USD", amount: String(n / 2) + ".00", roe: "2", action: "MULTIPLY", baseAmount: String(n) + ".00" } }] }));
     const prisma = { $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const draft = structuredClone(committed); let locked = false;
       const tx = { $queryRaw: async (sql: TemplateStringsArray | { values: string[] }) => { if (!Array.isArray(sql)) return (sql as { values: string[] }).values.map(id => ({ id, isPosting: true, status: "ACTIVE", deletedAt: null })); assert.match((sql as TemplateStringsArray).join("?"), /HotelBooking.*FOR UPDATE/); locked = true; },
@@ -134,7 +134,7 @@ test("cancellation posts balanced party-preserving offsets and audit through the
     const accounting = new AccountingService(prisma as never, new SequenceService(prisma as never), actualAudit);
     const svc = new ReservationService(prisma as never, {} as never, actualAudit, accounting);
     if (fail) { await assert.rejects(svc.cancel(user, "r", "test"), /injected/); assert.deepEqual(committed, { cancelled: false, journals: [], audits: 0 }); }
-    else { await svc.cancel(user, "r", "test"); assert.equal(committed.audits, 3); assert.equal(committed.cancelled, true); committed.journals.forEach((journal, i) => journal.lines.create.forEach((line, j) => { assert.equal(String(line.debit), originals[i].lines[j].credit.toFixed(2)); assert.equal(String(line.credit), originals[i].lines[j].debit.toFixed(2)); assert.equal(line.partyId, originals[i].lines[j].partyId); })); }
+    else { await svc.cancel(user, "r", "test"); assert.equal(committed.audits, 3); assert.equal(committed.cancelled, true); committed.journals.forEach((journal, i) => journal.lines.create.forEach((line, j) => { assert.equal(String(line.debit), originals[i].lines[j].credit.toFixed(2)); assert.equal(String(line.credit), originals[i].lines[j].debit.toFixed(2)); assert.equal(line.partyId, originals[i].lines[j].partyId); assert.deepEqual(line.foreignPricing, originals[i].lines[j].foreignPricing); assert.equal(journal.date.toISOString(), originals[i].date.toISOString()); })); }
   }
 });
 

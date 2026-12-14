@@ -661,15 +661,16 @@ export class ReservationService {
       const journals = await tx.journalEntry.findMany({
         where: { module: "reservation", sourceId: bookingId, status: "POSTED", kind: { in: ["SALE", "COST"] } }, include: { lines: true },
       });
+      const cancelledAt = new Date();
       for (const journal of journals) {
         // Both entries remain posted so the original and offset reconcile to zero.
         await this.accounting.postJournal({
-          db: tx, userId: user.id, date: new Date(), memo: `Cancellation of ${journal.entryNumber}`,
+          db: tx, userId: user.id, date: new Date(Math.max(cancelledAt.getTime(), journal.date.getTime())), memo: `Cancellation of ${journal.entryNumber}`,
           kind: "CANCELLATION", module: "reservation", sourceId: bookingId, branchId: journal.branchId,
-          lines: journal.lines.map(line => ({ accountId: line.accountId, debit: line.credit, credit: line.debit, partyType: line.partyType || undefined, partyId: line.partyId || undefined })),
+          lines: journal.lines.map(line => ({ accountId: line.accountId, debit: line.credit, credit: line.debit, partyType: line.partyType || undefined, partyId: line.partyId || undefined, ...(line.foreignPricing ? { foreignPricing: line.foreignPricing as Prisma.InputJsonValue } : {}) })),
         });
       }
-      const row = await tx.hotelBooking.update({ where: { id: bookingId }, data: { cancelledAt: new Date(), cancelReason: reason.trim(), status: "CANCELLED", balance: money(booking.paid).negated() } });
+      const row = await tx.hotelBooking.update({ where: { id: bookingId }, data: { cancelledAt, cancelReason: reason.trim(), status: "CANCELLED", balance: money(booking.paid).negated() } });
       await this.audit.log({ userId: user.id, action: "cancel", entity: "HotelBooking", entityId: bookingId, before: booking, after: row, ipAddress: ip, db: tx });
       return row;
     });
