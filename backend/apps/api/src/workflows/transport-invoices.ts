@@ -12,7 +12,8 @@ import { submissionId } from "../common/submission-id";
 import { money } from "../finance/money";
 import { invoiceContextInput, writeInvoiceContext } from "../finance/invoice-context";
 import { flightLegsInput } from "./flight-legs";
-import { readTransportCancellation } from "./transport-cancellation-proof";
+import { readTransportCancellation, validateTransportOriginals } from "./transport-cancellation-proof";
+import { foreignPricing } from "../../../../packages/config/foreign-pricing.cjs";
 
 function object(raw: unknown, allowed: string[]) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => !allowed.includes(k))) throw new BadRequestException("Invalid transport invoice fields");
@@ -37,16 +38,22 @@ export function transportInvoiceInput(raw: unknown) {
   const date = day(input.date), branchId = reference(input.branchId), notes = text(input.notes, false, 2000);
   if (!Array.isArray(input.trips) || !input.trips.length || input.trips.length > 25) throw new BadRequestException("Use 1–25 transport rows");
   const trips = input.trips.map(raw => {
-    const row = object(raw, ["customerId", "supplierId", "vehicleId", "driverId", "pickup", "dropoff", "route", "tripDate", "tripTime", "paxCount", "cost", "sellingPrice", "flights"]);
+    const row = object(raw, ["customerId", "supplierId", "vehicleId", "driverId", "pickup", "dropoff", "route", "tripDate", "tripTime", "paxCount", "cost", "sellingPrice", "flights", "foreignPricing"]);
     const flights = flightLegsInput(row.flights);
     if (!["string", "number"].includes(typeof row.cost) || !["string", "number"].includes(typeof row.sellingPrice)) throw new BadRequestException("Enter both final buying and selling amounts for each trip");
     const cost = money(row.cost), sellingPrice = money(row.sellingPrice);
+    let quotation: ReturnType<typeof foreignPricing> | undefined;
+    if (row.foreignPricing !== undefined) {
+      try { quotation = foreignPricing(row.foreignPricing); }
+      catch (failure) { throw new BadRequestException(failure instanceof Error ? failure.message : "Invalid transport quotation"); }
+      if (!cost.equals(quotation.buying.baseAmount) || !sellingPrice.equals(quotation.selling.baseAmount)) throw new BadRequestException("Trip PKR prices must match the reviewed quotation");
+    }
     const customerId = reference(row.customerId, true)!, supplierId = reference(row.supplierId, cost.greaterThan(0));
     const vehicleId = reference(row.vehicleId), driverId = reference(row.driverId);
     const tripDay = day(row.tripDate), tripTime = text(row.tripTime, true);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(tripTime)) throw new BadRequestException("Use a valid UTC trip time");
     if (typeof row.paxCount !== "number" || !Number.isSafeInteger(row.paxCount) || row.paxCount < 1 || row.paxCount > 2147483647) throw new BadRequestException("Use a positive whole passenger count");
-    return { customerId, supplierId, vehicleId, driverId, pickup: text(row.pickup, true), dropoff: text(row.dropoff, true), route: text(row.route), tripDate: `${tripDay}T${tripTime}:00.000Z`, tripTime, paxCount: row.paxCount, cost: cost.toFixed(2), sellingPrice: sellingPrice.toFixed(2), ...(flights.length ? { flightItinerary: { version: 1, flights } } : {}) };
+    return { customerId, supplierId, vehicleId, driverId, pickup: text(row.pickup, true), dropoff: text(row.dropoff, true), route: text(row.route), tripDate: `${tripDay}T${tripTime}:00.000Z`, tripTime, paxCount: row.paxCount, cost: cost.toFixed(2), sellingPrice: sellingPrice.toFixed(2), ...(quotation ? { foreignPricing: quotation } : {}), ...(flights.length ? { flightItinerary: { version: 1, flights } } : {}) };
   });
   return { date, branchId, notes, trips, context: invoiceContextInput(input.context) };
 }
@@ -105,8 +112,8 @@ export async function postTransportInvoice(db: PrismaService, seq: SequenceServi
       }
       const booking = await tx.transportBooking.create({ data: { ...row, vehicleType, driverName, driverContact, id: `${id}_${String(index).padStart(2, "0")}`, invoiceId: id, bookingNumber: await seq.next("tr-bk", "TRN", tx), branchId, tripDate: new Date(row.tripDate), net: money(row.sellingPrice).minus(row.cost), status: "Reserved" } });
       await tx.transportVoucher.create({ data: { bookingId: booking.id, voucherNo: await seq.next("tr-v", "VCH", tx) } });
-      await accounting.postSale({ db: tx, userId: user.id, module: "transport", sourceId: booking.id, amount: row.sellingPrice, customerId: row.customerId, branchId, date: new Date(input.date), memo: `Transport ${booking.bookingNumber}` });
-      await accounting.postCost({ db: tx, userId: user.id, module: "transport", sourceId: booking.id, amount: row.cost, supplierId: row.supplierId, branchId, date: new Date(input.date), memo: `Transport cost ${booking.bookingNumber}` });
+      await accounting.postSale({ db: tx, userId: user.id, module: "transport", sourceId: booking.id, amount: row.sellingPrice, ...(row.foreignPricing ? { quotation: row.foreignPricing.selling } : {}), customerId: row.customerId, branchId, date: new Date(input.date), memo: `Transport ${booking.bookingNumber}` });
+      await accounting.postCost({ db: tx, userId: user.id, module: "transport", sourceId: booking.id, amount: row.cost, ...(row.foreignPricing ? { quotation: row.foreignPricing.buying } : {}), supplierId: row.supplierId, branchId, date: new Date(input.date), memo: `Transport cost ${booking.bookingNumber}` });
     }
     await audit.log({ db: tx, id, userId: user.id, entity: "transportInvoice", entityId: id, action: "SUBMIT_TRANSPORT_INVOICE", after: { fingerprint } });
     return tx.transportInvoice.findUniqueOrThrow({ where: { id }, select: projection });
@@ -117,9 +124,7 @@ export async function transportInvoiceSubmission(db: PrismaService, user: AuthUs
   const id = transportInvoiceId(user.id, key), invoice = await db.transportInvoice.findUnique({ where: { id } });
   if (!invoice || invoice.createdById !== user.id) throw new NotFoundException("Transport invoice is not confirmed");
   assertBranch(user, invoice.branchId);
-  const result = await db.transportInvoice.findUniqueOrThrow({ where: { id }, select: projection });
-  for (const row of result.bookings) await assertPeopleLinksInBranch(db, row, invoice.branchId);
-  return result;
+  return transportInvoiceDetails(db, user, id);
 }
 
 async function transportInvoiceDetailsInside(db: PrismaService, user: AuthUser, id: string) {
@@ -128,6 +133,10 @@ async function transportInvoiceDetailsInside(db: PrismaService, user: AuthUser, 
   assertBranch(user, invoice.branchId);
   for (const row of invoice.bookings) await assertPeopleLinksInBranch(db, row, invoice.branchId);
   const cancellation = invoice.cancellationRecord || invoice.bookings.some(row => row.status?.toUpperCase() === "CANCELLED") ? await readTransportCancellation(db, invoice) : null;
+  if (!cancellation && invoice.bookings.some(row => row.foreignPricing != null)) {
+    const originals = await db.journalEntry.findMany({ where: { module: "transport", sourceId: { in: invoice.bookings.map(row => row.id) }, kind: { in: ["SALE", "COST"] } }, include: { lines: { include: { account: true } } }, take: 51 });
+    validateTransportOriginals(invoice, originals);
+  }
   const { fingerprint, cancellationRecord, ...result } = invoice;
   void fingerprint;
   void cancellationRecord;

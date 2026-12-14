@@ -68,6 +68,7 @@ export async function refundTransportInvoice(db: PrismaService, accounting: Acco
       return transportInvoiceDetails(tx as PrismaService,user,invoiceId);
     }
     if (await readTransportCancellation(tx,invoice)) throw new ConflictException("Transport invoice is already cancelled");
+    if (bookings.some(row => row.foreignPricing != null)) throw new BadRequestException("Quoted transport refunds require a separately reviewed currency settlement");
     await tx.$queryRaw`SELECT id FROM "Branch" WHERE id=${parent.branchId} FOR SHARE`;
     const branch = await tx.branch.findUnique({ where: { id: parent.branchId }, select: { status: true } });
     if (branch?.status !== "ACTIVE" || owners.length !== customers.length || owners.some(row => row.deletedAt)) throw new NotFoundException("Refund customer or branch is unavailable");
