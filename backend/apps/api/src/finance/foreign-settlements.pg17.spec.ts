@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { PrismaClient, Prisma } from "@prisma/client";
+import { postPackageVoucher } from "../umrah/package-vouchers";
+import { postServiceVoucher } from "./service-vouchers";
+import { postTransportInvoice } from "../workflows/transport-invoices";
+import { postTicketVoucher } from "../workflows/ticket-vouchers";
 import { ForeignSettlements } from "./foreign-settlements";
 import { foreignReceiptProjection } from "./foreign-settlement-proof";
 import { ReservationService } from "../reservation/reservation.service";
@@ -16,7 +20,7 @@ test("PG17 foreign settlement groups original invoice lines, preserves native le
  const url=new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!); assert.equal(url.hostname,"127.0.0.1"); assert.match(url.pathname,/^\/zat_synthetic_[a-z0-9_]+$/);
  const db=new PrismaClient({datasourceUrl:url.toString()});
  try {
-  for(const [code,type] of [["1100","ASSET"],["1200","ASSET"],["1300","ASSET"],["2100","LIABILITY"],["4300","REVENUE"],["5100","EXPENSE"],["4998","REVENUE"],["5998","EXPENSE"]] as const) await db.chartOfAccount.upsert({where:{code},update:{},create:{code,type,name:"Synthetic settlement ledger"}});
+  for(const [code,type] of [["1100","ASSET"],["1200","ASSET"],["1300","ASSET"],["2100","LIABILITY"],["4300","REVENUE"],["4100","REVENUE"],["4200","REVENUE"],["4400","REVENUE"],["4500","REVENUE"],["4600","REVENUE"],["5100","EXPENSE"],["4998","REVENUE"],["5998","EXPENSE"]] as const) await db.chartOfAccount.upsert({where:{code},update:{},create:{code,type,name:"Synthetic settlement ledger"}});
   const tag=randomUUID(),branch=await db.branch.create({data:{code:tag,name:"Synthetic settlement branch"}}),staff=await db.user.create({data:{username:tag,email:tag+"@example.invalid",fullName:"Synthetic settlement operator",passwordHash:"invalid"}}),customer=await db.customer.create({data:{customerNumber:tag,fullName:"Synthetic settlement customer",branchId:branch.id}}),supplier=await db.supplier.create({data:{name:"Synthetic settlement supplier"}}),hotel=await db.hotel.create({data:{hotelNumber:tag,name:"Synthetic settlement hotel",city:"Makkah",country:"Saudi Arabia"}});
   const actor={id:staff.id,isSuperAdmin:true,defaultBranchId:branch.id} as AuthUser;
   const seq=new SequenceService(db as never),audit=new AuditService(db as never),accounting=new AccountingService(db as never,seq,audit),hotels=new ReservationService(db as never,seq,audit,accounting),settlements=new ForeignSettlements(db as never,seq,audit,accounting),reports=new ReportsService(db as never,accounting);
@@ -50,5 +54,22 @@ test("PG17 foreign settlement groups original invoice lines, preserves native le
   const badAudit={log:async()=>{throw new Error("Synthetic audit failure");}};
   const beforeFailure=await counts(); await assert.rejects(new ForeignSettlements(db as never,seq,badAudit as never,accounting).post(actor,other,randomUUID())); assert.deepEqual(await counts(),beforeFailure);
   const lossResult=await settlements.post(actor,other,randomUUID()); assert.equal(lossResult.lossPKR,"7500.00"); assert.equal(lossResult.allocations.length,1); assert.equal((await db.hotelBooking.findUniqueOrThrow({where:{id:next.id}})).balance.toFixed(2),"0.00");
+
+  // Identical original quotes must retain multiplicity: 100 package units, one receipt.
+  const unitQuote={buying:{currency:"SAR",amount:"0.01",roe:"1.5"},selling:{currency:"USD",amount:"0.01",roe:"1.5"}};
+  const pack=await postPackageVoucher(db as never,seq,audit,accounting,actor,{date:"2062-01-01",customerId:customer.id,components:[{kind:"HOTEL",description:"Synthetic package units",qty:100,buying:"0.02",selling:"0.02",supplierId:supplier.id,foreignPricing:unitQuote}]},randomUUID());
+  const units=(await settlements.candidates(query,actor)).rows; assert.equal(units.length,100);
+  const packageResult=await settlements.post(actor,{...body,roe:"1.5",fxAccountId:loss.id,lines:units.map(row=>({lineId:row.lineId,reviewToken:row.reviewToken}))},randomUUID());
+  assert.equal(packageResult.allocations.length,1); assert.equal(packageResult.bookedPKR,"2.00"); assert.equal(packageResult.receivedPKR,"1.50"); assert.equal(packageResult.lossPKR,"0.50");
+  assert.equal((await db.umrahBooking.findUniqueOrThrow({where:{id:pack.id}})).paid.toFixed(2),"2.00");
+  const quote={buying:{currency:"SAR",amount:"10",roe:"75"},selling:{currency:"USD",amount:"50",roe:"100"}};
+  const common={date:"2062-01-01",customerId:customer.id,supplierId:supplier.id};
+  await postServiceVoucher(db as never,seq,accounting,audit,actor,{...common,foreignPricing:quote,lines:[{description:"Synthetic general",qty:1,cost:"750",unitPrice:"5000"}]},randomUUID(),"GENERAL");
+  await postServiceVoucher(db as never,seq,accounting,audit,actor,{...common,lines:[{description:"Synthetic visa",qty:1,cost:"750",unitPrice:"5000",foreignPricing:quote,visaDetails:{fullName:"Synthetic visa customer",passportNo:"SYNSETTLE",country:"Synthetic"}}]},randomUUID(),"VISA");
+  await postTransportInvoice(db as never,seq,accounting,audit,actor,{date:common.date,trips:[{customerId:customer.id,supplierId:supplier.id,pickup:"Synthetic airport",dropoff:"Synthetic hotel",tripDate:"2062-02-01",tripTime:"10:00",paxCount:1,cost:"750",sellingPrice:"5000",foreignPricing:quote}]},randomUUID());
+  await postTicketVoucher(db as never,seq,accounting,audit,actor,{date:common.date,branchId:branch.id,tickets:[{ticketNumber:randomUUID(),customerId:customer.id,supplierId:supplier.id,net:"5000",cost:"750",foreignPricing:quote}]},randomUUID());
+  const families=(await settlements.candidates(query,actor)).rows; assert.equal(families.length,4); assert.equal(new Set(families.map(row=>row.invoiceKey)).size,4);
+  const familyResult=await settlements.post(actor,{...body,roe:"110",lines:families.map(row=>({lineId:row.lineId,reviewToken:row.reviewToken}))},randomUUID());
+  assert.equal(familyResult.allocations.length,4); assert.equal(familyResult.bookedPKR,"20000.00"); assert.equal(familyResult.receivedPKR,"22000.00"); assert.equal(familyResult.gainPKR,"2000.00");
  } finally {await db.$disconnect();}
 });

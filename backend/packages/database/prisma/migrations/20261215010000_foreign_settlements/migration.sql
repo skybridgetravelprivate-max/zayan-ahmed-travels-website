@@ -142,7 +142,7 @@ CREATE TRIGGER validate_foreign_settlement_allocation BEFORE INSERT ON "ForeignS
 CREATE FUNCTION validate_foreign_settlement_totals() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 DECLARE settlement_id text; h public."ForeignSettlement"%ROWTYPE; totals record; j public."JournalEntry"%ROWTYPE; count_lines integer; receipt_group record;
 BEGIN
- settlement_id:=CASE WHEN TG_TABLE_NAME='ForeignSettlement' THEN NEW.id ELSE NEW."settlementId" END;
+ settlement_id:=CASE WHEN TG_TABLE_NAME='ForeignSettlement' THEN to_jsonb(NEW)->>'id' ELSE to_jsonb(NEW)->>'settlementId' END;
  SELECT * INTO h FROM public."ForeignSettlement" WHERE id=settlement_id;
  SELECT count(*) AS quantity,sum("nativeAmount") AS native,sum("bookedPKR") AS booked,sum("receivedPKR") AS received INTO totals FROM public."ForeignSettlementAllocation" WHERE "settlementId"=settlement_id;
  IF totals.quantity NOT BETWEEN 1 AND 100 OR totals.native IS DISTINCT FROM h."nativeAmount" OR totals.booked IS DISTINCT FROM h."bookedPKR" OR totals.received IS DISTINCT FROM h."receivedPKR" THEN RAISE EXCEPTION 'Foreign settlement totals do not reconcile'; END IF;
