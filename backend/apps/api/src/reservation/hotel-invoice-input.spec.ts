@@ -4,6 +4,14 @@ import { hotelInvoiceInput } from "./hotel-invoice-input";
 
 const row = { hotelId: "hotel", supplierId: "supplier", checkIn: "2044-02-28", nights: 2, rooms: 3, occupancy: 2, buyingPerNight: "0.10", sellingPerNight: "0.30" };
 const input = { date: "2044-02-27", customerId: "customer", stays: [row] };
+
+test("hotel invoice guest lists map to exact rooms without changing empty legacy inputs", () => {
+  assert.deepEqual(hotelInvoiceInput({ ...input, stays: [{ ...row, roomPassengers: [[], [], []] }] }), hotelInvoiceInput(input));
+  const parsed = hotelInvoiceInput({ ...input, stays: [{ ...row, roomPassengers: [["person-b", "person-a"], [], ["person-c"]] }] });
+  assert.deepEqual(parsed.reservation.segments[0].rooms.map(room => room.passengerIds || []), [["person-a", "person-b"], [], ["person-c"]]);
+  assert.equal(parsed.reservation.segments[0].rooms[0].sellingPrice, "0.60");
+  for (const roomPassengers of [null, [], [[], []], [["person", "person"], [], []], [["person"], ["person"], []], [["a", "b", "c"], [], []], [["bad/id"], [], []]]) assert.throws(() => hotelInvoiceInput({ ...input, stays: [{ ...row, roomPassengers }] }));
+});
 test("hotel nightly rates convert exactly to whole-stay room amounts across leap day", () => {
   const result = hotelInvoiceInput(input);
   assert.equal(result.stays[0].checkOut, "2044-03-01");

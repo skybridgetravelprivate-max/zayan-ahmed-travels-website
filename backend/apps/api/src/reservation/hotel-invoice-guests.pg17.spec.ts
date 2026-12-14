@@ -1,0 +1,52 @@
+import "reflect-metadata";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { ReservationService } from "./reservation.service";
+import { SequenceService } from "../common/sequence.service";
+import { AuditService } from "../common/audit.service";
+import { AccountingService } from "../finance/accounting.service";
+import type { AuthUser } from "../auth/auth.types";
+
+test("PG17 hotel guest attribution spans same-branch customer accounts with one debtor and atomic retry", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
+  const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
+  assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
+  const db = new PrismaClient({ datasourceUrl: url.toString() });
+  try {
+    for (const [code, type] of [["1300", "ASSET"], ["2100", "LIABILITY"], ["4300", "REVENUE"], ["5100", "EXPENSE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, name: "Synthetic guest invoice account", type } });
+    const tag = randomUUID();
+    const branch = await db.branch.create({ data: { code: tag, name: "Synthetic guest branch" } });
+    const foreign = await db.branch.create({ data: { code: randomUUID(), name: "Synthetic foreign guest branch" } });
+    const user = await db.user.create({ data: { username: tag, email: tag + "@example.invalid", fullName: "Synthetic guest operator", passwordHash: "invalid" } });
+    const customers = await Promise.all([branch.id, branch.id, foreign.id].map(branchId => db.customer.create({ data: { customerNumber: randomUUID(), fullName: "Synthetic guest owner", branchId } })));
+    const passengers = await Promise.all([0,1,0,2].map(index => db.passenger.create({ data: { fullName: "Synthetic room guest", customerId: customers[index].id } })));
+    const removed = await db.passenger.create({ data: { fullName: "Synthetic archived guest", customerId: customers[0].id, deletedAt: new Date() } });
+    const supplier = await db.supplier.create({ data: { name: "Synthetic guest supplier" } });
+    const hotel = await db.hotel.create({ data: { hotelNumber: tag, name: "Synthetic guest hotel", city: "Makkah", country: "Saudi Arabia" } });
+    const actor = { id: user.id, isSuperAdmin: true, branchIds: [branch.id], defaultBranchId: branch.id } as AuthUser;
+    const seq = new SequenceService(db as never), audit = new AuditService(db as never), accounting = new AccountingService(db as never, seq, audit), svc = new ReservationService(db as never, seq, audit, accounting);
+    const stay = { hotelId: hotel.id, supplierId: supplier.id, checkIn: "2056-01-01", nights: 2, rooms: 2, occupancy: 2, buyingPerNight: "0.10", sellingPerNight: "0.30", roomPassengers: [[passengers[0].id, passengers[1].id], [passengers[2].id]] };
+    const body = { date: "2055-12-31", branchId: branch.id, customerId: customers[0].id, stays: [stay] }, key = randomUUID();
+    const saved = await Promise.all(Array.from({ length: 4 }, () => svc.createInvoice(actor, body, key)));
+    assert.equal(new Set(saved.map(row => row.id)).size, 1);
+    const booking = await svc.get(actor, saved[0].id);
+    assert.equal(booking.customerId, customers[0].id); assert.equal(booking.net.toFixed(2), "1.20"); assert.equal(booking.cost.toFixed(2), "0.40");
+    const rooms = booking.staySegments.flatMap(stay => stay.rooms);
+    assert.ok(rooms.every(room => room.status === "ALLOCATED"));
+    assert.deepEqual(new Set(rooms.flatMap(room => room.pax.map(pax => pax.passengerId))), new Set(passengers.slice(0,3).map(row => row.id)));
+    const entries = await db.journalEntry.findMany({ where: { module: "reservation", sourceId: booking.id }, include: { lines: true } });
+    assert.equal(entries.length, 2);
+    for (const entry of entries) assert.equal(entry.lines.reduce((n, line) => n.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
+    const debtorLines = entries.flatMap(entry => entry.lines).filter(line => line.partyType === "customer");
+    assert.equal(debtorLines.length, 1); assert.equal(debtorLines[0].partyId, customers[0].id); assert.equal(debtorLines[0].debit.toFixed(2), "1.20");
+    const reordered = { ...body, stays: [{ ...stay, roomPassengers: [[passengers[1].id, passengers[0].id], [passengers[2].id]] }] };
+    assert.equal((await svc.createInvoice(actor, reordered, key)).id, booking.id);
+    await assert.rejects(svc.createInvoice(actor, { ...body, stays: [{ ...stay, roomPassengers: [[passengers[0].id], [passengers[1].id, passengers[2].id]] }] }, key), { status: 409 });
+    const counts = { bookings: await db.hotelBooking.count(), pax: await db.hotelStayRoomPax.count(), journals: await db.journalEntry.count() };
+    for (const passengerId of [passengers[3].id, removed.id, "missing-guest"]) await assert.rejects(svc.createInvoice(actor, { ...body, stays: [{ ...stay, roomPassengers: [[passengerId], []] }] }, randomUUID()), { status: 404 });
+    const broken = new ReservationService(db as never, seq, { log: async (entry: Parameters<AuditService["log"]>[0]) => { if (entry.action === "SUBMIT_HOTEL_INVOICE") throw new Error("Synthetic guest audit failure"); return audit.log(entry); } } as never, accounting);
+    await assert.rejects(broken.createInvoice(actor, body, randomUUID()), /Synthetic guest audit failure/);
+    assert.deepEqual({ bookings: await db.hotelBooking.count(), pax: await db.hotelStayRoomPax.count(), journals: await db.journalEntry.count() }, counts);
+  } finally { await db.$disconnect(); }
+});

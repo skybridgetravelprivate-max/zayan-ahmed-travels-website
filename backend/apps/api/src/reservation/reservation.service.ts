@@ -1,3 +1,4 @@
+import { lockHotelInvoiceGuests } from "./hotel-invoice-guests";
 import { ReceiptOperations } from "../finance/receipt-operations";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -217,6 +218,7 @@ export class ReservationService {
       await tx.$queryRaw`SELECT id FROM "Branch" WHERE id = ${branchId} FOR SHARE`;
       const branch = await tx.branch.findUnique({ where: { id: branchId } });
       if (!branch || branch.status !== "ACTIVE") throw new NotFoundException("Invoice branch unavailable");
+      await lockHotelInvoiceGuests(tx, branchId, input.customerId, input.stays.flatMap(row => row.roomPassengers?.flat() || []));
       await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR SHARE`;
       const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
       if (!customer || customer.deletedAt) throw new NotFoundException("Invoice customer unavailable");
