@@ -2,6 +2,7 @@ import { readForeignPricing } from "../../../../packages/config/foreign-pricing.
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
 import { packageBillingReference } from "../umrah/package-component-links";
+import { readVisaLineQuotations } from "../finance/visa-line-quotations";
 import { customerTicketPricing, readTicketPricing } from "../../../../packages/config/ticket-pricing.cjs";
 import { receiptBatchDetails } from "../finance/receipt-operations";
 import { sumMoney } from "../finance/invoice-lines";
@@ -596,6 +597,7 @@ export class PdfController {
       include: { customer: true, lines: true },
     });
     if (!inv) return res.status(404).send("Not found");
+    const lineQuotations = readVisaLineQuotations(inv);
     const m = this.pdf.parseMode(mode);
     const pricing = readForeignPricing(inv.foreignPricing);
     return this.pdf.pipeA4(res, inv.invoiceNumber, m, (doc) => {
@@ -605,9 +607,12 @@ export class PdfController {
         ["Document no.", inv.invoiceNumber],
         ["Date", inv.date.toDateString()],
         ["Customer", inv.customer?.fullName ?? "-"],
+        ["Ledger currency", "PKR"],
       ]);
       if (pricing && m !== "EXCLUDED") this.pdf.writeKV(doc, [["Selling quotation", `${pricing.selling.currency} ${pricing.selling.amount}`], ["ROE (PKR per unit)", pricing.selling.roe], ["Converted selling (PKR)", pricing.selling.baseAmount]]);
       inv.lines.forEach((l) => {
+        const quote = lineQuotations.get(l.id);
+        if (quote && m === "INCLUDED") this.pdf.writeKV(doc, [["Passenger selling quotation", `${quote.selling.currency} ${quote.selling.amount}`], ["Selling ROE (PKR per unit)", quote.selling.roe]]);
         if (inv.kind === "VISA" && l.visaDetails && typeof l.visaDetails === "object" && !Array.isArray(l.visaDetails)) {
           const details = l.visaDetails as Record<string, unknown>;
           this.pdf.writeKV(doc, Object.entries({ applicationNo: "Linked application", fullName: "Passenger", fatherName: "Father", phone: "Phone", passportNo: "Passport", country: "Country", visaType: "Visa type", visaNumber: "Recorded visa number", travelDate: "Travel date", exitDate: "Exit date" }).flatMap(([key, label]) => typeof details[key] === "string" && details[key] ? [[label, details[key] as string] as [string, string]] : []));

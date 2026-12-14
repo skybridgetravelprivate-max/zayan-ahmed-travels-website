@@ -16,6 +16,7 @@ import { AccountingService } from "./accounting.service";
 import { postBankVoucher, postCashVoucher, postManualVoucher } from "./manual-vouchers";
 import { submissionId } from "../common/submission-id";
 import { postServiceVoucher } from "./service-vouchers";
+import { readVisaLineQuotations } from "./visa-line-quotations";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -85,6 +86,20 @@ export class FinanceController {
   @Header("Cache-Control", "private, no-store")
   @RequirePermission("account.view")
   visaVoucherList(@Query() q: { page?: string }) { return this.invoiceList(q, "VISA"); }
+
+  @Get("visa-vouchers/:id/quotations")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  async visaQuotationReview(@Param("id") id: string) {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new BadRequestException("Select a valid visa invoice");
+    const invoice = await this.prisma.serviceInvoice.findUnique({ where: { id }, include: { lines: { orderBy: { id: "asc" } } } });
+    if (!invoice || invoice.kind !== "VISA") throw new NotFoundException("Visa invoice unavailable");
+    const quotations = readVisaLineQuotations(invoice);
+    return { invoiceNumber: invoice.invoiceNumber, lines: invoice.lines.filter(line => quotations.get(line.id)).map(line => {
+      const details = line.visaDetails && typeof line.visaDetails === "object" && !Array.isArray(line.visaDetails) ? line.visaDetails : {};
+      return { id: line.id, fullName: typeof details.fullName === "string" ? details.fullName : "", qty: line.qty, unitCost: line.unitCost, unitPrice: line.unitPrice, amount: line.amount, foreignPricing: quotations.get(line.id) };
+    }) };
+  }
 
   @Get("service-vouchers/submission/:key")
   @Header("Cache-Control", "private, no-store")

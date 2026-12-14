@@ -69,6 +69,20 @@ test("service voucher uses exact quantity rates and independent supplier costs",
   assert.equal(input.lines[0].cost.div(input.lines[0].qty).toFixed(2), "0.10");
 });
 
+test("visa passengers keep independent quoted prices without aggregate conversion or losing native lines", () => {
+  const quote = { buying: { currency: "SAR", amount: "0.01", roe: "1.5" }, selling: { currency: "USD", amount: "0.01", roe: "2.5" } };
+  const quoted = { description: "Visa processing", qty: 1, cost: "0.02", unitPrice: "0.03", foreignPricing: quote, visaDetails: { fullName: "Synthetic", passportNo: "SYN-A", country: "Synthetic" } };
+  const native = { description: "Native visa processing", qty: 1, cost: "0.10", unitPrice: "0.20", visaDetails: { fullName: "Synthetic native", passportNo: "SYN-C", country: "Synthetic" } };
+  const body = { date: valid.date, customerId: valid.customerId, supplierId: valid.supplierId, lines: [quoted, { ...quoted, visaDetails: { ...quoted.visaDetails, passportNo: "SYN-B" } }, native] };
+  const result = serviceVoucherInput(body, "VISA");
+  assert.equal(result.lines.length, 3); assert.equal(result.cost.toFixed(2), "0.14"); assert.equal(result.net.toFixed(2), "0.26");
+  assert.equal(result.lineQuotes?.filter(Boolean).length, 2); assert.equal(result.lineQuotes?.[2], null);
+  assert.equal(result.foreignPricing, undefined);
+  assert.equal(serviceVoucherInput({ ...body, lines: [native] }, "VISA").lineQuotes, undefined);
+  for (const change of [{ cost: "0.03" }, { unitPrice: "0.04" }, { foreignPricing: null }, { qty: 2 }, { foreignPricing: { ...quote, selling: { ...quote.selling, baseAmount: "0.03" } } }]) assert.throws(() => serviceVoucherInput({ ...body, lines: [{ ...quoted, ...change }] }, "VISA"));
+  assert.throws(() => serviceVoucherInput(body, "GENERAL"));
+});
+
 test("general foreign quotation independently derives buying and selling PKR and rejects tampering", () => {
   const foreignPricing = { buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.1", roe: "76.1" } };
   const body = { ...valid, tax: "0", discount: "0", foreignPricing, lines: [{ description: "Synthetic foreign general invoice", qty: 1, unitPrice: "15227.61", cost: "7531.12" }] };

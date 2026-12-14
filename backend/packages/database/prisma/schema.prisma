@@ -2175,6 +2175,7 @@ model ServiceInvoice {
 }
 
 model ServiceInvoiceLine {
+  foreignPricing Json?
   passengerId String?
   passenger Passenger? @relation(fields: [passengerId], references: [id], onDelete: Restrict)
   visaApplicationId String?
