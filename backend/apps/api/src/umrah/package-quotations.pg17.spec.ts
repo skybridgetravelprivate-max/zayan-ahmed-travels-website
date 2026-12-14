@@ -37,7 +37,8 @@ test("PG17 quoted package units retain rounding, nominal suppliers, atomic retry
     assert.equal((await reports.run("foreign-supplier-ledger", { ...q, currency: "SAR", partyId: suppliers[0].id })).rows.at(-1)?.balance, "-0.02");
     assert.equal((await reports.run("supplier-ledger", { ...q, partyId: suppliers[1].id })).rows.at(-1)?.balance, "-0.30");
     await assert.rejects(postPackageVoucher(db as never, seq, audit, accounting, actor, { ...body, components: [{ ...quoted, foreignPricing: { ...quote, buying: { ...quote.buying, roe: "1.50000001" } } }, body.components[1]] }, key), { status: 409 });
-    await assert.rejects(packageSubmission(db as never, { ...actor, isSuperAdmin: false, permissions: ["umrah.create"], branchIds: [] }, key));
+    const otherBranch = await db.branch.create({ data: { code: randomUUID(), name: "Synthetic other package branch" } });
+    await assert.rejects(packageSubmission(db as never, { ...actor, isSuperAdmin: false, permissions: ["umrah.create"], defaultBranchId: otherBranch.id, branchIds: [otherBranch.id] }, key));
     const counts = { bookings: await db.umrahBooking.count(), journals: await db.journalEntry.count(), lines: await db.journalLine.count() };
     const broken = { log: async (entry: Parameters<AuditService["log"]>[0]) => { if (entry.action === "SUBMIT_PACKAGE_VOUCHER") throw new Error("Synthetic quoted package audit failure"); return audit.log(entry); } } as AuditService;
     await assert.rejects(postPackageVoucher(db as never, seq, broken, accounting, actor, body, randomUUID()), /Synthetic quoted package audit failure/);

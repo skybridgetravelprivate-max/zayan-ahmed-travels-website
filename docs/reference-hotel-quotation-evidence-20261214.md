@@ -1,0 +1,7 @@
+# Hotel quotation UI evidence — 14 December 2026
+
+Read-only reference observation at https://assanaccounts.com/accounts/new-hotel-voucher in the existing authenticated browser. Fields include per-row customer/supplier, Rooms/Beds, Nights, Buying P.Night, T.Buying, buying ROE/currency/PKR Total Buying, Sale P.Night, T.Sale and independent selling ROE/currency/PKR Total Selling.
+
+An unsaved, non-identifying arithmetic probe entered2rooms,3nights,0.01buying nightly,0.02selling nightly and1.5ROE on each side. Visible outputs were nativebuy0.06→PKR0.09 and nativesale0.12→PKR0.18. This establishes observed aggregate-then-convert preview behavior, not conversion of a rounded PKR unit rate times nights/rooms. No save was clicked; input values were cleared, ROEs restored to1 and reference dashboard restored. No financial record was created or changed. No backend posting, settlement or print formula was verified.
+
+Implementation consequence: preserve original native nightly prices, multiply exact cents by nights×rooms before one shared HALF_UP conversion perhotelrow. Do not use package-unit rounding for this contract. A row total with indivisible PKR cents across multiple rooms needs deterministic exact cent allocation; original quoted row and supplier liability must remain immutable and independent of operational room transfers. Existing unquoted PKRnightly inputs/hashes remain unchanged. Whole-stay-per-room quote design in older checkpoints was a proposal and is superseded by this observed row-aggregate evidence.
