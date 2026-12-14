@@ -6,6 +6,15 @@ import { storedPackageVoucher } from "./stored-package-voucher";
 
 const component = { kind: "HOTEL", description: "Synthetic agreed whole-stay component", qty: 2, buying: "0.10", selling: "0.20", supplierId: "supplier" };
 const body = { date: "2035-01-02", customerId: "customer", components: [component] };
+
+test("a package visa may link exactly one passenger without changing legacy component inputs", () => {
+  assert.equal(packageVoucherInput(body).components[0].passengerId, undefined);
+  const linked = { ...component, kind: "VISA", qty: 1, passengerId: "person" };
+  assert.equal(packageVoucherInput({ ...body, components: [linked] }).components[0].passengerId, "person");
+  for (const rows of [[{ ...linked, qty: 2 }], [{ ...linked, kind: "HOTEL" }], [{ ...linked, passengerId: "bad/id" }], [linked, linked]]) assert.throws(() => packageVoucherInput({ ...body, components: rows }));
+  const input = packageVoucherInput({ ...body, components: [linked] });
+  assert.doesNotMatch(JSON.stringify(storedPackageVoucher({ version: 1, date: input.date, components: input.components })), /passengerId|person|supplier|cost|buying/);
+});
 test("package components retain independent exact rates and aggregate all service families", () => {
   const result = packageVoucherInput({ ...body, components: [component, { ...component, kind: "VISA", qty: 1 }, { ...component, kind: "TICKET", qty: 1 }, { ...component, kind: "TRANSPORT", qty: 1 }] });
   assert.equal(result.net.toFixed(2), "1.00"); assert.equal(result.cost.toFixed(2), "0.50");

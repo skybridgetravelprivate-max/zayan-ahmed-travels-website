@@ -1,3 +1,4 @@
+import { ResourcesService } from "../resources/resources.service";
 import { readInvoiceContext } from "../finance/invoice-context";
 import "reflect-metadata";
 import test from "node:test";
@@ -65,5 +66,31 @@ test("PG17 package atomic retry, multi-supplier cost and scoped recovery", { ski
     assert.deepEqual({ bookings: await db.umrahBooking.count(), journals: await db.journalEntry.count() }, before);
     assert.equal(await db.ticketSale.count({ where: { customerId: customer.id } }), 0);
     assert.equal(await db.hotelBooking.count({ where: { customerId: customer.id } }), 0);
+    const passenger = await db.passenger.create({ data: { fullName: "Synthetic package visa passenger", passportNumber: "SYN-PACKAGE-VISA", customerId: customer.id } });
+    const linkedBody = { ...body, components: [{ kind: "VISA", description: "Synthetic visa processing", qty: 1, buying: "0.10", selling: "0.20", supplierId: suppliers[0].id, passengerId: passenger.id }] };
+    const linkedKey = randomUUID();
+    const linked = await Promise.all(Array.from({ length: 4 }, () => postPackageVoucher(db as never, seq, audit, accounting, user, linkedBody, linkedKey)));
+    assert.equal(new Set(linked.map(row => row.id)).size, 1);
+    const records = await db.umrahVisa.findMany({ where: { bookingId: linked[0].id } });
+    assert.equal(records.length, 1);
+    assert.equal(records[0].passengerId, passenger.id); assert.equal(records[0].status, "DOCUMENT_PENDING");
+    assert.equal(records[0].passportNumber, passenger.passportNumber);
+    assert.equal(records[0].cost.toFixed(2), "0.10"); assert.equal(records[0].sellingPrice.toFixed(2), "0.20");
+    assert.equal(await db.umrahBookingPassenger.count({ where: { bookingId: linked[0].id, passengerId: passenger.id } }), 1);
+    assert.equal(await db.journalEntry.count({ where: { sourceId: linked[0].id } }), 2);
+    assert.equal(await db.journalEntry.count({ where: { sourceId: records[0].id } }), 0);
+    const resource = new ResourcesService(db as never, seq, audit), admin = { ...user, isSuperAdmin: true };
+    await assert.rejects(resource.update("umrah-visas", records[0].id, admin, { bookingId: row.id }), { status: 403 });
+    await assert.rejects(resource.update("umrah-visas", records[0].id, admin, { passengerId: "other-passenger" }), { status: 403 });
+    await assert.rejects(resource.remove("umrah-visas", records[0].id, admin), { status: 403 });
+    await resource.update("umrah-visas", records[0].id, admin, { status: "PROCESSING" });
+    assert.equal((await db.umrahVisa.findUniqueOrThrow({ where: { id: records[0].id } })).status, "PROCESSING");
+    assert.equal(await db.journalEntry.count({ where: { sourceId: linked[0].id } }), 2);
+    const counts = { bookings: await db.umrahBooking.count(), visas: await db.umrahVisa.count(), members: await db.umrahBookingPassenger.count(), journals: await db.journalEntry.count() };
+    await assert.rejects(postPackageVoucher(db as never, seq, fail as never, accounting, user, linkedBody, randomUUID()), /Synthetic package audit failure/);
+    const otherPassenger = await db.passenger.create({ data: { fullName: "Synthetic foreign package passenger", customerId: foreign.id } });
+    await assert.rejects(postPackageVoucher(db as never, seq, audit, accounting, user, { ...linkedBody, components: [{ ...linkedBody.components[0], passengerId: otherPassenger.id }] }, randomUUID()), { status: 404 });
+    await assert.rejects(postPackageVoucher(db as never, seq, audit, accounting, user, { ...linkedBody, components: [{ ...linkedBody.components[0], passengerId: "missing-passenger" }] }, randomUUID()), { status: 404 });
+    assert.deepEqual({ bookings: await db.umrahBooking.count(), visas: await db.umrahVisa.count(), members: await db.umrahBookingPassenger.count(), journals: await db.journalEntry.count() }, counts);
   } finally { await db.$disconnect(); }
 });

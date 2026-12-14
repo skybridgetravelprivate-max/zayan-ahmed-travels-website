@@ -48,6 +48,13 @@ export async function postPackageVoucher(db: PrismaService, seq: SequenceService
     await tx.$queryRaw`SELECT id FROM "Branch" WHERE id = ${branchId} FOR SHARE`;
     const branch = await tx.branch.findUnique({ where: { id: branchId } });
     if (!branch || branch.status !== "ACTIVE") throw new NotFoundException("Package branch unavailable");
+    const passengerIds = input.components.map(row => row.passengerId).filter((id): id is string => !!id).sort();
+    let packagePassengers: { id: string; passportNumber: string | null }[] = [];
+    if (passengerIds.length) {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Passenger" WHERE id IN (${Prisma.join(passengerIds)}) ORDER BY id FOR SHARE`);
+      packagePassengers = await tx.passenger.findMany({ where: { id: { in: passengerIds }, customerId: input.customerId, deletedAt: null }, select: { id: true, passportNumber: true } });
+      if (packagePassengers.length !== passengerIds.length) throw new NotFoundException("Linked package passengers must belong to its billing customer");
+    }
     await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR SHARE`;
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer || customer.deletedAt) throw new NotFoundException("Package customer unavailable");
@@ -63,6 +70,15 @@ export async function postPackageVoucher(db: PrismaService, seq: SequenceService
     await tx.umrahBooking.create({ data: { id, bookingNumber, customerId: input.customerId, branchId,
       cost: input.cost, sellingPrice: input.net, net: input.net, balance: input.net, paid: 0, profit: input.net.minus(input.cost),
       status: "DRAFT", workflowStep: "Draft", notes: input.notes, packageComponents: { version: 1, date: input.date, components: snapshot }, packageSubmissionHash: fingerprint } });
+    const visaRecordIds: string[] = [];
+    if (passengerIds.length) {
+      await tx.umrahBookingPassenger.createMany({ data: passengerIds.map(passengerId => ({ bookingId: id, passengerId })) });
+      for (const [index, component] of input.components.entries()) if (component.passengerId) {
+        const visaId = "pv_" + createHash("sha256").update(JSON.stringify([id, index])).digest("hex");
+        visaRecordIds.push(visaId);
+        await tx.umrahVisa.create({ data: { id: visaId, bookingId: id, passengerId: component.passengerId, supplierId: component.supplierId, status: "DOCUMENT_PENDING", passportNumber: packagePassengers.find(row => row.id === component.passengerId)?.passportNumber, cost: component.cost, sellingPrice: component.net } });
+      }
+    }
     await writeInvoiceContext(tx, user, "PACKAGE", id, branchId, input.context);
     await accounting.postSale({ db: tx, userId: user.id, module: "umrah", sourceId: id, customerId: input.customerId, branchId, amount: input.net, date, memo: `Package voucher ${bookingNumber}` });
     // One parent COST journal, preserving every supplier leg without postCost's per-source deduplication.
@@ -74,7 +90,7 @@ export async function postPackageVoucher(db: PrismaService, seq: SequenceService
       await accounting.postJournal({ db: tx, userId: user.id, module: "umrah", sourceId: id, kind: "COST", branchId, date, memo: `Package cost ${bookingNumber}`,
         lines: [{ accountId: account(GL.COGS), debit: input.cost, credit: 0 }, ...[...buying].map(([supplierId, cost]) => ({ accountId: account(GL.AP), debit: 0, credit: cost, partyType: "supplier", partyId: supplierId }))] });
     }
-    await audit.log({ db: tx, userId: user.id, action: "SUBMIT_PACKAGE_VOUCHER", entity: "UmrahBooking", entityId: id, after: { bookingNumber, componentCount: input.components.length } });
+    await audit.log({ db: tx, userId: user.id, action: "SUBMIT_PACKAGE_VOUCHER", entity: "UmrahBooking", entityId: id, after: { bookingNumber, componentCount: input.components.length, ...(visaRecordIds.length ? { visaRecordIds } : {}) } });
     return tx.umrahBooking.findUniqueOrThrow({ where: { id }, select: selection });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10000, timeout: 30000 });
 }

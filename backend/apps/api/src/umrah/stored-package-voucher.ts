@@ -15,7 +15,7 @@ export function storedPackageVoucher(raw: unknown) {
     if (row.flights !== undefined && (!Array.isArray(row.flights) || (row.kind !== "TICKET" && row.flights.length))) return fail();
     return row;
   });
-  const parsed = packageVoucherInput({ date: value.date, customerId: "snapshot", components: rows.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, buying: row.buying, selling: row.selling, supplierId: row.supplierId ?? undefined, ...(Array.isArray(row.flights) && row.flights.length ? { flights: row.flights } : {}) })) });
+  const parsed = packageVoucherInput({ date: value.date, customerId: "snapshot", components: rows.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, buying: row.buying, selling: row.selling, supplierId: row.supplierId ?? undefined, ...(row.passengerId !== undefined ? { passengerId: row.passengerId } : {}), ...(Array.isArray(row.flights) && row.flights.length ? { flights: row.flights } : {}) })) });
   for (const [index, row] of rows.entries()) if (row.cost !== parsed.components[index].cost || row.net !== parsed.components[index].net) return fail();
   return { date: parsed.date, net: parsed.net, components: parsed.components.map(row => ({ kind: row.kind, description: row.description, qty: row.qty, selling: row.selling, net: row.net, flights: row.flights })) };
 }
