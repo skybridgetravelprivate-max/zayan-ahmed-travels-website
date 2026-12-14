@@ -123,13 +123,14 @@ export async function transportInvoiceSubmission(db: PrismaService, user: AuthUs
 }
 
 async function transportInvoiceDetailsInside(db: PrismaService, user: AuthUser, id: string) {
-  const invoice = await db.transportInvoice.findUnique({ where: { id }, select: { ...projection, fingerprint: true } });
+  const invoice = await db.transportInvoice.findUnique({ where: { id }, select: { ...projection, fingerprint: true, cancellationRecord: { select: { id: true } } } });
   if (!invoice) throw new NotFoundException("Transport invoice unavailable");
   assertBranch(user, invoice.branchId);
   for (const row of invoice.bookings) await assertPeopleLinksInBranch(db, row, invoice.branchId);
-  const cancellation = invoice.bookings.some(row => row.status?.toUpperCase() === "CANCELLED") ? await readTransportCancellation(db, invoice) : null;
-  const { fingerprint, ...result } = invoice;
+  const cancellation = invoice.cancellationRecord || invoice.bookings.some(row => row.status?.toUpperCase() === "CANCELLED") ? await readTransportCancellation(db, invoice) : null;
+  const { fingerprint, cancellationRecord, ...result } = invoice;
   void fingerprint;
+  void cancellationRecord;
   return { ...result, cancellation };
 }
 

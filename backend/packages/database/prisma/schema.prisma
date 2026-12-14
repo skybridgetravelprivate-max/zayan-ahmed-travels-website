@@ -271,6 +271,7 @@ model Branch {
   complaints        Complaint[]
   entryVouchers EntryVoucher[]
   transportInvoices TransportInvoice[]
+  transportCancellations TransportCancellationRecord[]
 }
 
 model Currency {
@@ -381,6 +382,7 @@ model User {
   communications    Communication[]
   entryVouchers EntryVoucher[]
   transportInvoices TransportInvoice[]
+  transportCancellations TransportCancellationRecord[]
 }
 
 model UserRole {
@@ -907,6 +909,7 @@ model Customer {
   @@index([countryId])
   @@index([cityId])
   @@index([deletedAt])
+  transportCancellationLines TransportCancellationLine[]
 }
 
 model Passenger {
@@ -1610,6 +1613,7 @@ model Supplier {
   @@index([kind])
   @@index([name])
   @@index([deletedAt])
+  transportCancellationLines TransportCancellationLine[]
 }
 
 model Airline {
@@ -1895,6 +1899,7 @@ model TransportBooking {
   @@index([supplierId])
   receipts Receipt[]
 
+  cancellationLine TransportCancellationLine?
 }
 
 model TransportVoucher {
@@ -2011,6 +2016,8 @@ model JournalEntry {
   @@index([status])
   @@index([kind])
   @@index([module, sourceId])
+  transportCancellationLinks TransportCancellationJournalLink[] @relation("TransportCancellationJournal")
+  transportCancellationOriginals TransportCancellationJournalLink[] @relation("TransportCancellationOriginal")
 }
 
 model JournalLine {
@@ -2393,4 +2400,57 @@ model TransportInvoice {
   createdAt DateTime @default(now())
   bookings TransportBooking[]
   @@index([branchId, date])
+  cancellationRecord TransportCancellationRecord?
+}
+
+model TransportCancellationRecord {
+  id String @id
+  invoiceId String @unique
+  invoice TransportInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  date DateTime
+  reason String
+  method String
+  requestHash String @db.VarChar(64)
+  originalFingerprint String
+  createdAt DateTime @default(now())
+  lines TransportCancellationLine[]
+  @@index([branchId, date])
+}
+
+model TransportCancellationLine {
+  id String @id
+  cancellationId String
+  cancellation TransportCancellationRecord @relation(fields: [cancellationId], references: [id], onDelete: Restrict)
+  bookingId String @unique
+  booking TransportBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  supplierId String?
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  originalSelling Decimal @db.Decimal(18,2)
+  originalCost Decimal @db.Decimal(18,2)
+  originalPaid Decimal @db.Decimal(18,2)
+  customerFee Decimal @db.Decimal(18,2)
+  supplierFee Decimal @db.Decimal(18,2)
+  refundAmount Decimal @db.Decimal(18,2)
+  receiptIds String[]
+  journals TransportCancellationJournalLink[]
+  @@index([cancellationId])
+}
+
+model TransportCancellationJournalLink {
+  id String @id @default(cuid())
+  lineId String
+  line TransportCancellationLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  role String
+  journalId String @unique
+  journal JournalEntry @relation("TransportCancellationJournal", fields: [journalId], references: [id], onDelete: Restrict)
+  originalJournalId String?
+  originalJournal JournalEntry? @relation("TransportCancellationOriginal", fields: [originalJournalId], references: [id], onDelete: Restrict)
+  @@unique([lineId, role])
+  @@index([originalJournalId])
 }

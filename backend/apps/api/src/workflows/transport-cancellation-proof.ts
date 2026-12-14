@@ -1,10 +1,11 @@
 import { ConflictException } from "@nestjs/common";
 import type { Prisma, TransportBooking, TransportInvoice } from "@prisma/client";
 import { money } from "../finance/money";
+import { readTransportRefundCancellation } from "./transport-refund-proof";
 
 type Invoice = Pick<TransportInvoice, "id" | "branchId" | "fingerprint" | "date"> & { bookings: TransportBooking[] };
 type Journal = Prisma.JournalEntryGetPayload<{ include: { lines: { include: { account: true } } } }>;
-export type TransportCancellation = { reason: string; cancelledAt: string };
+export type TransportCancellation = { reason: string; cancelledAt: string; settlement?: { method: string; lines: { bookingId: string; originalPaid: string; customerFee: string; supplierFee: string; refundAmount: string }[] } };
 
 export function validateTransportOriginals(invoice: Invoice, journals: Journal[]) {
   const fail = () => { throw new ConflictException("Transport postings need accounting review before cancellation"); };
@@ -27,7 +28,8 @@ export function validateTransportOriginals(invoice: Invoice, journals: Journal[]
   }
 }
 
-export async function readTransportCancellation(db: Pick<Prisma.TransactionClient, "auditLog" | "journalEntry">, invoice: Invoice): Promise<TransportCancellation | null> {
+export async function readTransportCancellation(db: Pick<Prisma.TransactionClient, "auditLog" | "journalEntry" | "receipt" | "transportCancellationRecord">, invoice: Invoice): Promise<TransportCancellation | null> {
+  if (db.transportCancellationRecord) { const paid = await readTransportRefundCancellation(db,invoice); if (paid) return paid; }
   const proof = await db.auditLog.findFirst({ where: { action: "CANCEL_TRANSPORT_INVOICE", entity: "TransportInvoice", entityId: invoice.id }, orderBy: { createdAt: "desc" }, select: { after: true } });
   const cancelled = invoice.bookings.filter(row => row.status.toUpperCase() === "CANCELLED");
   if (!proof && !cancelled.length) return null;

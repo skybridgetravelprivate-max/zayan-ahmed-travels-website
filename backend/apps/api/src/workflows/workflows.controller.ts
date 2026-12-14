@@ -4,6 +4,7 @@ import { readInvoiceContext } from "../finance/invoice-context";
 import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
 import { cancelTransportInvoice, recoverTransportCancellation } from "./transport-cancellation";
+import { refundTransportInvoice, recoverTransportRefund } from "./transport-refunds";
 import { issueTicket } from "./ticket-issuance";
 import { ReceiptOperations } from "../finance/receipt-operations";
 import { assertBaseCurrency } from "../finance/base-currency";
@@ -708,6 +709,21 @@ export class WorkflowsController {
   @RequirePermission("account.reverse")
   transportInvoiceCancel(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
     return cancelTransportInvoice(this.prisma, this.accounting, this.audit, req.user, id, body, key);
+  }
+
+  @Post("transport-invoices/:id/cancel-and-refund")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  transportInvoiceRefund(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return refundTransportInvoice(this.prisma,this.accounting,this.audit,req.user,id,body,key);
+  }
+
+  @Get("transport-invoices/:id/refund-cancellation/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  transportInvoiceRefundRecovery(@Param("id") id: string, @Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return recoverTransportRefund(this.prisma,req.user,id,key);
   }
 
   @Get("transport-invoices/:id/cancellation/submission/:key")
