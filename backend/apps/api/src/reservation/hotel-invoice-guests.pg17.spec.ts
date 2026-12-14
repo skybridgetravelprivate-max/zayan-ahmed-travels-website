@@ -48,5 +48,16 @@ test("PG17 hotel guest attribution spans same-branch customer accounts with one 
     const broken = new ReservationService(db as never, seq, { log: async (entry: Parameters<AuditService["log"]>[0]) => { if (entry.action === "SUBMIT_HOTEL_INVOICE") throw new Error("Synthetic guest audit failure"); return audit.log(entry); } } as never, accounting);
     await assert.rejects(broken.createInvoice(actor, body, randomUUID()), /Synthetic guest audit failure/);
     assert.deepEqual({ bookings: await db.hotelBooking.count(), pax: await db.hotelStayRoomPax.count(), journals: await db.journalEntry.count() }, counts);
+    const brokenCancel = new ReservationService(db as never, seq, { log: async (entry: Parameters<AuditService["log"]>[0]) => { if (entry.action === "cancel") throw new Error("Synthetic cancellation audit failure"); return audit.log(entry); } } as never, accounting);
+    await assert.rejects(brokenCancel.cancel(actor, booking.id, "Synthetic rollback"), /Synthetic cancellation audit failure/);
+    assert.equal((await db.hotelBooking.findUniqueOrThrow({ where: { id: booking.id } })).cancelledAt, null);
+    assert.equal(await db.journalEntry.count(), counts.journals);
+    const cancelled = await svc.cancel(actor, booking.id, "Synthetic future cancellation");
+    assert.ok(cancelled.cancelledAt && cancelled.cancelledAt < new Date(body.date));
+    const offsets = await db.journalEntry.findMany({ where: { module: "reservation", sourceId: booking.id, kind: "CANCELLATION" }, include: { lines: true } });
+    assert.equal(offsets.length, 2);
+    assert.ok(offsets.every(entry => entry.date.toISOString() === body.date + "T00:00:00.000Z"));
+    const allLines = [...entries, ...offsets].flatMap(entry => entry.lines);
+    for (const accountId of new Set(allLines.map(line => line.accountId))) assert.equal(allLines.filter(line => line.accountId === accountId).reduce((n, line) => n.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
   } finally { await db.$disconnect(); }
 });

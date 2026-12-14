@@ -145,7 +145,7 @@ test("reservation cancellation offsets sale and cost atomically and rollback pre
   for (const fail of [false, true]) {
     let committed = { cancelled: false, offsets: [] as { debit: number; credit: number }[][] };
     const booking = { branchId: "a", paid: 0, staySegments: [], cancelledAt: null };
-    const journals = [100, 50].map((n, i) => ({ entryNumber: "J" + i, lines: [{ accountId: "a" + i, debit: n, credit: 0, partyType: "customer", partyId: "a" }, { accountId: "b" + i, debit: 0, credit: n }] }));
+    const journals = [100, 50].map((n, i) => ({ entryNumber: "J" + i, date: new Date("2000-01-01T00:00:00.000Z"), lines: [{ accountId: "a" + i, debit: n, credit: 0, partyType: "customer", partyId: "a" }, { accountId: "b" + i, debit: 0, credit: n }] }));
     const prisma = { $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const draft = structuredClone(committed);
       const tx = { $queryRaw: async (sql: TemplateStringsArray) => { assert.match(sql.join("?"), /HotelBooking.*FOR UPDATE/); }, hotelBooking: { findUnique: async () => booking, update: async () => { if (fail) throw Error("injected update failure"); draft.cancelled = true; return {}; } }, journalEntry: { findMany: async () => journals }, offsets: draft.offsets };
