@@ -102,6 +102,28 @@ test("ticket PDF includes versioned flights in both price modes and omits suppli
 });
 
 
+test("ticket quotation PDF exposes only selling quotation and rejects inconsistent evidence before output", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { foreignPricing } = await import("../../../../packages/config/foreign-pricing.cjs");
+  const quotation = foreignPricing({ buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.10", roe: "76.1" } });
+  const user = { isSuperAdmin: true, permissions: ["ticket.view"], branchIds: [] } as unknown as AuthUser;
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [];
+    const document = { fontSize: () => document, text: (value: string) => { output.push(value); return document; } };
+    const pdf = new DocumentPdfService({} as never); let draws = 0;
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string, string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (doc: unknown) => void) => { draws++; return draw(document); } };
+    const ticket = { ticketNumber: "SYN-FX", sectors: null, currency: "PKR", foreignPricing: quotation, fare: new Prisma.Decimal(0), tax: new Prisma.Decimal(0), net: new Prisma.Decimal("15227.61"), cost: new Prisma.Decimal("7531.12"), paidAmount: new Prisma.Decimal(0) };
+    const controller = new PdfController({ ticketSale: { findUnique: async () => ticket } } as never, renderer as never);
+    await controller.ticketInvoice("ticket", mode, {} as never, { user } as never);
+    assert.equal(output.includes("USD 200.10"), mode === "INCLUDED");
+    assert.equal(output.includes("76.1"), mode === "INCLUDED");
+    for (const secret of ["SAR", "100.25", "75.1234", "7531.12"]) assert.ok(output.every(value => !value.includes(secret)));
+    ticket.net = new Prisma.Decimal("1.00");
+    await assert.rejects(controller.ticketInvoice("ticket", mode, {} as never, { user } as never));
+    assert.equal(draws, 1);
+  }
+});
+
 test("visa financial invoice prints passenger snapshots in both price modes without buying costs", async () => {
   const { Prisma } = await import("@prisma/client");
   for (const mode of ["INCLUDED", "EXCLUDED"] as const) {

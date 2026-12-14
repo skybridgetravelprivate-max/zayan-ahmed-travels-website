@@ -501,6 +501,8 @@ export class PdfController {
     });
     if (!t) throw new NotFoundException();
     const itinerary = storedFlightLegs(t.sectors);
+    const quotation = readForeignPricing(t.foreignPricing);
+    if (quotation && (quotation.buying.baseAmount !== t.cost.toFixed(2) || quotation.selling.baseAmount !== t.net.toFixed(2) || t.currency !== "PKR")) throw new BadRequestException("Saved ticket quotation needs review");
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, t.ticketNumber || t.id, m, (doc) => {
       doc.fontSize(16).text(`Ticket Invoice ${t.ticketNumber || t.id}`);
@@ -512,6 +514,7 @@ export class PdfController {
         ["Currency", t.currency],
       ]);
       this.writeFlightItinerary(doc, itinerary);
+      if (m === "INCLUDED" && quotation) this.pdf.writeKV(doc, [["Selling quotation", `${quotation.selling.currency} ${quotation.selling.amount}`], ["Selling ROE (PKR per unit)", quotation.selling.roe]]);
       this.pdf
         .customerLines(m, [
           { label: "Fare", value: String(t.fare) },

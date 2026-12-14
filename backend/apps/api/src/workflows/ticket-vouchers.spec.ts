@@ -18,6 +18,17 @@ test("group itinerary validates revisions, explicit clearing and chronological f
 
 const row = { ticketNumber: " TKT-1 ", customerId: "customer", supplierId: "supplier", fare: "0.10", tax: "0.20", cost: "0.10" };
 const valid = { date: "2035-01-02", tickets: [row] };
+
+test("ticket quotations convert independently and reject unreconciled final amounts before posting", () => {
+  const quotation = { buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.10", roe: "76.1" } };
+  const ticket = { ...row, cost: "7531.12", net: "15227.61", foreignPricing: quotation };
+  const result = ticketVoucherInput({ ...valid, tickets: [ticket] }).tickets[0];
+  assert.equal(result.foreignPricing?.buying.baseAmount, "7531.12");
+  assert.equal(result.body.currency, "PKR");
+  assert.equal(result.body.foreignPricing, undefined);
+  assert.equal(ticketVoucherInput(valid).tickets[0].foreignPricing, undefined);
+  for (const bad of [{ ...ticket, cost: "7531.11" }, { ...ticket, net: "15227.62" }, { ...ticket, net: undefined }, { ...ticket, currency: "SAR" }, { ...ticket, exchangeRate: "2" }, { ...ticket, foreignPricing: null }, { ...ticket, foreignPricing: { ...quotation, selling: { ...quotation.selling, baseAmount: "1" } } }]) assert.throws(() => ticketVoucherInput({ ...valid, tickets: [bad] }));
+});
 test("ticket vouchers persist observed GDS and sector details separately from scalar issuance fields", () => {
   const input = ticketVoucherInput({ ...valid, tickets: [{ ...row, gds: "SABRE", sectorType: "INTERNATIONAL" }] });
   assert.deepEqual(input.tickets[0].travelDetails, { gds: "SABRE", sectorType: "INTERNATIONAL" });

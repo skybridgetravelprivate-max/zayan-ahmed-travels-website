@@ -1631,6 +1631,7 @@ model Airline {
 
 model TicketSale {
   id            String        @id @default(cuid())
+  foreignPricing Json?
   ticketNumber  String?       @unique
   customerId    String?
   customer      Customer?     @relation(fields: [customerId], references: [id])

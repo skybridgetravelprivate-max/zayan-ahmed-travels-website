@@ -42,7 +42,7 @@ export async function issueTicket(db: PrismaService, seq: SequenceService, audit
 }
 
 /** Caller owns the transaction: a multi-ticket/package adapter can use the same posting logic. */
-export async function createIssuedTicket(tx: Prisma.TransactionClient, accounting: AccountingService, audit: AuditService, user: AuthUser, body: Record<string, unknown>, ticketNumber?: string, context?: { id?: string; date?: Date; sectors?: Prisma.InputJsonValue; entryVoucherId?: string; seatBookingId?: string }) {
+export async function createIssuedTicket(tx: Prisma.TransactionClient, accounting: AccountingService, audit: AuditService, user: AuthUser, body: Record<string, unknown>, ticketNumber?: string, context?: { id?: string; date?: Date; sectors?: Prisma.InputJsonValue; foreignPricing?: Prisma.InputJsonValue; entryVoucherId?: string; seatBookingId?: string }) {
 
       const currencyBasis = await assertBaseCurrency(tx, body);
       assertBranch(user, body.branchId || user.defaultBranchId);
@@ -61,6 +61,7 @@ export async function createIssuedTicket(tx: Prisma.TransactionClient, accountin
           entryVoucherId: context?.entryVoucherId,
           seatBookingId: context?.seatBookingId,
           sectors: context?.sectors,
+          foreignPricing: context?.foreignPricing,
           ...currencyBasis,
           fare,
           tax,

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ticketGds, ticketSectorTypes } from "../../../backend/packages/config/ticket-route-details.cjs";
+import { foreignPricing, type ForeignPricingInput } from "../../../backend/packages/config/foreign-pricing.cjs";
+import { QuotationCurrencyFields } from "./QuotationCurrencyFields";
 import { ReferenceInput } from "./ManagementWorkspace";
 import { InvoiceContextFields } from "./InvoiceContextFields";
 import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
@@ -12,7 +14,7 @@ import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
 import { receiptRetryKey, savedReceiptRetryKey, clearReceiptRetry } from "@/lib/receipt-retry";
 
-type Row = { id: number; net: string; cost: string; flights: { id: number; snapshot?: AllocationFlight }[] };
+type Row = { id: number; net: string; cost: string; quotation?: ForeignPricingInput; flights: { id: number; snapshot?: AllocationFlight }[] };
 type Confirmation = { id: string; voucherNumber: string; tickets: { id: string; ticketNumber: string; net: string; cost: string }[] };
 const control = "w-full rounded border border-line bg-white px-3 py-2";
 const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
@@ -52,6 +54,12 @@ function TicketVoucherForm({ username, fresh, allocation }: { username: string; 
   let selling = BigInt(0), buying = BigInt(0), valid = true;
   try { for (const row of rows) { if (!row.net || !row.cost) valid = false; selling += moneyCents(row.net); buying += moneyCents(row.cost); } } catch { valid = false; }
   const change = (id: number, field: "net" | "cost", value: string) => setRows(old => old.map(row => row.id === id ? { ...row, [field]: value } : row));
+  const changeQuotation = (id: number, quotation?: ForeignPricingInput) => setRows(old => old.map(row => {
+    if (row.id !== id) return row;
+    if (!quotation) return { ...row, quotation: undefined };
+    try { const converted = foreignPricing(quotation); return { ...row, quotation, cost: converted.buying.baseAmount, net: converted.selling.baseAmount }; }
+    catch { return { ...row, quotation, cost: "", net: "" }; }
+  }));
   async function recover() {
     if (busy) return; setBusy(true); setError("");
     try {
@@ -70,7 +78,7 @@ function TicketVoucherForm({ username, fresh, allocation }: { username: string; 
       const text = (name: string) => String(form.get(name) || "");
       const optional = (name: string) => text(name) || undefined;
       const instant = (name: string) => text(name) ? new Date(text(name) + "Z").toISOString() : undefined;
-      const payload = { ...(optional("seatBookingId") ? { seatBookingId: optional("seatBookingId") } : {}), context: invoiceContextPayload(form), date: text("date"), branchId: optional("branchId"), notes: text("notes"), tickets: rows.map(row => ({ flights: row.flights.length ? row.flights.map(leg => ({ flightNumber: text(`leg_${row.id}_${leg.id}_number`), from: text(`leg_${row.id}_${leg.id}_from`), to: text(`leg_${row.id}_${leg.id}_to`), departureAt: instant(`leg_${row.id}_${leg.id}_departure`), arrivalAt: instant(`leg_${row.id}_${leg.id}_arrival`) })) : undefined, gds: optional(`gds_${row.id}`), sectorType: optional(`sectorType_${row.id}`), ticketNumber: text(`ticket_${row.id}`), customerId: text(`customer_${row.id}`), supplierId: optional(`supplier_${row.id}`), passengerId: optional(`passenger_${row.id}`), pnrId: optional(`pnr_${row.id}`), airlineId: optional(`airline_${row.id}`), sector: optional(`sector_${row.id}`), flightNumber: optional(`flight_${row.id}`), departureAt: instant(`departure_${row.id}`), arrivalAt: instant(`arrival_${row.id}`), cabin: optional(`cabin_${row.id}`), baggage: optional(`baggage_${row.id}`), fare: canonicalMoney(text(`fare_${row.id}`) || "0"), tax: canonicalMoney(text(`tax_${row.id}`) || "0"), discount: canonicalMoney(text(`discount_${row.id}`) || "0"), net: canonicalMoney(row.net), cost: canonicalMoney(row.cost) })) };
+      const payload = { ...(optional("seatBookingId") ? { seatBookingId: optional("seatBookingId") } : {}), context: invoiceContextPayload(form), date: text("date"), branchId: optional("branchId"), notes: text("notes"), tickets: rows.map(row => ({ ...(row.quotation ? { foreignPricing: row.quotation } : {}), flights: row.flights.length ? row.flights.map(leg => ({ flightNumber: text(`leg_${row.id}_${leg.id}_number`), from: text(`leg_${row.id}_${leg.id}_from`), to: text(`leg_${row.id}_${leg.id}_to`), departureAt: instant(`leg_${row.id}_${leg.id}_departure`), arrivalAt: instant(`leg_${row.id}_${leg.id}_arrival`) })) : undefined, gds: optional(`gds_${row.id}`), sectorType: optional(`sectorType_${row.id}`), ticketNumber: text(`ticket_${row.id}`), customerId: text(`customer_${row.id}`), supplierId: optional(`supplier_${row.id}`), passengerId: optional(`passenger_${row.id}`), pnrId: optional(`pnr_${row.id}`), airlineId: optional(`airline_${row.id}`), sector: optional(`sector_${row.id}`), flightNumber: optional(`flight_${row.id}`), departureAt: instant(`departure_${row.id}`), arrivalAt: instant(`arrival_${row.id}`), cabin: optional(`cabin_${row.id}`), baggage: optional(`baggage_${row.id}`), fare: canonicalMoney(text(`fare_${row.id}`) || "0"), tax: canonicalMoney(text(`tax_${row.id}`) || "0"), discount: canonicalMoney(text(`discount_${row.id}`) || "0"), net: canonicalMoney(row.net), cost: canonicalMoney(row.cost) })) };
       const key = await receiptRetryKey(localStorage, scope, payload); setUncertain(true);
       const response = await fetch("/api/v1/workflows/ticket-vouchers", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(35000) });
       if ([400, 404].includes(response.status)) { clearReceiptRetry(localStorage, scope); setUncertain(false); throw new Error("Voucher rejected without saving any tickets. Check active accounts, branch links, ticket numbers and amounts."); }
@@ -98,7 +106,9 @@ function TicketVoucherForm({ username, fresh, allocation }: { username: string; 
         <label>GDS<select name={`gds_${row.id}`} className={control}><option value="">Not recorded</option>{ticketGds.map(value => <option key={value} value={value}>{value}</option>)}</select></label><label>Sector type<select name={`sectorType_${row.id}`} className={control}><option value="">Not recorded</option>{ticketSectorTypes.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         <label>Departure (UTC)<input name={`departure_${row.id}`} type="datetime-local" className={control} /></label><label>Final arrival (UTC)<input name={`arrival_${row.id}`} type="datetime-local" className={control} /></label>
         {[['fare','Fare component'],['tax','Tax component'],['discount','Discount']].map(([name,label]) => <label key={name}>{label}<input name={`${name}_${row.id}`} inputMode="decimal" className={control} /></label>)}
-        <label>Customer final selling<input className={control} inputMode="decimal" required value={row.net} onChange={e => change(row.id, "net", e.target.value)} /></label><label>Supplier final buying<input className={control} inputMode="decimal" required value={row.cost} onChange={e => change(row.id, "cost", e.target.value)} /></label>
+        <label className="flex gap-2"><input type="checkbox" checked={!!row.quotation} onChange={e => changeQuotation(row.id, e.target.checked ? { buying: { currency: "PKR", amount: row.cost, roe: "1" }, selling: { currency: "PKR", amount: row.net, roe: "1" } } : undefined)} />Separate quotation currencies and ROE</label>
+        {row.quotation && <QuotationCurrencyFields label={`Ticket ${i + 1}`} value={row.quotation} onChange={value => changeQuotation(row.id, value)} />}
+        <label>Customer final selling (PKR)<input className={control} inputMode="decimal" required readOnly={!!row.quotation} value={row.net} onChange={e => change(row.id, "net", e.target.value)} /></label><label>Supplier final buying (PKR)<input className={control} inputMode="decimal" required readOnly={!!row.quotation} value={row.cost} onChange={e => change(row.id, "cost", e.target.value)} /></label>
         <fieldset className="space-y-3 sm:col-span-2 xl:col-span-3"><legend>Flight itinerary for ticket {i + 1}</legend>
           {row.flights.map((leg, index) => <fieldset key={leg.id} className="grid gap-3 rounded border border-line p-3 sm:grid-cols-2 xl:grid-cols-3"><legend>Flight {index + 1}</legend>
             <label>Flight number<input name={`leg_${row.id}_${leg.id}_number`} defaultValue={leg.snapshot?.flightNumber} readOnly={!!leg.snapshot} className={control} maxLength={40} required /></label>
