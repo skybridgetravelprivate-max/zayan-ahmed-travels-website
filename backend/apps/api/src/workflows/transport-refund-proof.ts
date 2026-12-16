@@ -1,3 +1,4 @@
+import { readForeignTransportRefund } from "./foreign-transport-refund-proof";
 import { ConflictException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { Prisma, TransportBooking, TransportInvoice } from "@prisma/client";
@@ -37,6 +38,7 @@ const shape = (journal: RefundJournal, reverse = false) => journal.lines.map(lin
 export async function readTransportRefundCancellation(db: Pick<Prisma.TransactionClient, "transportCancellationRecord" | "receipt" | "auditLog" | "journalEntry">, invoice: RefundInvoice) {
   const record = await db.transportCancellationRecord.findUnique({ where: { invoiceId: invoice.id }, include: { lines: { include: { journals: true }, orderBy: { bookingId: "asc" } } } });
   if (!record) return null;
+  if (record.lines.some(row => row.foreignPricing != null)) return readForeignTransportRefund(db as Prisma.TransactionClient, invoice, record);
   const proof = await db.auditLog.findUnique({ where: { id: record.id } });
   const after = proof?.after as Record<string, unknown> | null;
   const requestHash = createHash("sha256").update(JSON.stringify({ invoiceId: invoice.id,reason: record.reason,method: record.method,lines: [...record.lines].sort((a,b) => a.bookingId.localeCompare(b.bookingId)).map(line => ({ bookingId: line.bookingId,paid: line.originalPaid.toFixed(2),cost: line.originalCost.toFixed(2),customerFee: line.customerFee.toFixed(2),supplierFee: line.supplierFee.toFixed(2) })) })).digest("hex");

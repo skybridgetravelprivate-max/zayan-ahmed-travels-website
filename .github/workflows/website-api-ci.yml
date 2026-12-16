@@ -125,6 +125,7 @@ jobs:
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/reservation/hotel-invoice-guests.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/reservation/hotel-quotations.pg17.spec.ts
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/foreign-settlements.pg17.spec.ts
+          timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/workflows/foreign-transport-refunds.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/reports/financial-position.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/reports/monthly-profit-loss.pg17.spec.ts
           node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/reports/airline-ledger.pg17.spec.ts

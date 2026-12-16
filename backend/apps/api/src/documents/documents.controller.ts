@@ -259,6 +259,10 @@ export class PdfController {
     if (cancellation?.accountingDate) this.pdf.writeKV(doc, [["Accounting offset (UTC)", cancellation.accountingDate]]);
     if (mode !== "INCLUDED") return;
     const line = cancellation?.settlement?.lines.find(row => row.bookingId === bookingId);
+    if (line?.foreign) {
+      this.pdf.writeKV(doc, [["Original received (PKR)", line.originalPaid], ["Retained customer cancellation fee", `${line.foreign.currency} ${line.foreign.customerFeeNative}`], ["Recorded native refund", `${line.foreign.currency} ${line.foreign.nativeRefund}`], ["Agreed refund ROE (PKR per unit)", line.foreign.roe], ["Recorded customer refund (PKR)", line.refundAmount], ["Recorded refund method", cancellation!.settlement!.method]]);
+      return;
+    }
     if (line) this.pdf.writeKV(doc, [["Original received (PKR)",line.originalPaid],["Retained customer cancellation fee (PKR)",line.customerFee],["Recorded customer refund (PKR)",line.refundAmount],["Recorded refund method",cancellation!.settlement!.method]]);
   }
 

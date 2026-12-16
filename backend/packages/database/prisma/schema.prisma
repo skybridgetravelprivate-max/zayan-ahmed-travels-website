@@ -1988,6 +1988,7 @@ model AgentCommission {
 }
 
 model ChartOfAccount {
+  transportRefundDifferenceLines TransportCancellationLine[] @relation("TransportRefundDifference")
   foreignSettlementCash ForeignSettlement[] @relation("ForeignSettlementCash")
   foreignSettlementGains ForeignSettlement[] @relation("ForeignSettlementGain")
   foreignSettlementLosses ForeignSettlement[] @relation("ForeignSettlementLoss")
@@ -2462,6 +2463,11 @@ model PackageComponentLink {
 }
 
 model TransportCancellationLine {
+  foreignAllocationId String? @unique
+  foreignAllocation ForeignSettlementAllocation? @relation(fields: [foreignAllocationId], references: [id], onDelete: Restrict)
+  foreignPricing Json?
+  differenceAccountId String?
+  differenceAccount ChartOfAccount? @relation("TransportRefundDifference", fields: [differenceAccountId], references: [id], onDelete: Restrict)
   id String @id
   cancellationId String
   cancellation TransportCancellationRecord @relation(fields: [cancellationId], references: [id], onDelete: Restrict)
@@ -2531,6 +2537,7 @@ model ForeignSettlement {
 }
 
 model ForeignSettlementAllocation {
+  transportRefundLine TransportCancellationLine?
   id String @id
   settlementId String
   settlement ForeignSettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)

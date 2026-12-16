@@ -8,7 +8,7 @@ import { journalForeignSide } from "../finance/journal-quotation";
 
 type Invoice = Pick<TransportInvoice, "id" | "branchId" | "fingerprint" | "date"> & { bookings: TransportBooking[] };
 type Journal = Prisma.JournalEntryGetPayload<{ include: { lines: { include: { account: true } } } }>;
-export type TransportCancellation = { reason: string; cancelledAt: string; accountingDate?: string; settlement?: { method: string; lines: { bookingId: string; originalPaid: string; customerFee: string; supplierFee: string; refundAmount: string }[] } };
+export type TransportCancellation = { reason: string; cancelledAt: string; accountingDate?: string; settlement?: { method: string; lines: { bookingId: string; originalPaid: string; customerFee: string; supplierFee: string; refundAmount: string; foreign?: { currency: string; nativeRefund: string; roe: string; customerFeeNative: string } }[] } };
 
 export function validateTransportOriginals(invoice: Invoice, journals: Journal[]) {
   const fail = () => { throw new ConflictException("Transport postings need accounting review before cancellation"); };

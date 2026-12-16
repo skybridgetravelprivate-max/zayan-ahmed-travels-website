@@ -1,3 +1,4 @@
+import { ForeignTransportRefunds } from "./foreign-transport-refunds";
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
 import { ticketGroupItinerary, saveTicketGroupItinerary, recoverTicketGroupItinerary } from "./ticket-group-itinerary";
 import { readInvoiceContext } from "../finance/invoice-context";
@@ -714,6 +715,29 @@ export class WorkflowsController {
   @RequirePermission("account.reverse")
   transportInvoiceCancel(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
     return cancelTransportInvoice(this.prisma, this.accounting, this.audit, req.user, id, body, key);
+  }
+
+  @Get("transport-invoices/:id/foreign-refund-preview")
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  foreignTransportRefundPreview(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return new ForeignTransportRefunds(this.prisma, this.accounting, this.audit).preview(req.user, id);
+  }
+
+  @Post("transport-invoices/:id/cancel-and-refund-foreign")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  foreignTransportRefundPost(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return new ForeignTransportRefunds(this.prisma, this.accounting, this.audit).post(req.user, id, body, key);
+  }
+
+  @Get("transport-invoices/:id/foreign-refund/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  foreignTransportRefundRecovery(@Param("id") id: string, @Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return new ForeignTransportRefunds(this.prisma, this.accounting, this.audit).recover(req.user, id, key);
   }
 
   @Post("transport-invoices/:id/cancel-and-refund")
