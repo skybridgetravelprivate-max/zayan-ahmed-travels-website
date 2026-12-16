@@ -1,6 +1,6 @@
 # Quoted transport refund acceptance
 
-Local implementation awaiting fresh PostgreSQL CI and final UI verification. Not merged or deployed.
+Core implementation and security patch passed full21-stage CI49842156784 atc7e78c04b95583819ea4b5381ef4b340745f9b55. Final cash-flow summary refinement awaits fresh CI; authenticated browser comparison remains open. Not merged or deployed.
 
 The existing transport cancellation workflow now has a separate, explicitly reviewed path for complete quoted invoices whose trips were fully allocated through the recorded foreign-receipt workflow. It requires the original allocation and receipt proof, one receipt/allocation per trip, native customer and supplier fees, agreed refund ROE, CASH/BANK and any required Revenue/Expense difference ledger. Legacy unassigned PKR receipts, partial native payments and mixed native/quoted invoices are excluded from this path. Existing PKR refunds and wholly unpaid cancellation retain their behavior.
 

@@ -11,6 +11,7 @@ import {SequenceService} from "../common/sequence.service";
 import {AuditService} from "../common/audit.service";
 import {PdfController} from "../documents/documents.controller";
 import {DocumentPdfService} from "../documents/document-pdf.service";
+import {FinanceController} from "../finance/finance.controller";
 import {ReportsService} from "../reports/reports.service";
 import type {AuthUser} from "../auth/auth.types";
 test("PG17 quoted transport full refund preserves actual payout, original nominal credits and immutable reviewed evidence",{skip:!process.env.ZAT_SYNTHETIC_DATABASE_URL},async()=>{
@@ -26,9 +27,11 @@ test("PG17 quoted transport full refund preserves actual payout, original nomina
   const selected=candidates.rows.filter(row=>row.invoiceKey===`transportBookingId:${invoice.bookings[0].id}`);assert.equal(selected.length,1);
   await settlements.post(actor,{date:"2001-01-02",customerId:customer.id,branchId:branch.id,currency:"USD",roe:"150",method:"BANK",fxAccountId:gain.id,reviewed:true,lines:selected.map(row=>({lineId:row.lineId,reviewToken:row.reviewToken}))},randomUUID());return invoice;
  };
+ const finance=new FinanceController(db as never,seq,audit,accounting),cashBefore=await finance.cashFlow({from:"2001-01-03",to:"2001-01-03"});
  const invoice=await create(),preview=await refunds.preview(actor,invoice.id);assert.equal(preview.rows.length,1);
  const body={date:"2001-01-03",reason:"Synthetic agreed quoted cancellation",method:"BANK",reviewed:true,supplierCreditReviewed:true,lines:preview.rows.map(row=>({bookingId:row.bookingId,reviewToken:row.reviewToken,customerFeeNative:"10.00",supplierFeeNative:"2.00",refundROE:"150",differenceAccountId:loss.id}))},key=randomUUID();
  const saved=await Promise.all(Array.from({length:4},()=>refunds.post(actor,invoice.id,body,key)));assert.ok(saved.every(row=>row.cancellation?.settlement));
+ const cashAfter=await finance.cashFlow({from:"2001-01-03",to:"2001-01-03"});assert.equal(new Prisma.Decimal(cashAfter.outflows).minus(cashBefore.outflows).toFixed(2),"13500.00");
  const line=saved[0].cancellation!.settlement!.lines[0];assert.equal(line.originalPaid,"15000.00");assert.equal(line.refundAmount,"13500.00");assert.equal(line.foreign?.nativeRefund,"90.00");assert.equal(line.foreign?.customerFeeNative,"10.00");assert.equal((await refunds.recover(actor,invoice.id,key)).id,invoice.id);
  const stored=await db.transportCancellationRecord.findUniqueOrThrow({where:{invoiceId:invoice.id},include:{lines:{include:{journals:true}}}});assert.equal(stored.lines.length,1);assert.equal(stored.lines[0].refundAmount.toFixed(2),"11250.00");assert.equal(stored.lines[0].journals.length,4);
  const window={from:"2001-01-01",to:"2001-01-03"};assert.equal((await reports.run("foreign-customer-ledger",{...window,currency:"USD",partyId:customer.id})).rows.at(-1)?.balance,"0.00");assert.equal((await reports.run("foreign-supplier-ledger",{...window,currency:"SAR",partyId:supplier.id})).rows.at(-1)?.balance,"-2.00");
@@ -44,6 +47,11 @@ test("PG17 quoted transport full refund preserves actual payout, original nomina
  }
  const refundJournal=stored.lines[0].journals.find(row=>row.role==="REFUND")!;
  await assert.rejects(db.journalEntry.update({where:{id:refundJournal.journalId},data:{status:"DRAFT"}}));
+ const represented=await db.payment.create({data:{paymentNo:randomUUID(),amount:"13500.00",date:new Date("2001-01-03T00:00:00.000Z"),method:"BANK",journalId:refundJournal.journalId}});
+ assert.equal((await finance.cashFlow({from:"2001-01-03",to:"2001-01-03"})).outflows,cashAfter.outflows);await db.payment.delete({where:{id:represented.id}});
+ await accounting.postRefund({userId:actor.id,amount:"1.00",module:"service",sourceId:"synthetic-credit-"+tag,customerId:customer.id,branchId:branch.id,date:new Date("2001-01-03T00:00:00.000Z")});
+ assert.equal((await finance.cashFlow({from:"2001-01-03",to:"2001-01-03"})).outflows,cashAfter.outflows);
+
  const refundLeg=await db.journalLine.findFirstOrThrow({where:{journalId:refundJournal.journalId}});await assert.rejects(db.journalLine.update({where:{id:refundLeg.id},data:{debit:"1"}}));
  await assert.rejects(db.journalLine.create({data:{journalId:refundJournal.journalId,accountId:refundLeg.accountId,debit:"1",credit:"0"}}));
  const rls=await db.$queryRaw<{count:bigint}[]>`SELECT count(*) FROM pg_class WHERE relname IN ('TransportCancellationRecord','TransportCancellationLine','TransportCancellationJournalLink') AND relrowsecurity`;assert.equal(Number(rls[0].count),3);

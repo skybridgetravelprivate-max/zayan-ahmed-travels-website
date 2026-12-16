@@ -365,14 +365,25 @@ export class FinanceController {
     const from = day(q.from ?? today.slice(0,4) + "-01-01"), until = day(q.to ?? today); until.setUTCDate(until.getUTCDate() + 1);
     if (from >= until) throw new BadRequestException("Select a valid cash-flow date range");
     const date = { gte: from, lt: until };
-    const [receipts, foreign, payments, expenses] = await this.prisma.$transaction([
+    const [receipts, foreign, payments, expenses, customerRefunds] = await this.prisma.$transaction([
       this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } }),
       this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
       this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date } }),
       this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date } }),
+      // Customer payouts are journal-backed; a credit note without a cash leg is not an outflow.
+      // Existing payment/expense representations own their recorded dates and must not be counted twice.
+      this.prisma.$queryRaw<{ amount: string }[]>`
+        SELECT COALESCE(SUM(l.credit),0)::text AS amount
+        FROM "JournalLine" l JOIN "JournalEntry" j ON j.id=l."journalId"
+        JOIN "ChartOfAccount" a ON a.id=l."accountId"
+        WHERE a.code IN ('1100','1200') AND l.credit>0 AND j.kind='CUSTOMER_REFUND'
+          AND j.status IN ('POSTED','REVERSED') AND j.date>=${from} AND j.date<${until}
+          AND NOT EXISTS (SELECT 1 FROM "Payment" p WHERE p."journalId"=j.id)
+          AND NOT EXISTS (SELECT 1 FROM "Expense" e WHERE e."journalId"=j.id)
+      `,
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0);
-    const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0);
+    const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0).plus(customerRefunds[0]?.amount ?? 0);
     return { inflows: inflows.toFixed(2), outflows: outflows.toFixed(2), net: inflows.minus(outflows).toFixed(2) };
   }
 
