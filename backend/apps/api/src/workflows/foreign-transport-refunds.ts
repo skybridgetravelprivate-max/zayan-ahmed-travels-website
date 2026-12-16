@@ -67,7 +67,7 @@ export class ForeignTransportRefunds{
    await tx.$queryRaw(Prisma.sql`SELECT id FROM "Customer" WHERE id IN (${Prisma.join(customerIds)}) ORDER BY id FOR SHARE`);
    if(supplierIds.length)await tx.$queryRaw(Prisma.sql`SELECT id FROM "Supplier" WHERE id IN (${Prisma.join(supplierIds)}) ORDER BY id FOR SHARE`);
    if((await tx.customer.findMany({where:{id:{in:customerIds}}})).some(row=>row.deletedAt)||(await tx.supplier.findMany({where:{id:{in:supplierIds}}})).some(row=>row.deletedAt||row.status!=="ACTIVE"))throw new ConflictException("Refund party is unavailable");
-   const account=async(code:string)=>(await this.accounting.accountByCode(code,tx)).id;
+   const account=async(code:string)=>{const row=await this.accounting.accountByCode(code,tx),types:Record<string,string>={"1300":"ASSET","1100":"ASSET","1200":"ASSET","4400":"REVENUE","5100":"EXPENSE","2100":"LIABILITY"};if(row.type!==types[code])throw new BadRequestException("Refund ledger classification requires review");return row.id;};
    const accounts={ar:await account("1300"),cash:await account(input.method==="BANK"?"1200":"1100"),revenue:await account("4400"),cogs:await account("5100"),ap:await account("2100")};
    const ids=[...Object.values(accounts),...input.lines.flatMap(row=>row.differenceAccountId?[row.differenceAccountId]:[])].sort();await tx.$queryRaw(Prisma.sql`SELECT id FROM "ChartOfAccount" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
    const prepared=[];

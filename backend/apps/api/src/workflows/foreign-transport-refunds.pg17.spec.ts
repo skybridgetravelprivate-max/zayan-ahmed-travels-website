@@ -52,6 +52,8 @@ test("PG17 quoted transport full refund preserves actual payout, original nomina
  await assert.rejects(refunds.post(actor,next.id,{...nextBody,date:"2001-01-01"},randomUUID()),{status:400});
  await assert.rejects(refunds.post(actor,next.id,{...nextBody,lines:nextBody.lines.map(row=>({...row,customerFeeNative:"100.01"}))},randomUUID()),{status:400});
  const oldFlag=process.env.BUSINESS_WRITES_DISABLED;try{process.env.BUSINESS_WRITES_DISABLED="true";await assert.rejects(refunds.post(actor,next.id,nextBody,randomUUID()),{status:503});}finally{if(oldFlag===undefined)delete process.env.BUSINESS_WRITES_DISABLED;else process.env.BUSINESS_WRITES_DISABLED=oldFlag;}
+ const misclassified={accountByCode:async(code:string,tx?:Parameters<AccountingService["accountByCode"]>[1])=>{const row=await accounting.accountByCode(code,tx);return code==="1200"?{...row,type:"EXPENSE"}:row;},postJournal:accounting.postJournal.bind(accounting)};
+ await assert.rejects(new ForeignTransportRefunds(db as never,misclassified as never,audit).post(actor,next.id,nextBody,randomUUID()),{status:400});
  const count=await db.transportCancellationRecord.count(),journalCount=await db.journalEntry.count(),broken={log:async()=>{throw new Error("Synthetic refund audit failure");}};
  await assert.rejects(new ForeignTransportRefunds(db as never,accounting,broken as never).post(actor,next.id,nextBody,randomUUID()));assert.equal(await db.transportCancellationRecord.count(),count);assert.equal(await db.journalEntry.count(),journalCount);assert.notEqual((await db.transportBooking.findUniqueOrThrow({where:{id:next.bookings[0].id}})).status,"CANCELLED");
  await assert.rejects(refunds.post({...actor,isSuperAdmin:false},next.id,nextBody,randomUUID()),{status:403});
