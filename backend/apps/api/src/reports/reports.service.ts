@@ -1,5 +1,8 @@
+import { consultantActivity, consultantActivityBasis } from "./consultant-activity";
+import { foreignLedger, foreignReportBasis } from "./foreign-ledger";
+import { ticketSales, ticketSalesBasis } from "./ticket-sales";
 import { voucherActivity, voucherActivityBasis } from "./voucher-activity";
-import { customerInvoices, customerInvoicesBasis } from "./customer-invoices";
+import { customerInvoices, customerInvoicesBasis, recoveryReportBasis } from "./customer-invoices";
 import { airlineLedger, airlineLedgerBasis } from "./airline-ledger";
 import { monthlyProfitLoss, monthlyProfitLossBasis } from "./monthly-profit-loss";
 import { BadRequestException, Injectable } from "@nestjs/common";
@@ -7,6 +10,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { AccountingService } from "../finance/accounting.service";
 import { upcomingServices } from "./upcoming-services";
+import { serviceReportFilters, matchesServiceFilters } from "./service-report-filters";
 import { accountLedger } from "./account-ledger";
 import { periodTrialBalance } from "./period-trial-balance";
 import { balanceSheet, dailyControlFlow, financialReportBasis } from "./financial-position";
@@ -27,6 +31,10 @@ function inRange(d: Date | null | undefined, from?: string, to?: string) {
 }
 
 const CATALOG = [
+  ...["account-ledger", "customer-ledger", "supplier-ledger", "trial-balance", "profit-loss"].map(kind => ({ key: `foreign-${kind}`, label: `Foreign ${kind.replaceAll("-", " ")}`, group: "Foreign accounting" })),
+  { key: "consultant-activity", label: "Consultant ledger activity", group: "Views/Analysis" },
+  { key: "gds-tickets", label: "GDS ticket sales", group: "Views/Analysis" },
+  { key: "recovery", label: "Invoice recovery / age", group: "Financial" },
   { key: "customer-invoices", label: "Combined customer invoices", group: "Financial" },
   { key: "voucher-activity", label: "Voucher activity", group: "Views/Analysis" },
   { key: "ksa-arrival", label: "Arrival Intimation", group: "KSA Intimation" },
@@ -87,7 +95,15 @@ export class ReportsService {
     const pageSize = Math.min(maxPageSize, Math.max(1, Number(q.pageSize || (isCsv ? 50000 : 50))));
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize)) throw new BadRequestException("Use positive whole-number pagination");
     let rows: Record<string, unknown>[] = [];
-    if (key === "customer-invoices") {
+    if (key.startsWith("foreign-")) {
+      rows = await foreignLedger(this.prisma, key, q);
+    } else if (key === "consultant-activity") {
+      rows = await consultantActivity(this.prisma, q);
+    } else if (key === "gds-tickets") {
+      rows = await ticketSales(this.prisma, q);
+    } else if (key === "recovery") {
+      rows = await customerInvoices(this.prisma, q, true);
+    } else if (key === "customer-invoices") {
       rows = await customerInvoices(this.prisma, q);
     } else if (key === "voucher-activity") {
       rows = await voucherActivity(this.prisma, q);
@@ -146,7 +162,7 @@ export class ReportsService {
     const positionDifference = key === "balance-sheet" ? String(rows.find(row => row.section === "SUMMARY" && row.account === "Difference")?.amount) : undefined;
     return {
       key,
-      dateBasis: key === "customer-invoices" ? customerInvoicesBasis : key === "voucher-activity" ? voucherActivityBasis : key === "airline-ledger" ? airlineLedgerBasis : key === "monthly-profit-loss" ? monthlyProfitLossBasis : financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
+      dateBasis: key.startsWith("foreign-") ? foreignReportBasis : key === "consultant-activity" ? consultantActivityBasis : key === "gds-tickets" ? ticketSalesBasis : key === "recovery" ? recoveryReportBasis : key === "customer-invoices" ? customerInvoicesBasis : key === "voucher-activity" ? voucherActivityBasis : key === "airline-ledger" ? airlineLedgerBasis : key === "monthly-profit-loss" ? monthlyProfitLossBasis : financialReportBasis[key] ?? (["head-wise-trial-balance", "period-trial-balance"].includes(key) ? "Posted ledger through the selected UTC end day, including reversals; opening and closing use debit minus credit" : key.endsWith("-ledger") ? "Posted ledger dates (UTC), including reversals; opening and closing use debit minus credit" : key === "upcoming-flights" ? "Ticket departure (UTC); issued ticket records, not distinct flights" : key === "nearby-transport" ? "Trip date (UTC); supplied trip time has no assumed timezone" : key.startsWith("approval-") ? "booking.createdAt (UTC)" : undefined),
       total: rows.length,
       page,
       pageSize,
@@ -211,12 +227,14 @@ export class ReportsService {
   }
 
   private async ksa(key: string, q: Record<string, string>) {
+    const filters = serviceReportFilters(q);
     const rows: Record<string, unknown>[] = [];
     if (key === "ksa-arrival" || key === "ksa-departure") {
       const umrah = await this.prisma.umrahBooking.findMany({
         include: { customer: true, passengers: true },
       });
       umrah.forEach((u) => {
+        if (!matchesServiceFilters(u, filters)) return;
         const d = key === "ksa-arrival" ? u.departureDate : u.returnDate;
         if (!inRange(d, q.from, q.to)) return;
         if (q.customerId && u.customerId !== q.customerId) return;
@@ -228,11 +246,13 @@ export class ReportsService {
           hotel: "",
           city: key === "ksa-arrival" ? "Arrival" : "Departure",
           module: "UMRAH",
+          status: u.status,
         });
       });
     }
     const stays = await this.stayRows();
     stays.forEach((s) => {
+      if (!matchesServiceFilters(s, filters)) return;
       let d: Date | null = null;
       if (key === "ksa-arrival") d = s.checkIn;
       else if (key === "ksa-departure") d = s.checkOut;
@@ -252,14 +272,17 @@ export class ReportsService {
         city: s.city,
         rooms: s.rooms,
         module: "RESERVATION",
+        status: s.status,
       });
     });
     return rows;
   }
 
   private async occupancySummary(city: string, q: Record<string, string>) {
+    const filters = serviceReportFilters(q);
     const map: Record<string, { hotel: string; city: string; bookings: number; rooms: number; pax: number; nights: number }> = {};
     (await this.stayRows()).forEach((s) => {
+      if (!matchesServiceFilters(s, filters)) return;
       if (s.city !== city) return;
       if (q.hotel && q.hotel !== "all" && s.hotel !== q.hotel) return;
       if (q.from && s.checkOut.toISOString().slice(0, 10) < q.from) return;
@@ -274,7 +297,9 @@ export class ReportsService {
   }
 
   private async occupancyDetail(key: string, q: Record<string, string>) {
+    const filters = serviceReportFilters(q);
     const stays = (await this.stayRows()).filter((s) => {
+      if (!matchesServiceFilters(s, filters)) return false;
       if (q.hotel && q.hotel !== "all" && s.hotel !== q.hotel) return false;
       if (q.from && s.checkOut.toISOString().slice(0, 10) < q.from) return false;
       if (q.to && s.checkIn.toISOString().slice(0, 10) > q.to) return false;
@@ -325,9 +350,10 @@ export class ReportsService {
   }
 
   private async approvalBooking(q: Record<string, string>) {
+    const filters = serviceReportFilters({ status: q.status });
     const map: Record<string, { module: string; status: string; count: number; sale: string }> = {};
     const bump = (module: string, status: string, sale: string) => {
-      if (q.status && q.status !== "all" && status !== q.status) return;
+      if (!matchesServiceFilters({ status }, filters)) return;
       const k = module + status;
       if (!map[k]) map[k] = { module, status, count: 0, sale: "0.00" };
       map[k].count += 1;
@@ -349,6 +375,7 @@ export class ReportsService {
   }
 
   private async approvalPax(q: Record<string, string>) {
+    const filters = serviceReportFilters({ status: q.status });
     const dateWhere = q.from || q.to ? {
       createdAt: {
         ...(q.from ? { gte: new Date(q.from) } : {}),
@@ -362,7 +389,7 @@ export class ReportsService {
     const map: Record<string, { status: string; count: number }> = {};
     passengers.forEach((p) => {
       const st = p.booking.status;
-      if (q.status && q.status !== "all" && st !== q.status) return;
+      if (!matchesServiceFilters({ status: st }, filters)) return;
       if (!map[st]) map[st] = { status: st, count: 0 };
       map[st].count += 1;
     });

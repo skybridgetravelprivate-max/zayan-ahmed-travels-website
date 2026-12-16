@@ -73,6 +73,39 @@ test("hotel room and approval-group report sales preserve fractional cents witho
   assert.equal(approvals.totals.sale, "0.30");
 });
 
+test("service report filters distinguish duplicate hotel names and keep customer/status scope through export", async () => {
+  const segments = [
+    { hotelId: "hotel-a", customerId: "customer-a", status: "BOOKED", reference: "STAY-A" },
+    { hotelId: "hotel-b", customerId: "customer-b", status: "Confirmed", reference: "STAY-B" },
+  ].map(row => ({ ...row, hotel: { name: "Shared synthetic hotel name", city: "Makkah" }, bookingId: row.reference, booking: { bookingNumber: row.reference, customerId: row.customerId, customer: { fullName: row.customerId } }, rooms: [{ sellingPrice: "0.10", roomTypeId: "room", pax: [] }], checkIn: new Date("2050-01-05"), checkOut: new Date("2050-01-07"), nights: 2 }));
+  let reads = 0;
+  const empty = { findMany: async () => [] };
+  const db = { hotelStaySegment: { findMany: async () => { reads++; return segments; } }, hotelBooking: empty, umrahBooking: empty };
+  const reports = new ReportsService(db as never, {} as never);
+  const filters = { hotelId: "hotel-b", customerId: "customer-b", status: " confirmed ", from: "2050-01-01", to: "2050-01-10" };
+  const selected = await reports.run("makkah-checkin", filters);
+  assert.deepEqual(selected.rows.map(row => row.reference), ["STAY-B"]);
+  assert.equal(selected.rows[0].status, "Confirmed");
+  assert.equal((await reports.run("hotel-full", filters)).rows[0].reference, "STAY-B");
+  assert.deepEqual((await reports.run("hotel-full", { ...filters, format: "csv", pageSize: "50000" })).rows.map(row => row.reference), ["STAY-B"]);
+  assert.equal((await reports.run("occ-makkah", filters)).rows[0].bookings, 1);
+  for (const changed of [{ customerId: "customer-a" }, { status: "BOOKED" }, { from: "2050-01-08", to: "2050-01-10" }]) assert.equal((await reports.run("makkah-checkin", { ...filters, ...changed })).total, 0);
+  const before = reads;
+  for (const changed of [{ hotelId: "bad/id" }, { customerId: "bad/id" }, { status: "<invalid>" }]) await assert.rejects(reports.run("hotel-full", { ...filters, ...changed }), { status: 400 });
+  assert.equal(reads, before);
+});
+
+test("approval status filters match saved statuses without case-sensitive omissions", async () => {
+  const empty = { findMany: async () => [] };
+  const db = { umrahBooking: { findMany: async () => [{ status: "CONFIRMED", net: "0.10" }, { status: "DRAFT", net: "0.20" }] }, hotelBooking: empty, ticketSale: empty,
+    umrahBookingPassenger: { findMany: async () => [{ booking: { status: "CONFIRMED" } }, { booking: { status: "DRAFT" } }] } };
+  const reports = new ReportsService(db as never, {} as never);
+  const booking = await reports.run("approval-booking", { status: " confirmed " });
+  assert.equal(booking.total, 1); assert.equal(booking.rows[0].sale, "0.10");
+  assert.deepEqual((await reports.run("approval-pax", { status: "confirmed" })).rows, [{ status: "CONFIRMED", count: 1 }]);
+  assert.equal((await reports.run("approval-booking", { status: "ALL" })).total, 2);
+});
+
 test("settled posted receivables never fall back to unposted booking estimates", async () => {
   const service = new ReportsService({} as never, { arAp: async () => [] } as never);
   const result = await service.run("receivables", {});

@@ -1,6 +1,8 @@
 "use client";
+import { quotationCurrencies } from "../../../backend/packages/config/foreign-pricing.cjs";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { ticketGds } from "../../../backend/packages/config/ticket-route-details.cjs";
 import { ReferenceInput } from "./ManagementWorkspace";
 
 type Report = { key: string; label: string; group: string };
@@ -8,6 +10,8 @@ type Result = { rows: Record<string, unknown>[]; total: number; page: number; pa
 const control = "rounded border border-line bg-white px-3 py-2";
 const dated = (key: string) => !["receivables", "receivables-summary"].includes(key);
 const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance", "balance-sheet"].includes(key);
+const stayFilters = (key: string) => ["ksa-arrival", "ksa-departure", "makkah-checkin", "makkah-checkout", "madinah-checkin", "madinah-checkout", "occ-makkah", "occ-madinah", "hotel-detail", "hotel-detail-2", "hotel-detail-3", "hotel-full"].includes(key);
+const statusFilter = (key: string) => stayFilters(key) || ["approval-booking", "approval-pax"].includes(key);
 const cell = (value: unknown) => value === null || value === undefined ? "—" : ["string", "number", "boolean"].includes(typeof value) ? String(value) : "—";
 
 async function read(path: string) {
@@ -62,17 +66,23 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     if (selected === "balance-sheet" && !chosenTo) { setError("Select a balance sheet cutoff date."); return; }
     if (dated(selected) && !cutoff(selected) && chosenFrom && chosenTo && chosenFrom > chosenTo) { setError("Start date must not follow end date."); return; }
     const query = new URLSearchParams();
+    if (stayFilters(selected)) for (const field of ["hotelId", "customerId"] as const) { const value = String(form.get(field) || ""); if (value) query.set(field, value); }
+    if (statusFilter(selected)) { const status = String(form.get("status") || "").trim(); if (status) query.set("status", status); }
     if (selected === "head-wise-trial-balance") {
       const headId = String(form.get("headId") || "");
       if (!headId || !chosenTo) { setError("Select an account head and end date."); return; }
       query.set("headId", headId);
     }
-    if (["account-ledger", "customer-ledger", "supplier-ledger", "customer-invoices"].includes(selected)) {
-      const field = selected === "account-ledger" ? "accountId" : "partyId";
+    if (["account-ledger", "customer-ledger", "supplier-ledger", "customer-invoices", "foreign-account-ledger", "foreign-customer-ledger", "foreign-supplier-ledger"].includes(selected)) {
+      const field = selected.endsWith("account-ledger") ? "accountId" : "partyId";
       const accountId = String(form.get(field) || "");
       if (!accountId) { setError("Select a ledger account."); return; }
       query.set(field, accountId);
     }
+    if (selected.startsWith("foreign-")) { query.set("currency", String(form.get("currency") || "")); if (!chosenFrom || !chosenTo) { setError("Select both foreign report dates."); return; } }
+    if (selected === "consultant-activity") { const consultantId = String(form.get("consultantId") || ""); if (consultantId) query.set("consultantId", consultantId); if (!chosenFrom || !chosenTo) { setError("Select both consultant activity dates."); return; } }
+    if (selected === "gds-tickets") { const gds = String(form.get("gds") || ""); if (gds) query.set("gds", gds); if (!chosenFrom || !chosenTo) { setError("Select both ticket sale dates."); return; } }
+    if (selected === "recovery") { const partyId = String(form.get("partyId") || ""); if (partyId) query.set("partyId", partyId); if (!chosenFrom || !chosenTo) { setError("Select the invoice sale period and recovery cutoff."); return; } }
     if (dated(selected)) { if (chosenFrom && !cutoff(selected)) query.set("from", queryFrom); if (chosenTo) query.set("to", queryTo); }
     setFrom(chosenFrom); setTo(chosenTo);
     void run(selected, query.toString());
@@ -84,9 +94,15 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     <header><h1>Reports</h1><p className="text-muted">Posted accounting and service reports across all branches. Super Admin access only.</p></header>
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
-      {selected === "account-ledger" && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {selected.endsWith("account-ledger") && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {selected.startsWith("foreign-") && <label>Currency<select name="currency" className={control} required>{quotationCurrencies.filter(code => code !== "PKR").map(code => <option key={code} value={code}>{code}</option>)}</select></label>}
+      {stayFilters(selected) && <><ReferenceInput key={`${selected}-hotel`} field={{ name: "hotelId", label: "Hotel (all if blank)", reference: "hotels", type: "String", required: false, nullable: true }} value="" disabled={loading} /><ReferenceInput key={`${selected}-customer`} field={{ name: "customerId", label: "Billing customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} /></>}
+      {statusFilter(selected) && <label key={`${selected}-status`}>Record status (all if blank)<input name="status" className={control} maxLength={40} pattern="[A-Za-z0-9 _-]+" placeholder="For example CONFIRMED" /></label>}
       {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
-      {["customer-ledger", "supplier-ledger", "customer-invoices"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected === "supplier-ledger" ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected === "supplier-ledger" ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {["customer-ledger", "supplier-ledger", "customer-invoices", "foreign-customer-ledger", "foreign-supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected.endsWith("supplier-ledger") ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected.endsWith("supplier-ledger") ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {selected === "consultant-activity" && <ReferenceInput field={{ name: "consultantId", label: "Consultant (all assigned if blank)", reference: "consultants", type: "String", required: false, nullable: true }} value="" disabled={loading} />}
+      {selected === "gds-tickets" && <label>GDS<select name="gds" className={control}><option value="">All recorded and unknown providers</option><option value="NOT_RECORDED">Not recorded</option>{ticketGds.map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
+      {selected === "recovery" && <ReferenceInput field={{ name: "partyId", label: "Customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} />}
       {dated(selected) && <>{!cutoff(selected) && <label className="grid gap-1">From<input name="from" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : selected === "head-wise-trial-balance" ? "Through date (UTC)" : "To"}<input name="to" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
       <button className={control} disabled={loading || !selected}>Run report</button>
     </form>

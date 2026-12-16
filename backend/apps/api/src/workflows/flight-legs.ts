@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { ticketRouteDetails } from "../../../../packages/config/ticket-route-details.cjs";
 export type FlightLeg = { flightNumber: string; from: string; to: string; departureAt: string; arrivalAt: string };
 export function flightLegsInput(raw: unknown): FlightLeg[] {
   if (raw === undefined) return [];
@@ -29,6 +30,13 @@ export function flightLegsInput(raw: unknown): FlightLeg[] {
 
 /** Legacy unstructured itineraries retain their existing summary rendering. */
 export function storedFlightLegs(value: unknown): FlightLeg[] {
+  if (value && typeof value === "object" && !Array.isArray(value) && (value as { version?: unknown }).version === 2) {
+    const details = value as Record<string, unknown>;
+    if (Object.keys(details).some(key => !["version", "flights", "gds", "sectorType"].includes(key)) || !Array.isArray(details.flights)) throw new BadRequestException("Stored ticket route needs review");
+    try { if (!ticketRouteDetails({ gds: details.gds, sectorType: details.sectorType })) throw new Error("Missing route details"); }
+    catch { throw new BadRequestException("Stored ticket route needs review"); }
+    return details.flights.length ? flightLegsInput(details.flights) : [];
+  }
   if (!value || typeof value !== "object" || Array.isArray(value) || (value as { version?: unknown }).version !== 1) return [];
   const flights = (value as { flights?: unknown }).flights;
   if (!Array.isArray(flights) || !flights.length) throw new BadRequestException("Stored itinerary needs review");

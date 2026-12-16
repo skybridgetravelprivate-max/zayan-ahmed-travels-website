@@ -76,6 +76,7 @@ test("ticket invoice uses the airline PNR and handles a missing PNR", async () =
   let pnr: { pnr: string } | null = { pnr: "AB12CD" };
   const pnrLines: string[] = [];
   const pdf = new PdfController({
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ packageComponentLink: { findFirst: async () => null } }),
     ticketSale: { findUnique: async () => ({ id: "ticket-a", branchId: "a", ticketNumber: "TKT-A", pnrId: "internal-row", pnr }) },
   } as never, {
     parseMode: () => "EXCLUDED",
@@ -103,6 +104,7 @@ function refundsHarness(fail = false) {
     let draft: typeof state; let locked = false;
     const tx = { $queryRaw: async (sql: TemplateStringsArray | { values: string[] }, id: string) => { if (!Array.isArray(sql)) return (sql as { values: string[] }).values.map(id => ({ id, isPosting: true, status: "ACTIVE", deletedAt: null })); assert.match((sql as TemplateStringsArray).join("?"), /TicketSale.*FOR UPDATE/); assert.equal(id, "t"); await before; locked = true; draft = JSON.parse(JSON.stringify(state)); },
       ticketSale: { findUnique: async () => { assert.ok(locked); return { id: "t", branchId: "a", net: 100, paidAmount: 100, paymentStatus: "PAID", status: draft.status, refunds: draft.refunds }; }, update: async ({ data }: { data: Record<string, unknown> }) => { draft.status = String(data.status); } },
+      packageComponentLink: { findUnique: async () => null },
       ticketRefund: { findUnique: async () => null, create: async ({ data }: { data: Record<string, unknown> }) => { if (fail) throw Error("injected insert failure"); draft.refunds.push({ netRefund: String(data.netRefund) }); return data; } },
       chartOfAccount: { findUnique: async ({ where }: { where: { id: string; code?: string; customer?: unknown } }) => ({ id: where.code }) },
       journalEntry: { create: async ({ data }: { data: Record<string, unknown> }) => { draft.journals.push(data); return { id: "j", ...data }; } },
@@ -143,7 +145,7 @@ test("reservation cancellation offsets sale and cost atomically and rollback pre
   for (const fail of [false, true]) {
     let committed = { cancelled: false, offsets: [] as { debit: number; credit: number }[][] };
     const booking = { branchId: "a", paid: 0, staySegments: [], cancelledAt: null };
-    const journals = [100, 50].map((n, i) => ({ entryNumber: "J" + i, lines: [{ accountId: "a" + i, debit: n, credit: 0, partyType: "customer", partyId: "a" }, { accountId: "b" + i, debit: 0, credit: n }] }));
+    const journals = [100, 50].map((n, i) => ({ entryNumber: "J" + i, date: new Date("2000-01-01T00:00:00.000Z"), lines: [{ accountId: "a" + i, debit: n, credit: 0, partyType: "customer", partyId: "a" }, { accountId: "b" + i, debit: 0, credit: n }] }));
     const prisma = { $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const draft = structuredClone(committed);
       const tx = { $queryRaw: async (sql: TemplateStringsArray) => { assert.match(sql.join("?"), /HotelBooking.*FOR UPDATE/); }, hotelBooking: { findUnique: async () => booking, update: async () => { if (fail) throw Error("injected update failure"); draft.cancelled = true; return {}; } }, journalEntry: { findMany: async () => journals }, offsets: draft.offsets };

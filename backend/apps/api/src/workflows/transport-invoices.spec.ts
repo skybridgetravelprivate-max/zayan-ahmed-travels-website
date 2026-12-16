@@ -20,6 +20,16 @@ test("transport invoice normalizes independent final prices and UTC trips", () =
   assert.equal(parsed.trips[0].cost, "0.12"); assert.equal(parsed.trips[0].sellingPrice, "0.31");
   assert.equal(transportInvoiceInput({ ...valid, trips: [{ ...trip, supplierId: undefined, cost: "0" }] }).trips[0].supplierId, undefined);
 });
+
+test("transport quotation preserves independent native prices and requires exact final PKR values", () => {
+  const quotation = { buying: { currency: "SAR", amount: "100.25", roe: "75.1234" }, selling: { currency: "USD", amount: "200.10", roe: "76.1" } };
+  const quoted = { ...trip, cost: "7531.12", sellingPrice: "15227.61", foreignPricing: quotation };
+  const result = transportInvoiceInput({ ...valid, trips: [quoted, trip] });
+  assert.equal(result.trips.length, 2); assert.equal(result.trips[0].foreignPricing?.buying.baseAmount, "7531.12");
+  assert.equal(result.trips[1].foreignPricing, undefined);
+  assert.equal("foreignPricing" in transportInvoiceInput(valid).trips[0], false);
+  for (const change of [{ cost: "7531.11" }, { sellingPrice: "15227.62" }, { foreignPricing: null }, { foreignPricing: { ...quotation, selling: { ...quotation.selling, baseAmount: "15227.61" } } }]) assert.throws(() => transportInvoiceInput({ ...valid, trips: [{ ...quoted, ...change }] }));
+});
 test("transport invoices reject invalid dates, partial receipts and ambiguous row quantities", () => {
   for (const body of [{ ...valid, paid: "0.31" }, { ...valid, date: "2035-02-30" }, { ...valid, trips: [] }, { ...valid, trips: Array(26).fill(trip) }, ...[{ ...trip, cost: undefined }, { ...trip, sellingPrice: null }, { ...trip, supplierId: undefined }, { ...trip, customerId: undefined }, { ...trip, paxCount: 1.5 }, { ...trip, tripTime: "24:00" }, { ...trip, tripDate: "2035-02-30" }, { ...trip, cost: "0.001" }, { ...trip, pickup: "" }, { ...trip, currency: "SAR" }].map(row => ({ ...valid, trips: [row] }))]) assert.throws(() => transportInvoiceInput(body));
 });

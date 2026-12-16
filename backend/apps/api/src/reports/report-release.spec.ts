@@ -5,6 +5,18 @@ import { ReportsService } from "./reports.service";
 import { ReportsController } from "./misc.controller";
 import { reportCsv } from "./csv";
 import { printAccountingReport } from "./report-pdf";
+import { consultantActivity } from "./consultant-activity";
+
+test("consultant report rejects invalid date/reference inputs before querying private ledger data", async () => {
+  const db = { $queryRaw: () => assert.fail("Invalid filters queried ledger") };
+  for (const q of [{}, { from: "2035-01-01", to: "2035-02-30" }, { from: "2035-02-01", to: "2035-01-01" }, { from: "2035-01-01", to: "2036-02-01" }, { from: "2035-01-01", to: "2035-01-01", consultantId: "bad/id" }]) await assert.rejects(consultantActivity(db as never, q), { status: 400 });
+});
+
+test("consultant grouped totals retain cents beyond a single database amount's magnitude", async () => {
+  const rows = await consultantActivity({ $queryRaw: async () => [{ date: "2035-01-01", consultant: "Synthetic", voucher: "SYN", type: "TICKET", manualReference: "", buying: "0.01", selling: "999999999999999999999.99", sources: "1000" }] } as never, { from: "2035-01-01", to: "2035-01-01" });
+  assert.equal(rows[0].profit, "999999999999999999999.98");
+  assert.equal(rows[0].commission, "Not recorded");
+});
 
 test("internal report PDF preserves complete exact rows, basis and reconciliation warning without customer acknowledgement", async () => {
   const output: string[] = [], pairs: [string, string][] = [];

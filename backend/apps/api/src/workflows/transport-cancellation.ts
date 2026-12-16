@@ -57,13 +57,13 @@ export async function cancelTransportInvoice(db: PrismaService, accounting: Acco
     if (bookings.some(row => !["RESERVED", "CONFIRMED"].includes(row.status.toUpperCase()) || !row.paid.isZero() || row.paymentStatus !== "UNPAID") || await tx.receipt.count({ where: { transportBookingId: { in: bookings.map(row => row.id) } } })) throw new BadRequestException("Only wholly unpaid, unstarted transport invoices can be cancelled; review paid or completed trips separately");
     const originals = await tx.journalEntry.findMany({ where: { module: "transport", sourceId: { in: bookings.map(row => row.id) } }, include: { lines: { include: { account: true } } }, orderBy: { id: "asc" }, take: 51 });
     validateTransportOriginals(invoice, originals);
-    const now = new Date(), offsets: { originalId: string; cancellationId: string }[] = [];
+    const now = new Date(), accountingDate = new Date(Math.max(parent.date.getTime(), now.getTime())), offsets: { originalId: string; cancellationId: string }[] = [];
     for (const journal of originals) {
-      const offset = await accounting.postJournal({ db: tx, userId: user.id, date: now, memo: `Cancellation of ${parent.invoiceNumber}: ${journal.entryNumber}`, module: "transport", sourceId: journal.sourceId!, branchId: parent.branchId, kind: "CANCELLATION", lines: journal.lines.map(line => ({ accountId: line.accountId, debit: line.credit, credit: line.debit, partyType: line.partyType || undefined, partyId: line.partyId || undefined })) });
+      const offset = await accounting.postJournal({ db: tx, userId: user.id, date: accountingDate, memo: `Cancellation of ${parent.invoiceNumber}: ${journal.entryNumber}`, module: "transport", sourceId: journal.sourceId!, branchId: parent.branchId, kind: "CANCELLATION", lines: journal.lines.map(line => ({ accountId: line.accountId, debit: line.credit, credit: line.debit, partyType: line.partyType || undefined, partyId: line.partyId || undefined, ...(line.foreignPricing != null ? { foreignPricing: line.foreignPricing as Prisma.InputJsonValue } : {}) })) });
       offsets.push({ originalId: journal.id, cancellationId: offset.id });
     }
     await tx.transportBooking.updateMany({ where: { id: { in: bookings.map(row => row.id) } }, data: { status: "CANCELLED" } });
-    await audit.log({ db: tx, id, userId: user.id, action: "CANCEL_TRANSPORT_INVOICE", entity: "TransportInvoice", entityId: invoiceId, after: { version: 1, requestHash, originalFingerprint: parent.fingerprint, reason: input.reason, cancelledAt: now.toISOString(), bookingIds: bookings.map(row => row.id).sort(), offsets } });
+    await audit.log({ db: tx, id, userId: user.id, action: "CANCEL_TRANSPORT_INVOICE", entity: "TransportInvoice", entityId: invoiceId, after: { version: 1, requestHash, originalFingerprint: parent.fingerprint, reason: input.reason, cancelledAt: now.toISOString(), accountingDate: accountingDate.toISOString(), bookingIds: bookings.map(row => row.id).sort(), offsets } });
     return transportInvoiceDetails(tx as PrismaService, user, invoiceId);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10000, timeout: 30000 });
 }

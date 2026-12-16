@@ -418,6 +418,7 @@ export class ResourcesService {
         "Use the reservation workflow for posted bookings",
       );
     const data = this.sanitize(resource, body, false);
+    if (resource === "umrah-visas" && before.bookingId && ["bookingId", "passengerId"].some(field => Object.hasOwn(data, field) && data[field] !== before[field]) && (await this.prisma.umrahBooking.findUnique({ where: { id: String(before.bookingId) }, select: { packageSubmissionHash: true } }))?.packageSubmissionHash) throw new ForbiddenException("Package visa identity is fixed by its posted component; update processing status separately");
     if (
       resource === "leads" &&
       Object.hasOwn(data, "branchId") &&
@@ -531,6 +532,7 @@ export class ResourcesService {
       throw new ForbiddenException(
         "Use the reservation workflow for posted bookings",
       );
+    if (resource === "umrah-visas" && before.bookingId && (await this.prisma.umrahBooking.findUnique({ where: { id: String(before.bookingId) }, select: { packageSubmissionHash: true } }))?.packageSubmissionHash) throw new ForbiddenException("Package visa records cannot be removed from posted components; update processing status instead");
     if (resource === "follow-ups") await lockFollowUpLeads(this.prisma, [before.leadId]);
     await this.delegate(resource).delete({ where: { id } });
     if (resource === "follow-ups") await refreshFollowUpLeads(this.prisma, [before.leadId]);

@@ -2,7 +2,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { clearReceiptRetry, receiptRetryKey, savedReceiptRetryKey } from "@/lib/receipt-retry";
 
-export function TransportCancellationForm({ invoiceId, username, onCancelled, onBusyChange }: { invoiceId: string; username: string; onCancelled: (value: unknown) => void; onBusyChange: (busy: boolean) => void }) {
+export function TransportCancellationForm({ invoiceId, username, onCancelled, onBusyChange, disabled = false }: { invoiceId: string; username: string; disabled?: boolean; onCancelled: (value: unknown) => void; onBusyChange: (busy: boolean) => void }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const posting = useRef(false), scope = `transport-cancel:${username}:${invoiceId}`;
   const button = "rounded border border-line bg-white px-4 py-2 disabled:opacity-50";
@@ -13,7 +13,7 @@ export function TransportCancellationForm({ invoiceId, username, onCancelled, on
     if (savedReceiptRetryKey(localStorage, scope) === key) clearReceiptRetry(localStorage, scope);
   }
   async function recover() {
-    if (busy || posting.current) return; setBusy(true); onBusyChange(true); setError("");
+    if (busy || disabled || posting.current) return; setBusy(true); onBusyChange(true); setError("");
     try {
       const key = savedReceiptRetryKey(localStorage, scope);
       if (!key) throw new Error("No pending cancellation is saved in this browser.");
@@ -23,7 +23,7 @@ export function TransportCancellationForm({ invoiceId, username, onCancelled, on
     } catch (e) { setError(e instanceof Error ? e.message.replace(/receipt/gi, "cancellation") : "Cancellation recovery unavailable."); } finally { setBusy(false); onBusyChange(false); }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy || posting.current) return;
+    event.preventDefault(); if (busy || disabled || posting.current) return;
     const form = new FormData(event.currentTarget); if (form.get("reviewed") !== "yes") return;
     posting.current = true; setBusy(true); onBusyChange(true); setError("");
     try {
@@ -36,7 +36,7 @@ export function TransportCancellationForm({ invoiceId, username, onCancelled, on
     } catch (e) { setError(e instanceof Error ? e.message.replace(/receipt/gi, "cancellation") : "Cancellation is not confirmed."); } finally { posting.current = false; setBusy(false); onBusyChange(false); }
   }
   return <section className="space-y-3 rounded border border-line p-4"><h2>Cancel unpaid transport invoice</h2><p>This cancels every unstarted, wholly unpaid trip and offsets the recorded sale and supplier cost. Supplier reservations and cash refunds require separate confirmation.</p>{error && <p role="alert">{error}</p>}
-    <button className={button} type="button" disabled={busy} onClick={() => void recover()}>Check saved cancellation</button>
-    <form onSubmit={submit}><fieldset className="space-y-3" disabled={busy}><legend>Review cancellation</legend><label className="block">Cancellation reason<textarea name="reason" maxLength={1000} required className="w-full rounded border border-line bg-white px-3 py-2" /></label><label className="flex gap-2"><input type="checkbox" name="reviewed" value="yes" required />I reviewed all trips and authorize cancellation of their recorded sale and cost.</label><button className={button}>Cancel all unpaid trips</button></fieldset></form>
+    <button className={button} type="button" disabled={busy || disabled} onClick={() => void recover()}>Check saved cancellation</button>
+    <form onSubmit={submit}><fieldset className="space-y-3" disabled={busy || disabled}><legend>Review cancellation</legend><label className="block">Cancellation reason<textarea name="reason" maxLength={1000} required className="w-full rounded border border-line bg-white px-3 py-2" /></label><label className="flex gap-2"><input type="checkbox" name="reviewed" value="yes" required />I reviewed all trips and authorize cancellation of their recorded sale and cost.</label><button className={button}>Cancel all unpaid trips</button></fieldset></form>
   </section>;
 }

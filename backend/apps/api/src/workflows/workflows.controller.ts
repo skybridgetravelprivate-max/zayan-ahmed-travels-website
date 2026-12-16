@@ -1,11 +1,14 @@
+import { ForeignTransportRefunds } from "./foreign-transport-refunds";
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
 import { ticketGroupItinerary, saveTicketGroupItinerary, recoverTicketGroupItinerary } from "./ticket-group-itinerary";
 import { readInvoiceContext } from "../finance/invoice-context";
-import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability } from "./ticket-seat-bookings";
+import { holdTicketSeats, changeTicketSeatBooking, listTicketSeatBookings, recoverTicketSeatBooking, ticketSeatAvailability, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { postTransportInvoice, transportInvoiceSubmission, transportInvoiceDetails } from "./transport-invoices";
 import { cancelTransportInvoice, recoverTransportCancellation } from "./transport-cancellation";
+import { refundTransportInvoice, recoverTransportRefund } from "./transport-refunds";
 import { issueTicket } from "./ticket-issuance";
 import { ReceiptOperations } from "../finance/receipt-operations";
+import { assertNoForeignSettledRefund } from "../finance/foreign-settlement-guards";
 import { assertBaseCurrency } from "../finance/base-currency";
 import { GlobalFinanceGuard } from "../auth/global-finance.guard";
 import { createHash } from "node:crypto";
@@ -77,6 +80,13 @@ export class WorkflowsController {
   @RequirePermission("ticket.create")
   async seatBookingRecovery(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
     return recoverTicketSeatBooking(this.prisma, req.user, key);
+  }
+
+  @Get("ticket-seat-bookings/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("ticket.view")
+  async seatBookingDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return ticketSeatBookingDetails(this.prisma, req.user, id);
   }
 
   @Get("ticket-seat-groups/:id")
@@ -219,7 +229,9 @@ export class WorkflowsController {
       if (!ticket) throw new BadRequestException("Ticket not found");
       assertBranch(req.user, ticket.branchId);
       await assertPeopleLinks(tx, req.user, ticket);
+      if (await tx.packageComponentLink.findUnique({ where: { ticketSaleId: id } })) throw new ConflictException("This ticket is billed through a package; review the package instead");
       await assertBaseCurrency(tx, ticket);
+      if (ticket.foreignPricing != null) await assertNoForeignSettledRefund(tx, "ticketSaleId", id);
       if (typeof body?.reason !== "string" || !body.reason.trim() || body.reason.length > 500) throw new BadRequestException("Refund reason is required (maximum 500 characters)");
       const reason = body.reason.trim();
       const refundMoney = (value: unknown, positive = false) => {
@@ -305,7 +317,9 @@ export class WorkflowsController {
     if (!original) throw new BadRequestException();
     assertBranch(req.user, original.branchId);
     await assertPeopleLinks(tx, req.user, original);
+    if (await tx.packageComponentLink.findUnique({ where: { ticketSaleId: id } })) throw new ConflictException("This ticket is billed through a package; review the package instead");
     await assertBaseCurrency(tx, original);
+    if (original.foreignPricing != null) await assertNoForeignSettledRefund(tx, "ticketSaleId", id);
     if (["REISSUED", "REFUNDED", "CANCELLED"].includes(original.status)) throw new ConflictException("Ticket cannot be reissued in its current state");
     const fees = [body.airlineChangeFee ?? 0, body.agencyFee ?? 0, body.fareDifference ?? 0];
     if (!fees.every(value => typeof value === "number" && Number.isFinite(value) && value >= 0 && new Prisma.Decimal(value).decimalPlaces() <= 2)) throw new BadRequestException("Fees must be nonnegative amounts with at most two decimal places");
@@ -337,6 +351,7 @@ export class WorkflowsController {
         baggage: original.baggage,
         sectors: original.sectors ?? undefined,
         groupId: original.groupId,
+        seatBookingId: original.seatBookingId,
         exchangeRate: original.exchangeRate,
         discount: original.discount,
         commission: original.commission,
@@ -700,6 +715,44 @@ export class WorkflowsController {
   @RequirePermission("account.reverse")
   transportInvoiceCancel(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
     return cancelTransportInvoice(this.prisma, this.accounting, this.audit, req.user, id, body, key);
+  }
+
+  @Get("transport-invoices/:id/foreign-refund-preview")
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  foreignTransportRefundPreview(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return new ForeignTransportRefunds(this.prisma, this.accounting, this.audit).preview(req.user, id);
+  }
+
+  @Post("transport-invoices/:id/cancel-and-refund-foreign")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  foreignTransportRefundPost(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return new ForeignTransportRefunds(this.prisma, this.accounting, this.audit).post(req.user, id, body, key);
+  }
+
+  @Get("transport-invoices/:id/foreign-refund/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  foreignTransportRefundRecovery(@Param("id") id: string, @Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return new ForeignTransportRefunds(this.prisma, this.accounting, this.audit).recover(req.user, id, key);
+  }
+
+  @Post("transport-invoices/:id/cancel-and-refund")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  transportInvoiceRefund(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return refundTransportInvoice(this.prisma,this.accounting,this.audit,req.user,id,body,key);
+  }
+
+  @Get("transport-invoices/:id/refund-cancellation/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @UseGuards(GlobalFinanceGuard)
+  @RequirePermission("account.reverse")
+  transportInvoiceRefundRecovery(@Param("id") id: string, @Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
+    return recoverTransportRefund(this.prisma,req.user,id,key);
   }
 
   @Get("transport-invoices/:id/cancellation/submission/:key")

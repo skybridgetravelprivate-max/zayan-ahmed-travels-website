@@ -16,6 +16,8 @@ import { AccountingService } from "./accounting.service";
 import { postBankVoucher, postCashVoucher, postManualVoucher } from "./manual-vouchers";
 import { submissionId } from "../common/submission-id";
 import { postServiceVoucher } from "./service-vouchers";
+import { readVisaLineQuotations } from "./visa-line-quotations";
+import { ForeignSettlements } from "./foreign-settlements";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -30,6 +32,32 @@ export class FinanceController {
   private async account(code: string) {
     return this.accounting.accountByCode(code);
   }
+
+  private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+
+  @Post("foreign-settlements")
+  @RequirePermission("account.post")
+  foreignSettlement(@Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) { return this.foreignSettlements.post(req.user, body, key); }
+
+  @Get("foreign-settlements/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  foreignSettlementCandidates(@Query() query: { customerId?: string; branchId?: string; currency?: string }, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.candidates(query, req.user); }
+
+  @Get("foreign-settlements/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  foreignSettlementSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.submission(req.user, key); }
+
+  @Get("foreign-settlements/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  foreignSettlementDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.details(req.user, id); }
+
+  @Get("foreign-settlements")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  foreignSettlementHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { return this.foreignSettlements.history(req.user, query); }
 
   @Post("cash-vouchers")
   @RequirePermission("account.post")
@@ -86,6 +114,20 @@ export class FinanceController {
   @RequirePermission("account.view")
   visaVoucherList(@Query() q: { page?: string }) { return this.invoiceList(q, "VISA"); }
 
+  @Get("visa-vouchers/:id/quotations")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  async visaQuotationReview(@Param("id") id: string) {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new BadRequestException("Select a valid visa invoice");
+    const invoice = await this.prisma.serviceInvoice.findUnique({ where: { id }, include: { lines: { orderBy: { id: "asc" } } } });
+    if (!invoice || invoice.kind !== "VISA") throw new NotFoundException("Visa invoice unavailable");
+    const quotations = readVisaLineQuotations(invoice);
+    return { invoiceNumber: invoice.invoiceNumber, lines: invoice.lines.filter(line => quotations.get(line.id)).map(line => {
+      const details = line.visaDetails && typeof line.visaDetails === "object" && !Array.isArray(line.visaDetails) ? line.visaDetails : {};
+      return { id: line.id, fullName: typeof details.fullName === "string" ? details.fullName : "", qty: line.qty, unitCost: line.unitCost, unitPrice: line.unitPrice, amount: line.amount, foreignPricing: quotations.get(line.id) };
+    }) };
+  }
+
   @Get("service-vouchers/submission/:key")
   @Header("Cache-Control", "private, no-store")
   @RequirePermission("account.create")
@@ -108,7 +150,7 @@ export class FinanceController {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Use a positive invoice page number");
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.serviceInvoice.count({ where: { kind } }),
-      this.prisma.serviceInvoice.findMany({ where: { kind }, orderBy: [{ date: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 50, select: { id: true, invoiceNumber: true, date: true, status: true, net: true, cost: true, paid: true, customer: { select: { fullName: true } }, supplier: { select: { name: true } } } }),
+      this.prisma.serviceInvoice.findMany({ where: { kind }, orderBy: [{ date: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 50, select: { id: true, invoiceNumber: true, foreignPricing: true, date: true, status: true, net: true, cost: true, paid: true, customer: { select: { fullName: true } }, supplier: { select: { name: true } } } }),
     ]);
     return { rows, total, page, pageSize: 50 };
   }
@@ -318,13 +360,30 @@ export class FinanceController {
   @Get("cash-flow")
   @RequirePermission("report.view")
   async cashFlow(@Query() q: { from?: string; to?: string }) {
-    const from = q.from ? new Date(q.from) : new Date(new Date().getFullYear(), 0, 1);
-    const to = q.to ? new Date(q.to) : new Date();
-    const receipts = await this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date: { gte: from, lte: to } } });
-    const payments = await this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date: { gte: from, lte: to } } });
-    const expenses = await this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date: { gte: from, lte: to } } });
-    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0);
-    const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0);
+    const today = new Date().toISOString().slice(0,10);
+    const day = (value: string) => { if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).getUTCFullYear() < 1 || new Date(value).toISOString().slice(0,10) !== value) throw new BadRequestException("Select valid UTC cash-flow dates"); return new Date(value + "T00:00:00.000Z"); };
+    const from = day(q.from ?? today.slice(0,4) + "-01-01"), until = day(q.to ?? today); until.setUTCDate(until.getUTCDate() + 1);
+    if (from >= until) throw new BadRequestException("Select a valid cash-flow date range");
+    const date = { gte: from, lt: until };
+    const [receipts, foreign, payments, expenses, customerRefunds] = await this.prisma.$transaction([
+      this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } }),
+      this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
+      this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date } }),
+      this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date } }),
+      // Customer payouts are journal-backed; a credit note without a cash leg is not an outflow.
+      // Existing payment/expense representations own their recorded dates and must not be counted twice.
+      this.prisma.$queryRaw<{ amount: string }[]>`
+        SELECT COALESCE(SUM(l.credit),0)::text AS amount
+        FROM "JournalLine" l JOIN "JournalEntry" j ON j.id=l."journalId"
+        JOIN "ChartOfAccount" a ON a.id=l."accountId"
+        WHERE a.code IN ('1100','1200') AND l.credit>0 AND j.kind='CUSTOMER_REFUND'
+          AND j.status IN ('POSTED','REVERSED') AND j.date>=${from} AND j.date<${until}
+          AND NOT EXISTS (SELECT 1 FROM "Payment" p WHERE p."journalId"=j.id)
+          AND NOT EXISTS (SELECT 1 FROM "Expense" e WHERE e."journalId"=j.id)
+      `,
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0);
+    const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0).plus(customerRefunds[0]?.amount ?? 0);
     return { inflows: inflows.toFixed(2), outflows: outflows.toFixed(2), net: inflows.minus(outflows).toFixed(2) };
   }
 

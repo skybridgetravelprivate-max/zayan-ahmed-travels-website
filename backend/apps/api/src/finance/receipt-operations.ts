@@ -8,6 +8,7 @@ import type { PrismaService } from "../common/prisma.service";
 import type { SequenceService } from "../common/sequence.service";
 import type { AuditService } from "../common/audit.service";
 import type { AccountingService } from "./accounting.service";
+import { readForeignLinePricing, type ForeignLineSnapshot } from "../../../../packages/config/foreign-pricing.cjs";
 
 export const RECEIPT_SOURCES = ["bookingId", "ticketSaleId", "hotelBookingId", "transportBookingId", "starBookingId", "serviceInvoiceId"] as const;
 export type ReceiptSource = typeof RECEIPT_SOURCES[number];
@@ -203,6 +204,7 @@ export class ReceiptOperations {
     const table = { bookingId: "UmrahBooking", ticketSaleId: "TicketSale", hotelBookingId: "HotelBooking", transportBookingId: "TransportBooking", starBookingId: "StarBooking", serviceInvoiceId: "ServiceInvoice" }[field];
     // Identifiers come only from the fixed server map; request identifiers remain bound parameters.
     await tx.$queryRaw(Prisma.sql`SELECT id FROM ${Prisma.raw(`"${table}"`)} WHERE id = ${id} FOR UPDATE`);
+    if (["ticketSaleId", "hotelBookingId", "transportBookingId"].includes(field) && await tx.packageComponentLink.findFirst({ where: { [field]: id } })) throw new ConflictException("This operational booking is billed through its package; record the receipt on the package");
     if (field === "bookingId") {
       const row = await tx.umrahBooking.findUnique({ where: { id } });
       if (!row) throw new NotFoundException("Booking not found");
@@ -253,7 +255,7 @@ export class ReceiptOperations {
     return this.prisma.$transaction(tx => this.createInTransaction(tx, body, user, key), { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
-  private async createInTransaction(tx: Prisma.TransactionClient, body: ReceiptInput, user: AuthUser, key?: string, fingerprint?: string, batchId?: string) {
+  private async createInTransaction(tx: Prisma.TransactionClient, body: ReceiptInput, user: AuthUser, key?: string, fingerprint?: string, batchId?: string, foreign?: { date: Date; quotations: ForeignLineSnapshot[] }) {
     const amount = paymentAmount(body.amount);
     paymentMethod(body.method);
     if (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000)) throw new BadRequestException("Invalid receipt notes");
@@ -267,6 +269,7 @@ export class ReceiptOperations {
     await this.lockScope(tx, customerId, branchId);
     const existing = await tx.receipt.findUnique({ where: { id } });
     if (existing) {
+      if (foreign && existing.date.getTime() !== foreign.date.getTime()) throw new ConflictException("Foreign allocation posting date changed");
       if ((existing.batchId || null) !== (batchId || null) || RECEIPT_SOURCES.some(name => (existing[name] || null) !== (body[name] || null)) || existing.customerId !== (customerId || null) || existing.branchId !== (branchId || null) || !existing.amount.equals(amount) || existing.method !== body.method || existing.notes !== (body.notes ?? null) || (fingerprint && existing.submissionFingerprint !== fingerprint)) throw new ConflictException("Idempotency key was already used for another receipt");
       return existing;
     }
@@ -278,12 +281,32 @@ export class ReceiptOperations {
       const allocated = await tx.receipt.aggregate({ where: { [field!]: source.id }, _sum: { amount: true } });
       if (!source.paid.equals(allocated._sum.amount ?? 0)) throw new ConflictException("Legacy paid totals require accounting review before adding receipts");
     }
-    const journal = await this.accounting.postReceipt({ db: tx, userId: user.id, amount, method: body.method, customerId, branchId, sourceId: source?.id, module: source?.module ?? "accounts" });
+    const journal = await this.accounting.postReceipt({ db: tx, userId: user.id, amount, method: body.method, customerId, branchId, sourceId: source?.id, module: source?.module ?? "accounts", ...(foreign ? { date: foreign.date, nominalQuotations: foreign.quotations } : {}) });
     const receiptNo = await this.seq.next("rec", "ZAT-REC", tx);
     const links = Object.fromEntries(RECEIPT_SOURCES.map(name => [name, body[name] || null]));
-    const receipt = await tx.receipt.create({ data: { ...links, id, receiptNo, customerId, branchId, amount, method: body.method, notes: body.notes, journalId: journal.id, submissionFingerprint: fingerprint, batchId } });
+    const receipt = await tx.receipt.create({ data: { ...links, id, receiptNo, customerId, branchId, amount, method: body.method, notes: body.notes, journalId: journal.id, submissionFingerprint: fingerprint, batchId, ...(foreign ? { date: foreign.date } : {}) } });
     if (source) await source.apply(source.paid.plus(amount));
     await this.audit.log({ db: tx, userId: user.id, action: "CREATE", entity: "Receipt", entityId: receipt.id });
+    return receipt;
+  }
+
+  /** Internal settlement workflow only: caller owns the transaction and original line review. */
+  async foreignSourceInTransaction(tx: Prisma.TransactionClient, field: ReceiptSource, id: string, user: AuthUser) {
+    financeAuthority(user); requireReceiptWrites();
+    const source = await this.source(tx, field, id);
+    await this.lockScope(tx, source.customerId, source.branchId);
+    if (source.closed) throw new ConflictException("Source invoice is closed or requires review");
+    const receipts = await tx.receipt.findMany({ where: { [field]: id }, select: { amount: true, foreignAllocations: { select: { id: true } } } });
+    if (receipts.some(row => !row.foreignAllocations.length) || !source.paid.equals(receipts.reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0)))) throw new ConflictException("Unassigned historical PKR receipts require review before foreign allocation");
+    return { id, customerId: source.customerId, branchId: source.branchId, net: source.net, paid: source.paid, module: source.module };
+  }
+
+  async createForeignAllocationInTransaction(tx: Prisma.TransactionClient, body: ReceiptInput, user: AuthUser, key: string, date: Date, rawQuotes: ForeignLineSnapshot[]) {
+    financeAuthority(user); requireReceiptWrites();
+    const quotations = rawQuotes.map(quote => readForeignLinePricing(quote));
+    if (!quotations.length || quotations.length > 100 || quotations.some(quote => !quote) || !quotations.reduce((sum, quote) => sum.plus(quote!.baseAmount), new Prisma.Decimal(0)).equals(money(body.amount, true))) throw new BadRequestException("Foreign allocation must clear complete original quoted lines");
+    const receipt = await this.createInTransaction(tx, body, user, key, undefined, undefined, { date, quotations: quotations as ForeignLineSnapshot[] });
+    await this.audit.log({ db: tx, userId: user.id, action: "REVIEW_RECEIPT", entity: "Receipt", entityId: receipt.id });
     return receipt;
   }
 

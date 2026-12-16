@@ -1,3 +1,6 @@
+import { WorkflowsController } from "./workflows.controller";
+import { flightLegsInput } from "./flight-legs";
+import { holdTicketSeats, changeTicketSeatBooking, ticketSeatBookingDetails } from "./ticket-seat-bookings";
 import { readInvoiceContext } from "../finance/invoice-context";
 import { ResourcesService } from "../resources/resources.service";
 import { ReportsService } from "../reports/reports.service";
@@ -29,7 +32,7 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     const supplier = await db.supplier.create({ data: { name: "Synthetic batch supplier" } });
     const user = { id: staff.id, isSuperAdmin: false, permissions: ["ticket.view", "ticket.create"], branchIds: [branch.id], defaultBranchId: branch.id } as AuthUser;
     const audit = new AuditService(db as never), seq = new SequenceService(db as never), accounting = new AccountingService(db as never, seq, audit);
-    const rows = [0, 1].map(i => ({ ticketNumber: `${tag}-${i}`, customerId: customer.id, supplierId: supplier.id, fare: "0.10", tax: "0.20", cost: "0.10", flights: [{ flightNumber: "SYN1", from: "ISB", to: "DOH", departureAt: "2035-01-02T10:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" }, { flightNumber: "SYN2", from: "DOH", to: "KUL", departureAt: "2035-01-02T14:00:00Z", arrivalAt: "2035-01-02T18:00:00Z" }] }));
+    const rows = [0, 1].map(i => ({ ticketNumber: `${tag}-${i}`, customerId: customer.id, supplierId: supplier.id, gds: i === 0 ? "SABRE" : "WEB", sectorType: "INTERNATIONAL", fare: "0.10", tax: "0.20", cost: "0.10", flights: [{ flightNumber: "SYN1", from: "ISB", to: "DOH", departureAt: "2035-01-02T10:00:00Z", arrivalAt: "2035-01-02T12:00:00Z" }, { flightNumber: "SYN2", from: "DOH", to: "KUL", departureAt: "2035-01-02T14:00:00Z", arrivalAt: "2035-01-02T18:00:00Z" }] }));
     const body = { context: { manualVoucherNo: "SYN-TICKET" }, date: "2035-01-02", notes: "Synthetic two-ticket voucher", tickets: rows };
     const key = randomUUID(), id = ticketVoucherId(user.id, key);
     const results = await Promise.all(Array.from({ length: 4 }, () => postTicketVoucher(db as never, seq, accounting, audit, user, body, key)));
@@ -39,6 +42,24 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     assert.deepEqual(await readInvoiceContext(db as never, user, "TICKET", id), { manualVoucherNo: "SYN-TICKET", consultantName: null, shirkaName: null });
     assert.equal(await db.entryVoucher.count({ where: { id } }), 1);
     assert.equal(await db.ticketSale.count({ where: { id: { startsWith: `${id}_` } } }), 2);
+    assert.equal((results[0].tickets[0].sectors as { gds: string }).gds, "SABRE");
+    assert.equal((results[0].tickets[1].sectors as { sectorType: string }).sectorType, "INTERNATIONAL");
+    const gdsReports = new ReportsService(db as never, accounting);
+    const gdsBefore = await db.journalEntry.count();
+    const gdsRows = await gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02" });
+    const ownGdsRows = gdsRows.rows.filter(row => row.voucher === results[0].voucherNumber);
+    assert.equal(ownGdsRows.length, 2);
+    assert.deepEqual(new Set(ownGdsRows.map(row => row.gds)), new Set(["SABRE", "WEB"]));
+    assert.ok(ownGdsRows.every(row => row.buying === "0.10" && row.selling === "0.30" && row.profit === "0.20" && row.currency === "PKR"));
+    const sabre = await gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02", gds: "SABRE" });
+    assert.equal(sabre.rows.filter(row => row.voucher === results[0].voucherNumber).length, 1);
+    const unknownGds = await gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02", gds: "NOT_RECORDED" });
+    assert.ok(!unknownGds.rows.some(row => row.voucher === results[0].voucherNumber));
+    await assert.rejects(gdsReports.run("gds-tickets", { from: "2035-01-02", to: "2035-01-02", gds: "FORGED" }), { status: 400 });
+    await assert.rejects(gdsReports.run("gds-tickets", { from: "2035-01-02" }), { status: 400 });
+    assert.equal(await db.journalEntry.count(), gdsBefore);
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...body, tickets: body.tickets.map((row, index) => index === 0 ? { ...row, gds: "AMADEUS" } : row) }, key), { status: 409 });
+
     for (const ticket of results[0].tickets) {
       assert.equal(ticket.net.toFixed(2), "0.30"); assert.equal(ticket.profit.toFixed(2), "0.20");
       assert.equal(ticket.entryVoucherId, id);
@@ -97,5 +118,52 @@ test("PG17 multi-ticket atomic issuance, actor-scoped retries and branch rejecti
     await db.auditLog.delete({ where: { id } });
     await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, body, key), { status: 409 });
     assert.equal(await db.ticketSale.count({ where: { id: { startsWith: `${id}_` } } }), 2);
+    const group = await db.ticketGroup.create({ data: { groupNumber: randomUUID(), totalSeats: 5, supplierId: supplier.id, flightItinerary: { version: 1, flights: flightLegsInput(rows[0].flights) } } });
+    const passengers = await Promise.all(Array.from({ length: 4 }, () => db.passenger.create({ data: { fullName: "Synthetic allocated passenger", customerId: customer.id } })));
+    const held = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 2 }, randomUUID());
+    await changeTicketSeatBooking(db as never, audit, user, held.id, "confirm", randomUUID());
+    const allocatedBody = { ...body, seatBookingId: held.id, tickets: rows.map((row, index) => ({ ...row, ticketNumber: randomUUID(), passengerId: passengers[index].id })) };
+    const allocatedKey = randomUUID();
+    const allocatedRows = await Promise.all(Array.from({ length: 4 }, () => postTicketVoucher(db as never, seq, accounting, audit, user, allocatedBody, allocatedKey)));
+    assert.equal(new Set(allocatedRows.map(row => row.id)).size, 1);
+    assert.ok(allocatedRows[0].tickets.every(ticket => ticket.groupId === group.id && ticket.seatBookingId === held.id));
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 2);
+    const issuedDetails = await ticketSeatBookingDetails(db as never, user, held.id);
+    assert.equal(issuedDetails._count.tickets, 2);
+    assert.ok(!("fingerprint" in issuedDetails));
+    await assert.rejects(db.ticketSeatBooking.delete({ where: { id: held.id } }));
+    await assert.rejects(db.ticketSale.update({ where: { id: allocatedRows[0].tickets[0].id }, data: { seatBookingId: "missing-allocation" } }));
+    const reissued = await new WorkflowsController(db as never, seq, audit, accounting, {} as never).reissue(allocatedRows[0].tickets[0].id, { newTicketNumber: randomUUID(), reason: "Synthetic allocation reissue" }, { user } as never);
+    assert.equal(reissued.newTicket.seatBookingId, held.id);
+    assert.equal((await ticketSeatBookingDetails(db as never, user, held.id))._count.tickets, 2);
+
+    await assert.rejects(changeTicketSeatBooking(db as never, audit, user, held.id, "release", randomUUID()), { status: 409 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...allocatedBody, tickets: [{ ...allocatedBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[2].id }] }, randomUUID()), { status: 409 });
+    const secondHeld = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 2 }, randomUUID());
+    const secondBody = { ...allocatedBody, seatBookingId: secondHeld.id, tickets: [{ ...allocatedBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[2].id }] };
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, secondBody, randomUUID()), { status: 409 }); // Holds cannot issue.
+    await changeTicketSeatBooking(db as never, audit, user, secondHeld.id, "confirm", randomUUID());
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], passengerId: passengers[0].id }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, failing, user, secondBody, randomUUID()), /Synthetic batch audit failure/);
+    assert.equal(await db.ticketSale.count({ where: { seatBookingId: secondHeld.id } }), 0);
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], customerId: other.id }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], passengerId: undefined }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], supplierId: "other-supplier" }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [secondBody.tickets[0], { ...secondBody.tickets[0], ticketNumber: randomUUID() }] }, randomUUID()), { status: 400 });
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, tickets: [{ ...secondBody.tickets[0], flights: secondBody.tickets[0].flights.map((leg, index) => index === 0 ? { ...leg, flightNumber: "SYN-OTHER" } : leg) }] }, randomUUID()), { status: 400 });
+    const wrongBranchUser = { ...user, isSuperAdmin: true, defaultBranchId: foreign.id };
+    await assert.rejects(postTicketVoucher(db as never, seq, accounting, audit, wrongBranchUser, { ...secondBody, branchId: foreign.id }, randomUUID()), { status: 404 });
+    const oneHeld = await holdTicketSeats(db as never, seq, audit, user, { groupId: group.id, customerId: customer.id, seats: 1 }, randomUUID());
+    await changeTicketSeatBooking(db as never, audit, user, oneHeld.id, "confirm", randomUUID());
+    const racing = await Promise.allSettled([2,3].map(index => postTicketVoucher(db as never, seq, accounting, audit, user, { ...secondBody, seatBookingId: oneHeld.id, tickets: [{ ...secondBody.tickets[0], ticketNumber: randomUUID(), passengerId: passengers[index].id }] }, randomUUID())));
+    assert.equal(racing.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(await db.ticketSale.count({ where: { seatBookingId: oneHeld.id } }), 1);
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 5);
+    const released = await changeTicketSeatBooking(db as never, audit, user, secondHeld.id, "release", randomUUID());
+    assert.equal(released.status, "RELEASED");
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({ where: { id: group.id } })).reservedSeats, 3);
+    const allAllocated = await db.ticketSale.findMany({ where: { groupId: group.id }, select: { id: true } });
+    const allocatedJournals = await db.journalEntry.findMany({ where: { sourceId: { in: allAllocated.map(row => row.id) } }, include: { lines: true } });
+    for (const entry of allocatedJournals) assert.equal(entry.lines.reduce((n, line) => n.plus(line.debit).minus(line.credit), new Prisma.Decimal(0)).toFixed(2), "0.00");
   } finally { await db.$disconnect(); }
 });

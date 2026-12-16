@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
@@ -271,6 +272,7 @@ model Branch {
   complaints        Complaint[]
   entryVouchers EntryVoucher[]
   transportInvoices TransportInvoice[]
+  transportCancellations TransportCancellationRecord[]
 }
 
 model Currency {
@@ -345,6 +347,7 @@ model RolePermission {
 }
 
 model User {
+  foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
   ticketSeatBookings TicketSeatBooking[]
@@ -381,6 +384,8 @@ model User {
   communications    Communication[]
   entryVouchers EntryVoucher[]
   transportInvoices TransportInvoice[]
+  transportCancellations TransportCancellationRecord[]
+  packageComponentLinks PackageComponentLink[]
 }
 
 model UserRole {
@@ -851,6 +856,7 @@ model ComplaintEvent {
 }
 
 model Customer {
+  foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   ticketSeatBookings TicketSeatBooking[]
   id                String    @id @default(cuid())
@@ -907,9 +913,11 @@ model Customer {
   @@index([countryId])
   @@index([cityId])
   @@index([deletedAt])
+  transportCancellationLines TransportCancellationLine[]
 }
 
 model Passenger {
+  invoiceLines ServiceInvoiceLine[]
   id                 String    @id @default(cuid())
   fullName           String
   fatherName         String?
@@ -1151,6 +1159,7 @@ model UmrahBooking {
   intimations  Intimation[]
   ziyaratLinks ZiyaratAssignment[]
   transports   TransportBooking[]
+  componentLinks PackageComponentLink[]
 }
 
 model UmrahBookingPassenger {
@@ -1355,6 +1364,7 @@ model HotelInventoryDay {
 }
 
 model HotelBooking {
+  invoiceForeignPricing Json?
   id               String             @id @default(cuid())
   bookingNumber    String             @unique
   type             HotelBookingType   @default(TENTATIVE)
@@ -1410,6 +1420,7 @@ model HotelBooking {
   @@index([status])
   receipts Receipt[]
 
+  packageComponentLink PackageComponentLink?
 }
 
 /// Additive multi-hotel stay (does not replace existing HotelBooking columns).
@@ -1609,6 +1620,7 @@ model Supplier {
   @@index([kind])
   @@index([name])
   @@index([deletedAt])
+  transportCancellationLines TransportCancellationLine[]
 }
 
 model Airline {
@@ -1630,6 +1642,8 @@ model Airline {
 
 model TicketSale {
   id            String        @id @default(cuid())
+  ticketPricing Json?
+  foreignPricing Json?
   ticketNumber  String?       @unique
   customerId    String?
   customer      Customer?     @relation(fields: [customerId], references: [id])
@@ -1666,6 +1680,9 @@ model TicketSale {
   status        TicketStatus  @default(BOOKED)
   groupId       String?
   group         TicketGroup?  @relation(fields: [groupId], references: [id])
+  seatBookingId String?
+  seatBooking TicketSeatBooking? @relation(fields: [seatBookingId], references: [id], onDelete: Restrict)
+  @@index([seatBookingId])
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -1679,6 +1696,7 @@ model TicketSale {
   entryVoucher EntryVoucher? @relation(fields: [entryVoucherId], references: [id], onDelete: Restrict)
   @@index([entryVoucherId])
 
+  packageComponentLink PackageComponentLink?
 }
 
 model TicketRefund {
@@ -1746,6 +1764,7 @@ model TicketGroup {
 }
 
 model TicketSeatBooking {
+  tickets TicketSale[]
   flightItinerary Json?
   id String @id
   bookingNumber String @unique
@@ -1841,6 +1860,7 @@ model Driver {
 }
 
 model TransportBooking {
+  foreignPricing Json?
   flightItinerary Json?
   invoiceId String?
   invoice TransportInvoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
@@ -1889,6 +1909,8 @@ model TransportBooking {
   @@index([supplierId])
   receipts Receipt[]
 
+  cancellationLine TransportCancellationLine?
+  packageComponentLink PackageComponentLink?
 }
 
 model TransportVoucher {
@@ -1900,6 +1922,7 @@ model TransportVoucher {
 }
 
 model VisaApplication {
+  invoiceLines ServiceInvoiceLine[]
   id            String       @id @default(cuid())
   applicationNo String       @unique
   category      VisaCategory
@@ -1965,6 +1988,10 @@ model AgentCommission {
 }
 
 model ChartOfAccount {
+  transportRefundDifferenceLines TransportCancellationLine[] @relation("TransportRefundDifference")
+  foreignSettlementCash ForeignSettlement[] @relation("ForeignSettlementCash")
+  foreignSettlementGains ForeignSettlement[] @relation("ForeignSettlementGain")
+  foreignSettlementLosses ForeignSettlement[] @relation("ForeignSettlementLoss")
   id        String           @id @default(cuid())
   code      String           @unique
   name      String
@@ -1986,6 +2013,7 @@ model ChartOfAccount {
 }
 
 model JournalEntry {
+  foreignSettlement ForeignSettlement?
   id           String        @id @default(cuid())
   entryNumber  String        @unique
   date         DateTime
@@ -2004,10 +2032,14 @@ model JournalEntry {
   @@index([status])
   @@index([kind])
   @@index([module, sourceId])
+  transportCancellationLinks TransportCancellationJournalLink[] @relation("TransportCancellationJournal")
+  transportCancellationOriginals TransportCancellationJournalLink[] @relation("TransportCancellationOriginal")
 }
 
 model JournalLine {
+  foreignSettlementAllocation ForeignSettlementAllocation?
   id        String         @id @default(cuid())
+  foreignPricing Json?
   journalId String
   journal   JournalEntry   @relation(fields: [journalId], references: [id], onDelete: Cascade)
   accountId String
@@ -2043,6 +2075,9 @@ model Payment {
 }
 
 model Receipt {
+  foreignAllocations ForeignSettlementAllocation[]
+  @@index([bookingId])
+  @@index([journalId])
   batchId String?
   batch ReceiptBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
   id              String         @id @default(cuid())
@@ -2124,6 +2159,7 @@ model Expense {
 
 model ServiceInvoice {
   id            String               @id @default(cuid())
+  foreignPricing Json?
   kind          String               @default("GENERAL")
   invoiceNumber String               @unique
   customerId    String?
@@ -2153,6 +2189,13 @@ model ServiceInvoice {
 }
 
 model ServiceInvoiceLine {
+  foreignPricing Json?
+  passengerId String?
+  passenger Passenger? @relation(fields: [passengerId], references: [id], onDelete: Restrict)
+  visaApplicationId String?
+  visaApplication VisaApplication? @relation(fields: [visaApplicationId], references: [id], onDelete: Restrict)
+  @@index([passengerId])
+  @@index([visaApplicationId])
   id          String         @id @default(cuid())
   visaDetails Json?
   invoiceId   String
@@ -2378,4 +2421,136 @@ model TransportInvoice {
   createdAt DateTime @default(now())
   bookings TransportBooking[]
   @@index([branchId, date])
+  cancellationRecord TransportCancellationRecord?
+}
+
+model TransportCancellationRecord {
+  id String @id
+  invoiceId String @unique
+  invoice TransportInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  date DateTime
+  reason String
+  method String
+  requestHash String @db.VarChar(64)
+  originalFingerprint String
+  createdAt DateTime @default(now())
+  lines TransportCancellationLine[]
+  @@index([branchId, date])
+}
+
+model PackageComponentLink {
+  id String @id
+  bookingId String
+  booking UmrahBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  componentIndex Int
+  kind String
+  ticketSaleId String? @unique
+  ticketSale TicketSale? @relation(fields: [ticketSaleId], references: [id], onDelete: Restrict)
+  hotelBookingId String? @unique
+  hotelBooking HotelBooking? @relation(fields: [hotelBookingId], references: [id], onDelete: Restrict)
+  transportBookingId String? @unique
+  transportBooking TransportBooking? @relation(fields: [transportBookingId], references: [id], onDelete: Restrict)
+  componentHash String @db.VarChar(64)
+  requestHash String @db.VarChar(64)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  @@unique([bookingId, componentIndex])
+}
+
+model TransportCancellationLine {
+  foreignAllocationId String? @unique
+  foreignAllocation ForeignSettlementAllocation? @relation(fields: [foreignAllocationId], references: [id], onDelete: Restrict)
+  foreignPricing Json?
+  differenceAccountId String?
+  differenceAccount ChartOfAccount? @relation("TransportRefundDifference", fields: [differenceAccountId], references: [id], onDelete: Restrict)
+  id String @id
+  cancellationId String
+  cancellation TransportCancellationRecord @relation(fields: [cancellationId], references: [id], onDelete: Restrict)
+  bookingId String @unique
+  booking TransportBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  supplierId String?
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  originalSelling Decimal @db.Decimal(18,2)
+  originalCost Decimal @db.Decimal(18,2)
+  originalPaid Decimal @db.Decimal(18,2)
+  customerFee Decimal @db.Decimal(18,2)
+  supplierFee Decimal @db.Decimal(18,2)
+  refundAmount Decimal @db.Decimal(18,2)
+  receiptIds String[]
+  journals TransportCancellationJournalLink[]
+  @@index([cancellationId])
+}
+
+model TransportCancellationJournalLink {
+  id String @id @default(cuid())
+  lineId String
+  line TransportCancellationLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  role String
+  journalId String @unique
+  journal JournalEntry @relation("TransportCancellationJournal", fields: [journalId], references: [id], onDelete: Restrict)
+  originalJournalId String?
+  originalJournal JournalEntry? @relation("TransportCancellationOriginal", fields: [originalJournalId], references: [id], onDelete: Restrict)
+  @@unique([lineId, role])
+  @@index([originalJournalId])
+}
+
+model ForeignSettlement {
+  id String @id
+  settlementNumber String @unique
+  fingerprint String @db.VarChar(64)
+  date DateTime
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  currency String
+  roe String @db.VarChar(18)
+  nativeAmount Decimal @db.Decimal(18, 2)
+  bookedPKR Decimal @db.Decimal(18, 2)
+  receivedPKR Decimal @db.Decimal(18, 2)
+  gainPKR Decimal @db.Decimal(18, 2)
+  lossPKR Decimal @db.Decimal(18, 2)
+  method String
+  cashAccountId String
+  cashAccount ChartOfAccount @relation("ForeignSettlementCash", fields: [cashAccountId], references: [id], onDelete: Restrict)
+  gainAccountId String?
+  gainAccount ChartOfAccount? @relation("ForeignSettlementGain", fields: [gainAccountId], references: [id], onDelete: Restrict)
+  lossAccountId String?
+  lossAccount ChartOfAccount? @relation("ForeignSettlementLoss", fields: [lossAccountId], references: [id], onDelete: Restrict)
+  fxJournalId String? @unique
+  fxJournal JournalEntry? @relation(fields: [fxJournalId], references: [id], onDelete: Restrict)
+  pricing Json
+  createdAt DateTime @default(now())
+  allocations ForeignSettlementAllocation[]
+
+  @@index([customerId, date])
+  @@index([branchId, date])
+}
+
+model ForeignSettlementAllocation {
+  transportRefundLine TransportCancellationLine?
+  id String @id
+  settlementId String
+  settlement ForeignSettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  originalJournalLineId String @unique
+  originalJournalLine JournalLine @relation(fields: [originalJournalLineId], references: [id], onDelete: Restrict)
+  receiptId String
+  receipt Receipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  nativeAmount Decimal @db.Decimal(18, 2)
+  bookedPKR Decimal @db.Decimal(18, 2)
+  receivedPKR Decimal @db.Decimal(18, 2)
+  originalQuotation Json
+  createdAt DateTime @default(now())
+
+  @@index([settlementId])
+  @@index([receiptId])
 }
