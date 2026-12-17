@@ -18,6 +18,7 @@ import { submissionId } from "../common/submission-id";
 import { postServiceVoucher } from "./service-vouchers";
 import { readVisaLineQuotations } from "./visa-line-quotations";
 import { ForeignSettlements } from "./foreign-settlements";
+import { SupplierForeignSettlements } from "./supplier-foreign-settlements";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -34,6 +35,31 @@ export class FinanceController {
   }
 
   private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+  private get supplierForeignSettlements() { return new SupplierForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+
+  @Post("supplier-foreign-settlements")
+  @RequirePermission("account.post")
+  supplierForeignPost(@Body() body: unknown, @Req() req: Request & {user:AuthUser}, @Headers("idempotency-key") key?:string) { return this.supplierForeignSettlements.post(req.user,body,key); }
+
+  @Get("supplier-foreign-settlements/candidates")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.post")
+  supplierForeignCandidates(@Query() query:{supplierId?:string;branchId?:string;currency?:string}, @Req() req:Request & {user:AuthUser}) { return this.supplierForeignSettlements.candidates(query,req.user); }
+
+  @Get("supplier-foreign-settlements/submission/:key")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.view")
+  supplierForeignSubmission(@Param("key") key:string,@Req() req:Request & {user:AuthUser}) {return this.supplierForeignSettlements.submission(req.user,key);}
+
+  @Get("supplier-foreign-settlements/:id")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.view")
+  supplierForeignDetails(@Param("id") id:string,@Req() req:Request & {user:AuthUser}) {return this.supplierForeignSettlements.details(req.user,id);}
+
+  @Get("supplier-foreign-settlements")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.view")
+  supplierForeignHistory(@Query() query:{page?:string},@Req() req:Request & {user:AuthUser}) {return this.supplierForeignSettlements.history(req.user,query);}
 
   @Post("foreign-settlements")
   @RequirePermission("account.post")

@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  supplierForeignSettlements SupplierForeignSettlement[]
   foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
@@ -347,6 +348,7 @@ model RolePermission {
 }
 
 model User {
+  supplierForeignSettlements SupplierForeignSettlement[]
   foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
   invoiceContexts InvoiceContext[]
@@ -1587,6 +1589,7 @@ model HotelVoucher {
 }
 
 model Supplier {
+  supplierForeignSettlements SupplierForeignSettlement[]
   ticketGroups TicketGroup[]
   id           String    @id @default(cuid())
   name         String
@@ -1988,6 +1991,8 @@ model AgentCommission {
 }
 
 model ChartOfAccount {
+  supplierSettlementCash SupplierForeignSettlement[] @relation("SupplierSettlementCash")
+  supplierSettlementDifference SupplierForeignSettlement[] @relation("SupplierSettlementDifference")
   transportRefundDifferenceLines TransportCancellationLine[] @relation("TransportRefundDifference")
   foreignSettlementCash ForeignSettlement[] @relation("ForeignSettlementCash")
   foreignSettlementGains ForeignSettlement[] @relation("ForeignSettlementGain")
@@ -2037,6 +2042,7 @@ model JournalEntry {
 }
 
 model JournalLine {
+  supplierForeignAllocation SupplierForeignAllocation?
   foreignSettlementAllocation ForeignSettlementAllocation?
   id        String         @id @default(cuid())
   foreignPricing Json?
@@ -2052,6 +2058,7 @@ model JournalLine {
 }
 
 model Payment {
+  supplierForeignSettlement SupplierForeignSettlement?
   id              String         @id @default(cuid())
   paymentNo       String         @unique
   supplierId      String?
@@ -2553,4 +2560,46 @@ model ForeignSettlementAllocation {
 
   @@index([settlementId])
   @@index([receiptId])
+}
+
+model SupplierForeignSettlement {
+ id String @id
+ settlementNumber String @unique
+ fingerprint String @db.VarChar(64)
+ createdById String
+ createdBy User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+ supplierId String
+ supplier Supplier @relation(fields:[supplierId],references:[id],onDelete:Restrict)
+ branchId String
+ branch Branch @relation(fields:[branchId],references:[id],onDelete:Restrict)
+ paymentId String @unique
+ payment Payment @relation(fields:[paymentId],references:[id],onDelete:Restrict)
+ cashAccountId String
+ cashAccount ChartOfAccount @relation("SupplierSettlementCash",fields:[cashAccountId],references:[id],onDelete:Restrict)
+ differenceAccountId String?
+ differenceAccount ChartOfAccount? @relation("SupplierSettlementDifference",fields:[differenceAccountId],references:[id],onDelete:Restrict)
+ date DateTime
+ currency String
+ roe String @db.VarChar(18)
+ nativeAmount Decimal @db.Decimal(18,2)
+ bookedPKR Decimal @db.Decimal(18,2)
+ paidPKR Decimal @db.Decimal(18,2)
+ gainPKR Decimal @db.Decimal(18,2)
+ lossPKR Decimal @db.Decimal(18,2)
+ pricing Json
+ allocations SupplierForeignAllocation[]
+ createdAt DateTime @default(now())
+ @@index([supplierId,branchId,date])
+}
+model SupplierForeignAllocation {
+ id String @id
+ settlementId String
+ settlement SupplierForeignSettlement @relation(fields:[settlementId],references:[id],onDelete:Restrict)
+ originalJournalLineId String @unique
+ originalJournalLine JournalLine @relation(fields:[originalJournalLineId],references:[id],onDelete:Restrict)
+ originalQuotation Json
+ nativeAmount Decimal @db.Decimal(18,2)
+ bookedPKR Decimal @db.Decimal(18,2)
+ paidPKR Decimal @db.Decimal(18,2)
+ @@index([settlementId])
 }
