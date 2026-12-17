@@ -5,6 +5,7 @@ import {randomUUID} from "node:crypto";
 import {PrismaClient,Prisma} from "@prisma/client";
 import {postTransportInvoice,transportInvoiceDetails} from "./transport-invoices";
 import {ForeignTransportRefunds} from "./foreign-transport-refunds";
+import {SupplierForeignSettlements} from "../finance/supplier-foreign-settlements";
 import {ForeignSettlements} from "../finance/foreign-settlements";
 import {AccountingService} from "../finance/accounting.service";
 import {SequenceService} from "../common/sequence.service";
@@ -65,5 +66,15 @@ test("PG17 quoted transport full refund preserves actual payout, original nomina
  const count=await db.transportCancellationRecord.count(),journalCount=await db.journalEntry.count(),broken={log:async()=>{throw new Error("Synthetic refund audit failure");}};
  await assert.rejects(new ForeignTransportRefunds(db as never,accounting,broken as never).post(actor,next.id,nextBody,randomUUID()));assert.equal(await db.transportCancellationRecord.count(),count);assert.equal(await db.journalEntry.count(),journalCount);assert.notEqual((await db.transportBooking.findUniqueOrThrow({where:{id:next.bookings[0].id}})).status,"CANCELLED");
  await assert.rejects(refunds.post({...actor,isSuperAdmin:false},next.id,nextBody,randomUUID()),{status:403});
+ // Supplier payment followed by a reviewed transport refund leaves a recoverable native supplier credit.
+ const paidSupplier=await db.supplier.create({data:{name:"Synthetic paid transport supplier"}});
+ const paidInvoice=await postTransportInvoice(db as never,seq,accounting,audit,actor,{date:"2001-01-01",trips:[{customerId:customer.id,supplierId:paidSupplier.id,pickup:"Synthetic paid airport",dropoff:"Synthetic paid hotel",tripDate:"2001-02-01",tripTime:"10:00",paxCount:1,cost:"750.00",sellingPrice:"12500.00",foreignPricing:{buying:{currency:"SAR",amount:"10",roe:"75"},selling:{currency:"USD",amount:"100",roe:"125"}}}]},randomUUID());
+ const customerOpen=(await settlements.candidates({customerId:customer.id,branchId:branch.id,currency:"USD"},actor)).rows.filter(r=>r.invoiceKey==="transportBookingId:"+paidInvoice.bookings[0].id);
+ await settlements.post(actor,{date:"2001-01-02",customerId:customer.id,branchId:branch.id,currency:"USD",roe:"150",method:"BANK",fxAccountId:gain.id,reviewed:true,lines:customerOpen.map(r=>({lineId:r.lineId,reviewToken:r.reviewToken}))},randomUUID());
+ const supplierPayments=new SupplierForeignSettlements(db as never,seq,audit,accounting),supplierQuery={supplierId:paidSupplier.id,branchId:branch.id,currency:"SAR"},supplierOpen=(await supplierPayments.candidates(supplierQuery,actor)).rows;
+ await supplierPayments.post(actor,{...supplierQuery,date:"2001-01-02",roe:"75",method:"BANK",reviewed:true,lines:supplierOpen.map(r=>({lineId:r.lineId,reviewToken:r.reviewToken}))},randomUUID());
+ const paidPreview=await refunds.preview(actor,paidInvoice.id),paidBody={...body,lines:paidPreview.rows.map(r=>({...body.lines[0],bookingId:r.bookingId,reviewToken:r.reviewToken}))};
+ assert.equal((await refunds.post(actor,paidInvoice.id,paidBody,randomUUID())).cancellation?.settlement?.lines[0].refundAmount,"13500.00");
+ const paidLedger=await reports.run("foreign-supplier-ledger",{...window,currency:"SAR",partyId:paidSupplier.id});assert.equal(new Prisma.Decimal(String(paidLedger.rows.at(-1)?.balance)).abs().toFixed(2),"8.00");
  }finally{await db.$disconnect();}
 });

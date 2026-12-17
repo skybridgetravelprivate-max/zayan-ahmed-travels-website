@@ -192,7 +192,10 @@ DECLARE modules text[];e record;v_transition boolean:=false;BEGIN
   IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Supplier-settled source cannot be deleted';END IF;
   FOR e IN SELECT * FROM jsonb_each(to_jsonb(OLD)) WHERE key=ANY(ARRAY['id','branchId','supplierId','customerId','cost','net','fare','tax','discount','sellingPrice','foreignPricing','ticketPricing','packageComponents','invoiceForeignPricing','status','cancelledAt','deletedAt','invoiceId']) LOOP
    IF e.value IS DISTINCT FROM to_jsonb(NEW)->e.key THEN
-    IF e.key IN('status','cancelledAt') THEN IF NOT v_transition THEN v_transition:=invoice_refund_source_transition(TG_TABLE_NAME,to_jsonb(OLD),to_jsonb(NEW));END IF;IF NOT v_transition THEN RAISE EXCEPTION 'Supplier-settled invoice requires reviewed currency reversal';END IF;
+    IF e.key IN('status','cancelledAt') THEN IF NOT v_transition THEN
+     IF TG_TABLE_NAME='TransportBooking' AND to_jsonb(NEW)->>'status'='CANCELLED' AND upper(coalesce(to_jsonb(OLD)->>'status','')) IN('RESERVED','CONFIRMED') AND to_jsonb(NEW)->'cancelledAt' IS NOT DISTINCT FROM to_jsonb(OLD)->'cancelledAt' THEN PERFORM validate_foreign_transport_refund(OLD.id);v_transition:=true;
+     ELSE v_transition:=invoice_refund_source_transition(TG_TABLE_NAME,to_jsonb(OLD),to_jsonb(NEW));END IF;
+    END IF;IF NOT v_transition THEN RAISE EXCEPTION 'Supplier-settled invoice requires reviewed currency reversal';END IF;
     ELSE RAISE EXCEPTION 'Supplier-settled commercial evidence is immutable';END IF;
    END IF;
   END LOOP;
@@ -203,7 +206,9 @@ REVOKE ALL ON FUNCTION supplier_foreign_source_guard() FROM PUBLIC;
 CREATE OR REPLACE FUNCTION supplier_foreign_new_journal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 BEGIN
  IF NEW.kind<>'RECEIPT' AND EXISTS(SELECT 1 FROM "SupplierForeignAllocation" a JOIN "JournalLine" l ON l.id=a."originalJournalLineId" JOIN "JournalEntry" j ON j.id=l."journalId" WHERE j.module=NEW.module AND j."sourceId"=NEW."sourceId") THEN
-  IF NOT EXISTS(SELECT 1 FROM "InvoiceForeignRefund" h WHERE h.snapshot->>'module'=NEW.module AND h.snapshot->>'id'=NEW."sourceId" AND NOT EXISTS(SELECT 1 FROM "AuditLog" a WHERE a.id=h.id AND a.action='POST_FOREIGN_INVOICE_REFUND')) THEN RAISE EXCEPTION 'Supplier-settled source requires reviewed currency reversal';END IF;
+  IF NOT EXISTS(SELECT 1 FROM "InvoiceForeignRefund" h WHERE h.snapshot->>'module'=NEW.module AND h.snapshot->>'id'=NEW."sourceId" AND NOT EXISTS(SELECT 1 FROM "AuditLog" a WHERE a.id=h.id AND a.action='POST_FOREIGN_INVOICE_REFUND'))
+   AND NOT (NEW.module='transport' AND EXISTS(SELECT 1 FROM "TransportCancellationLine" l JOIN "TransportCancellationRecord" h ON h.id=l."cancellationId" WHERE l."bookingId"=NEW."sourceId" AND l."foreignAllocationId" IS NOT NULL AND l."foreignPricing" IS NOT NULL AND NOT EXISTS(SELECT 1 FROM "AuditLog" a WHERE a.id=h.id AND a.action='CANCEL_AND_REFUND_FOREIGN_TRANSPORT')))
+   THEN RAISE EXCEPTION 'Supplier-settled source requires reviewed currency reversal';END IF;
  END IF;RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION supplier_foreign_new_journal_guard() FROM PUBLIC;
