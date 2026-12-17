@@ -1,7 +1,7 @@
 "use client";
 import { quotationCurrencies } from "../../../backend/packages/config/foreign-pricing.cjs";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ticketGds } from "../../../backend/packages/config/ticket-route-details.cjs";
 import { ReferenceInput } from "./ManagementWorkspace";
 
@@ -29,6 +29,12 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const requestVersion = useRef(0);
+
+  function clearReport() {
+    requestVersion.current++;
+    setResult(null); setApplied(null); setError(""); setLoading(false);
+  }
 
   useEffect(() => {
     let active = true;
@@ -40,13 +46,15 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
   }, [initialReport]);
 
   async function run(key: string, query: string, page = 1) {
-    setLoading(true); setError(""); setResult(null);
+    const version = ++requestVersion.current;
+    setLoading(true); setError(""); setResult(null); setApplied(null);
     try {
       const data = await read(`/api/v1/reports/run/${encodeURIComponent(key)}?${query}&page=${page}&pageSize=50`);
       if (!data || !Array.isArray(data.rows) || data.rows.some((r: unknown) => !r || typeof r !== "object" || Array.isArray(r)) || !Number.isSafeInteger(data.total) || data.total < 0 || data.page !== page || data.pageSize !== 50) throw new Error("The report response could not be verified.");
+      if (version !== requestVersion.current) return;
       setResult(data); setApplied({ key, query });
-    } catch (e) { setError(e instanceof Error ? e.message : "The report could not be loaded."); }
-    finally { setLoading(false); }
+    } catch (e) { if (version === requestVersion.current) setError(e instanceof Error ? e.message : "The report could not be loaded."); }
+    finally { if (version === requestVersion.current) setLoading(false); }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -92,7 +100,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
   const activeReport = catalog.find(r => r.key === applied?.key);
   return <section className="space-y-4">
     <header><h1>Reports</h1><p className="text-muted">Posted accounting and service reports across all branches. Super Admin access only.</p></header>
-    <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
+    <form onSubmit={submit} onChange={clearReport} onInvalidCapture={clearReport} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
       {selected.endsWith("account-ledger") && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {selected.startsWith("foreign-") && <label>Currency<select name="currency" className={control} required>{quotationCurrencies.filter(code => code !== "PKR").map(code => <option key={code} value={code}>{code}</option>)}</select></label>}
@@ -109,7 +117,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     {!dated(selected) && <p>Receivables show the current outstanding position; date filters do not apply.</p>}
     {error && <p role="alert">{error}</p>}
     {loading && <p role="status">Loading report…</p>}
-    {result && applied && <div className="space-y-3">
+    {result && applied && applied.key === selected && <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>{activeReport?.label || "Report"}</h2><a className={`${control} underline`} href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=csv`}>Export CSV</a></div>
       {applied.key === "customer-invoices" && <a className={`${control} inline-block underline`} target="_blank" rel="noreferrer" href={`/api/v1/reports/run/customer-invoices?${applied.query}&format=pdf`}>Open combined PDF</a>}
       {applied.key !== "customer-invoices" && <p><a className={`${control} inline-block underline`} target="_blank" rel="noreferrer" href={`/api/v1/reports/run/${encodeURIComponent(applied.key)}?${applied.query}&format=pdf`}>Open internal report PDF</a> <span className="text-muted">Includes all matching rows, up to 250. May contain confidential accounting values.</span></p>}
