@@ -1,6 +1,6 @@
 import {readForeignPricing,foreignLinePricing,type ForeignPricingSnapshot} from "../../backend/packages/config/foreign-pricing.cjs";
 import {moneyCents} from "./accounting-money";
-export const invoiceRefundFamilies={ticket:{label:"Ticket",resource:"ticket-sales"},hotel:{label:"Hotel",resource:"hotel-bookings"},package:{label:"Package",resource:"umrah-bookings"},invoice:{label:"General / visa invoice",resource:"service-invoices"}};
+export const invoiceRefundFamilies={ticket:{label:"Ticket",resource:"tickets"},hotel:{label:"Hotel",resource:"hotel-bookings"},package:{label:"Package",resource:"umrah-bookings"},invoice:{label:"General / visa invoice",resource:"service-invoices"}};
 export type InvoiceRefundFamily=keyof typeof invoiceRefundFamilies;
 export type InvoiceRefundRow={allocationId:string;original:ForeignPricingSnapshot;receipt:{currency:string;nativeAmount:string;bookedPKR:string;actualPKR:string};receiptDate:string;reviewToken:string};
 export type InvoiceRefundPreview={kind:InvoiceRefundFamily;id:string;reference:string;branchId:string;date:string;rows:InvoiceRefundRow[]};
