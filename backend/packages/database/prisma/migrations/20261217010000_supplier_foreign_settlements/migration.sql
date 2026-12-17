@@ -36,7 +36,7 @@ DO $$ DECLARE r text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP
 CREATE FUNCTION supplier_foreign_evidence_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 DECLARE s "SupplierForeignSettlement"%ROWTYPE;p "Payment"%ROWTYPE;j "JournalEntry"%ROWTYPE;v_id text;v_count integer;
 BEGIN
- v_id:=CASE WHEN TG_TABLE_NAME='SupplierForeignSettlement' THEN NEW.id ELSE NEW."settlementId" END;
+ v_id:=CASE WHEN TG_TABLE_NAME='SupplierForeignSettlement' THEN to_jsonb(NEW)->>'id' ELSE to_jsonb(NEW)->>'settlementId' END;
  SELECT * INTO STRICT s FROM "SupplierForeignSettlement" WHERE id=v_id;
  SELECT * INTO STRICT p FROM "Payment" WHERE id=s."paymentId";
  SELECT * INTO STRICT j FROM "JournalEntry" WHERE id=p."journalId";
