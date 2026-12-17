@@ -40,7 +40,7 @@ export class SupplierForeignSettlements{
  private async party(tx:Prisma.TransactionClient,supplierId:string,branchId:string){
   await tx.$queryRaw`SELECT id FROM "Branch" WHERE id=${branchId} FOR SHARE`;await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id=${supplierId} FOR SHARE`;
   const [supplier,branch]=await Promise.all([tx.supplier.findUnique({where:{id:supplierId}}),tx.branch.findUnique({where:{id:branchId}})]);
-  if(!supplier||supplier.deletedAt||!branch||branch.status!=="ACTIVE")throw new NotFoundException("Supplier or branch unavailable");
+  if(!supplier||supplier.deletedAt||supplier.status!=="ACTIVE"||!branch||branch.status!=="ACTIVE")throw new NotFoundException("Supplier or branch unavailable");
   // Unassigned legacy AP debits cannot be inferred to settle a particular original quotation.
   const ambiguous=await tx.journalLine.findFirst({where:{partyType:"supplier",partyId:supplierId,account:{code:GL.AP},debit:{gt:0},journal:{branchId,status:{in:["POSTED","REVERSED"]},NOT:{module:"supplier-foreign-settlement"}}},select:{id:true}});
   if(ambiguous)throw conflict();return {supplier:supplier.name,branch:branch.name};

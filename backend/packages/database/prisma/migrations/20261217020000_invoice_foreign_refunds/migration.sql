@@ -156,8 +156,8 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION deferred_invoice_foreign_refund() FROM PUBLIC;
 CREATE CONSTRAINT TRIGGER deferred_invoice_foreign_refund_header AFTER INSERT ON "InvoiceForeignRefund" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION deferred_invoice_foreign_refund();
-CREATE CONSTRAINT TRIGGER deferred_invoice_foreign_refund_line AFTER INSERT ON "InvoiceForeignRefundLine" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION deferred_invoice_foreign_refund();
-CREATE CONSTRAINT TRIGGER deferred_invoice_foreign_refund_link AFTER INSERT ON "InvoiceForeignRefundJournal" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION deferred_invoice_foreign_refund();
+-- One complete deferred check owns the whole new refund. Its mandatory audit seal
+-- prevents later line/link inserts, avoiding quadratic full-invoice validation.
 
 CREATE FUNCTION invoice_refund_source_transition(v_table text,v_old jsonb,v_new jsonb) RETURNS boolean LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 DECLARE h "InvoiceForeignRefund"%ROWTYPE;v_field text;v_status text;v_id text;BEGIN
@@ -232,5 +232,27 @@ CREATE TRIGGER immutable_invoice_foreign_refund_journal_line BEFORE INSERT OR UP
 DO $$ DECLARE r text;f text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN
  FOREACH f IN ARRAY ARRAY['deferred_invoice_foreign_refund()','invoice_refund_leg(text,numeric,numeric,text,text,jsonb)','assert_invoice_refund_journal(text,jsonb,text,text)','validate_invoice_foreign_refund(text)','invoice_refund_source_transition(text,jsonb,jsonb)','immutable_invoice_foreign_refund()','protect_foreign_settled_source()','supplier_foreign_source_guard()','supplier_foreign_new_journal_guard()'] LOOP EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM %I',f,r);END LOOP;
  END IF;END LOOP;END $$;
-COMMIT;
+CREATE FUNCTION immutable_refunded_invoice_source() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+DECLARE v_field text;h_id text;k text;BEGIN
+ v_field:=CASE TG_TABLE_NAME WHEN 'TicketSale' THEN 'ticketSaleId' WHEN 'HotelBooking' THEN 'hotelBookingId' WHEN 'UmrahBooking' THEN 'bookingId' ELSE 'serviceInvoiceId' END;
+ SELECT h.id INTO h_id FROM "InvoiceForeignRefund" h WHERE to_jsonb(h)->>v_field=OLD.id;
+ IF h_id IS NOT NULL THEN
+  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Refunded invoice history cannot be deleted';END IF;
+  FOREACH k IN ARRAY ARRAY['id','customerId','branchId','supplierId','net','cost','profit','sellingPrice','fare','tax','discount','commission','foreignPricing','ticketPricing','invoiceForeignPricing','packageComponents','currency','exchangeRate','paid','paidAmount','balance','paymentStatus','seatBookingId','groupId','entryVoucherId'] LOOP IF to_jsonb(OLD)->k IS DISTINCT FROM to_jsonb(NEW)->k THEN RAISE EXCEPTION 'Refunded invoice financial history is immutable';END IF;END LOOP;
+  IF to_jsonb(OLD)->'status' IS DISTINCT FROM to_jsonb(NEW)->'status' OR to_jsonb(OLD)->'cancelledAt' IS DISTINCT FROM to_jsonb(NEW)->'cancelledAt' THEN PERFORM invoice_refund_source_transition(TG_TABLE_NAME,to_jsonb(OLD),to_jsonb(NEW));END IF;
+  IF TG_TABLE_NAME='UmrahBooking' AND to_jsonb(NEW)->>'workflowStep'<>'Cancelled' THEN RAISE EXCEPTION 'Refunded package workflow cannot be reopened';END IF;
+ END IF;IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION immutable_refunded_invoice_source() FROM PUBLIC;
+DO $$ DECLARE t text;BEGIN FOREACH t IN ARRAY ARRAY['TicketSale','HotelBooking','UmrahBooking','ServiceInvoice'] LOOP EXECUTE format('CREATE TRIGGER immutable_refunded_invoice_source BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION immutable_refunded_invoice_source()',t);END LOOP;END $$;
+CREATE FUNCTION immutable_refunded_service_line() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+DECLARE a text;b text;BEGIN
+ IF TG_OP<>'INSERT' THEN a:=OLD."invoiceId";END IF;IF TG_OP<>'DELETE' THEN b:=NEW."invoiceId";END IF;
+ IF EXISTS(SELECT 1 FROM "InvoiceForeignRefund" WHERE "serviceInvoiceId" IN(a,b)) THEN RAISE EXCEPTION 'Refunded invoice lines are immutable';END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION immutable_refunded_service_line() FROM PUBLIC;
+CREATE TRIGGER immutable_refunded_service_line BEFORE INSERT OR UPDATE OR DELETE ON "ServiceInvoiceLine" FOR EACH ROW EXECUTE FUNCTION immutable_refunded_service_line();
+DO $$ DECLARE r text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('REVOKE ALL ON FUNCTION immutable_refunded_invoice_source(),immutable_refunded_service_line() FROM %I',r);END IF;END LOOP;END $$;
 
+COMMIT;
