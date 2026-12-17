@@ -140,7 +140,7 @@ BEGIN
   PERFORM assert_invoice_refund_journal(link."journalId",expected,h.id,'CANCELLATION');v_expected_count:=v_expected_count+1;
  END LOOP;
  IF (SELECT count(*) FROM "InvoiceForeignRefundJournal" WHERE "refundId"=h.id)<>v_expected_count THEN RAISE EXCEPTION 'Unexpected refund journals';END IF;
- IF EXISTS(SELECT 1 FROM "JournalLine" ar JOIN "JournalEntry" j ON j.id=ar."journalId" WHERE j.kind='SALE' AND j.module=h.snapshot->>'module' AND j."sourceId"=h.snapshot->>'id' AND ar."accountId"=v_ar AND NOT EXISTS(SELECT 1 FROM "InvoiceForeignRefundLine" l JOIN "ForeignSettlementAllocation" a ON a.id=l."allocationId" WHERE l."refundId"=h.id AND a."originalJournalLineId"=ar.id)) THEN RAISE EXCEPTION 'Refund does not cover complete invoice';END IF;
+ IF EXISTS(SELECT 1 FROM "JournalLine" original_ar JOIN "JournalEntry" original_entry ON original_entry.id=original_ar."journalId" WHERE original_entry.kind='SALE' AND original_entry.module=h.snapshot->>'module' AND original_entry."sourceId"=h.snapshot->>'id' AND original_ar."accountId"=v_ar AND NOT EXISTS(SELECT 1 FROM "InvoiceForeignRefundLine" refund_line JOIN "ForeignSettlementAllocation" allocation_row ON allocation_row.id=refund_line."allocationId" WHERE refund_line."refundId"=h.id AND allocation_row."originalJournalLineId"=original_ar.id)) THEN RAISE EXCEPTION 'Refund does not cover complete invoice';END IF;
 END $$;
 REVOKE ALL ON FUNCTION validate_invoice_foreign_refund(text) FROM PUBLIC;
 

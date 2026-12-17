@@ -37,6 +37,10 @@ export class FinanceController {
 
   private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
   private get invoiceForeignRefunds() { return new ForeignInvoiceRefunds(this.prisma,this.seq,this.audit,this.accounting); }
+  @Get("invoice-foreign-refunds")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.view")
+  invoiceForeignHistory(@Query() query:{page?:string},@Req() req:Request & {user:AuthUser}){return this.invoiceForeignRefunds.history(req.user,query);}
   @Get("invoice-foreign-refunds/:kind/:sourceId/preview")
   @Header("Cache-Control","private, no-store")
   @RequirePermission("account.reverse")

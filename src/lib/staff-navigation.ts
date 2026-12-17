@@ -1,6 +1,7 @@
 import type { ManagementModule } from "./staff-management";
 import { workflowsFor } from "./staff-workflows";
 export function moduleHref(key: string) {
+  if (key === "invoice-foreign-refund") return "/admin/invoice-foreign-refunds";
   if (key === "supplier-foreign-settlement") return "/admin/supplier-foreign-settlements";
   if (key === "foreign-settlement") return "/admin/foreign-settlements";
   if (key === "company-profile") return "/admin/company-profile";
