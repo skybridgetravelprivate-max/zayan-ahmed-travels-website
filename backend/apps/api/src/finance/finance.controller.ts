@@ -18,6 +18,7 @@ import { submissionId } from "../common/submission-id";
 import { postServiceVoucher } from "./service-vouchers";
 import { readVisaLineQuotations } from "./visa-line-quotations";
 import { ForeignSettlements } from "./foreign-settlements";
+import { ForeignInvoiceRefunds } from "../workflows/foreign-invoice-refunds";
 import { SupplierForeignSettlements } from "./supplier-foreign-settlements";
 
 @Controller("v1/finance")
@@ -35,6 +36,22 @@ export class FinanceController {
   }
 
   private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+  private get invoiceForeignRefunds() { return new ForeignInvoiceRefunds(this.prisma,this.seq,this.audit,this.accounting); }
+  @Get("invoice-foreign-refunds/:kind/:sourceId/preview")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.reverse")
+  invoiceForeignPreview(@Param("kind") kind:string,@Param("sourceId") id:string,@Req() req:Request & {user:AuthUser}){return this.invoiceForeignRefunds.preview(req.user,kind,id);}
+  @Post("invoice-foreign-refunds/:kind/:sourceId")
+  @RequirePermission("account.reverse")
+  invoiceForeignPost(@Param("kind") kind:string,@Param("sourceId") id:string,@Body() body:unknown,@Headers("idempotency-key") key:string|undefined,@Req() req:Request & {user:AuthUser}){return this.invoiceForeignRefunds.post(req.user,kind,id,body,key);}
+  @Get("invoice-foreign-refunds/submission/:kind/:sourceId/:key")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.view")
+  invoiceForeignRecover(@Param("kind") kind:string,@Param("sourceId") id:string,@Param("key") key:string,@Req() req:Request & {user:AuthUser}){return this.invoiceForeignRefunds.recover(req.user,kind,id,key);}
+  @Get("invoice-foreign-refunds/:id")
+  @Header("Cache-Control","private, no-store")
+  @RequirePermission("account.view")
+  invoiceForeignDetails(@Param("id") id:string,@Req() req:Request & {user:AuthUser}){return this.invoiceForeignRefunds.details(req.user,id);}
   private get supplierForeignSettlements() { return new SupplierForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
 
   @Post("supplier-foreign-settlements")

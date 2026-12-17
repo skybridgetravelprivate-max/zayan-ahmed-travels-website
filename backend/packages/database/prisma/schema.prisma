@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  foreignInvoiceRefunds InvoiceForeignRefund[]
   supplierForeignSettlements SupplierForeignSettlement[]
   foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
@@ -348,6 +349,7 @@ model RolePermission {
 }
 
 model User {
+  foreignInvoiceRefunds InvoiceForeignRefund[]
   supplierForeignSettlements SupplierForeignSettlement[]
   foreignSettlements ForeignSettlement[]
   receiptBatches ReceiptBatch[]
@@ -1115,6 +1117,7 @@ model PackageComponent {
 }
 
 model UmrahBooking {
+  foreignInvoiceRefund InvoiceForeignRefund?
   id            String             @id @default(cuid())
   packageComponents Json?
   packageSubmissionHash String?
@@ -1366,6 +1369,7 @@ model HotelInventoryDay {
 }
 
 model HotelBooking {
+  foreignInvoiceRefund InvoiceForeignRefund?
   invoiceForeignPricing Json?
   id               String             @id @default(cuid())
   bookingNumber    String             @unique
@@ -1589,6 +1593,7 @@ model HotelVoucher {
 }
 
 model Supplier {
+  foreignInvoiceRefundLines InvoiceForeignRefundLine[]
   supplierForeignSettlements SupplierForeignSettlement[]
   ticketGroups TicketGroup[]
   id           String    @id @default(cuid())
@@ -1644,6 +1649,7 @@ model Airline {
 }
 
 model TicketSale {
+  foreignInvoiceRefund InvoiceForeignRefund?
   id            String        @id @default(cuid())
   ticketPricing Json?
   foreignPricing Json?
@@ -1991,6 +1997,8 @@ model AgentCommission {
 }
 
 model ChartOfAccount {
+  foreignInvoiceRefundCash InvoiceForeignRefund[] @relation("InvoiceForeignRefundCash")
+  foreignInvoiceRefundDifferenceLines InvoiceForeignRefundLine[]
   supplierSettlementCash SupplierForeignSettlement[] @relation("SupplierSettlementCash")
   supplierSettlementDifference SupplierForeignSettlement[] @relation("SupplierSettlementDifference")
   transportRefundDifferenceLines TransportCancellationLine[] @relation("TransportRefundDifference")
@@ -2018,6 +2026,8 @@ model ChartOfAccount {
 }
 
 model JournalEntry {
+  foreignInvoiceRefundJournal InvoiceForeignRefundJournal? @relation("InvoiceRefundJournal")
+  foreignInvoiceRefundOriginal InvoiceForeignRefundJournal? @relation("InvoiceRefundOriginal")
   foreignSettlement ForeignSettlement?
   id           String        @id @default(cuid())
   entryNumber  String        @unique
@@ -2042,6 +2052,7 @@ model JournalEntry {
 }
 
 model JournalLine {
+  foreignInvoiceRefundCost InvoiceForeignRefundLine?
   supplierForeignAllocation SupplierForeignAllocation?
   foreignSettlementAllocation ForeignSettlementAllocation?
   id        String         @id @default(cuid())
@@ -2165,6 +2176,7 @@ model Expense {
 }
 
 model ServiceInvoice {
+  foreignInvoiceRefund InvoiceForeignRefund?
   id            String               @id @default(cuid())
   foreignPricing Json?
   kind          String               @default("GENERAL")
@@ -2544,6 +2556,7 @@ model ForeignSettlement {
 }
 
 model ForeignSettlementAllocation {
+  invoiceRefundLine InvoiceForeignRefundLine?
   transportRefundLine TransportCancellationLine?
   id String @id
   settlementId String
@@ -2602,4 +2615,63 @@ model SupplierForeignAllocation {
  bookedPKR Decimal @db.Decimal(18,2)
  paidPKR Decimal @db.Decimal(18,2)
  @@index([settlementId])
+}
+
+model InvoiceForeignRefund {
+ id String @id
+ fingerprint String @db.VarChar(64)
+ reference String
+ sourceKind String
+ ticketSaleId String? @unique
+ ticketSale TicketSale? @relation(fields:[ticketSaleId],references:[id],onDelete:Restrict)
+ hotelBookingId String? @unique
+ hotelBooking HotelBooking? @relation(fields:[hotelBookingId],references:[id],onDelete:Restrict)
+ bookingId String? @unique
+ booking UmrahBooking? @relation(fields:[bookingId],references:[id],onDelete:Restrict)
+ serviceInvoiceId String? @unique
+ serviceInvoice ServiceInvoice? @relation(fields:[serviceInvoiceId],references:[id],onDelete:Restrict)
+ branchId String
+ branch Branch @relation(fields:[branchId],references:[id],onDelete:Restrict)
+ createdById String
+ createdBy User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+ cashAccountId String
+ cashAccount ChartOfAccount @relation("InvoiceForeignRefundCash",fields:[cashAccountId],references:[id],onDelete:Restrict)
+ date DateTime
+ reason String
+ method String
+ snapshot Json
+ lines InvoiceForeignRefundLine[]
+ journals InvoiceForeignRefundJournal[]
+ createdAt DateTime @default(now())
+ @@index([branchId,date])
+}
+model InvoiceForeignRefundLine {
+ id String @id
+ refundId String
+ refund InvoiceForeignRefund @relation(fields:[refundId],references:[id],onDelete:Restrict)
+ allocationId String @unique
+ allocation ForeignSettlementAllocation @relation(fields:[allocationId],references:[id],onDelete:Restrict)
+ costLineId String? @unique
+ costLine JournalLine? @relation(fields:[costLineId],references:[id],onDelete:Restrict)
+ supplierId String?
+ supplier Supplier? @relation(fields:[supplierId],references:[id],onDelete:Restrict)
+ differenceAccountId String?
+ differenceAccount ChartOfAccount? @relation(fields:[differenceAccountId],references:[id],onDelete:Restrict)
+ pricing Json
+ journals InvoiceForeignRefundJournal[]
+ @@index([refundId])
+}
+model InvoiceForeignRefundJournal {
+ id String @id
+ refundId String
+ refund InvoiceForeignRefund @relation(fields:[refundId],references:[id],onDelete:Restrict)
+ lineId String?
+ line InvoiceForeignRefundLine? @relation(fields:[lineId],references:[id],onDelete:Restrict)
+ role String
+ journalId String @unique
+ journal JournalEntry @relation("InvoiceRefundJournal",fields:[journalId],references:[id],onDelete:Restrict)
+ originalJournalId String? @unique
+ originalJournal JournalEntry? @relation("InvoiceRefundOriginal",fields:[originalJournalId],references:[id],onDelete:Restrict)
+ @@index([refundId])
+ @@index([lineId])
 }
