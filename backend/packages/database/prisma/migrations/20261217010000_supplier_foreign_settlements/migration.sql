@@ -86,10 +86,10 @@ CREATE TRIGGER supplier_foreign_header_immutable BEFORE UPDATE OR DELETE ON "Sup
 CREATE TRIGGER supplier_foreign_allocation_immutable BEFORE UPDATE OR DELETE ON "SupplierForeignAllocation" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_immutable();
 CREATE TRIGGER supplier_foreign_payment_immutable BEFORE UPDATE OR DELETE ON "Payment" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_immutable();
 CREATE TRIGGER supplier_foreign_journal_immutable BEFORE UPDATE OR DELETE ON "JournalEntry" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_immutable();
-CREATE FUNCTION supplier_foreign_line_target_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $
+CREATE FUNCTION supplier_foreign_line_target_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 BEGIN
  IF EXISTS(SELECT 1 FROM "SupplierForeignAllocation" a JOIN "JournalLine" l ON l.id=a."originalJournalLineId" WHERE l."journalId"=NEW."journalId" UNION ALL SELECT 1 FROM "SupplierForeignSettlement" s JOIN "Payment" p ON p.id=s."paymentId" WHERE p."journalId"=NEW."journalId") THEN RAISE EXCEPTION 'Cannot append or move lines into supplier settlement journals';END IF;RETURN NEW;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION supplier_foreign_line_target_guard() FROM PUBLIC;
 CREATE TRIGGER supplier_foreign_line_target_immutable BEFORE UPDATE ON "JournalLine" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_line_target_guard();
 CREATE TRIGGER supplier_foreign_line_immutable BEFORE INSERT OR UPDATE OR DELETE ON "JournalLine" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_immutable();
@@ -102,20 +102,20 @@ DECLARE data jsonb;modules text[];BEGIN
   data:=to_jsonb(OLD);
   IF EXISTS(SELECT 1 FROM jsonb_each(data) e WHERE e.key=ANY(ARRAY['branchId','supplierId','customerId','cost','net','fare','tax','discount','sellingPrice','foreignPricing','ticketPricing','packageComponents','invoiceForeignPricing','status','cancelledAt','deletedAt','invoiceId']) AND e.value IS DISTINCT FROM to_jsonb(NEW)->e.key) THEN RAISE EXCEPTION 'Supplier-settled commercial evidence is immutable';END IF;
  END IF;IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION supplier_foreign_source_guard() FROM PUBLIC;
 DO $$ DECLARE t text;BEGIN FOREACH t IN ARRAY ARRAY['TicketSale','UmrahBooking','HotelBooking','TransportBooking','ServiceInvoice'] LOOP EXECUTE format('CREATE TRIGGER supplier_foreign_source_immutable BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION supplier_foreign_source_guard()',t);END LOOP;END $$;
-CREATE FUNCTION supplier_foreign_invoice_line_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $
+CREATE FUNCTION supplier_foreign_invoice_line_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 DECLARE old_id text;new_id text;BEGIN
  IF TG_OP<>'INSERT' THEN old_id:=OLD."invoiceId";END IF;IF TG_OP<>'DELETE' THEN new_id:=NEW."invoiceId";END IF;
  IF EXISTS(SELECT 1 FROM "SupplierForeignAllocation" a JOIN "JournalLine" l ON l.id=a."originalJournalLineId" JOIN "JournalEntry" j ON j.id=l."journalId" WHERE j.module IN('service','visa') AND j."sourceId" IN(old_id,new_id)) THEN RAISE EXCEPTION 'Supplier-settled invoice lines are immutable';END IF;
  IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION supplier_foreign_invoice_line_guard() FROM PUBLIC;
 CREATE TRIGGER supplier_foreign_invoice_line_immutable BEFORE INSERT OR UPDATE OR DELETE ON "ServiceInvoiceLine" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_invoice_line_guard();
-CREATE FUNCTION supplier_foreign_new_journal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $
-BEGIN IF NEW.kind<>'RECEIPT' AND EXISTS(SELECT 1 FROM "SupplierForeignAllocation" a JOIN "JournalLine" l ON l.id=a."originalJournalLineId" JOIN "JournalEntry" j ON j.id=l."journalId" WHERE j.module=NEW.module AND j."sourceId"=NEW."sourceId") THEN RAISE EXCEPTION 'Supplier-settled source requires reviewed currency reversal';END IF;RETURN NEW;END $;
+CREATE FUNCTION supplier_foreign_new_journal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+BEGIN IF NEW.kind<>'RECEIPT' AND EXISTS(SELECT 1 FROM "SupplierForeignAllocation" a JOIN "JournalLine" l ON l.id=a."originalJournalLineId" JOIN "JournalEntry" j ON j.id=l."journalId" WHERE j.module=NEW.module AND j."sourceId"=NEW."sourceId") THEN RAISE EXCEPTION 'Supplier-settled source requires reviewed currency reversal';END IF;RETURN NEW;END $$;
 REVOKE ALL ON FUNCTION supplier_foreign_new_journal_guard() FROM PUBLIC;
 CREATE TRIGGER supplier_foreign_new_journal_immutable BEFORE INSERT ON "JournalEntry" FOR EACH ROW EXECUTE FUNCTION supplier_foreign_new_journal_guard();
-DO $ DECLARE r text;f text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN FOREACH f IN ARRAY ARRAY['supplier_foreign_evidence_guard','supplier_foreign_immutable','supplier_foreign_line_target_guard','supplier_foreign_source_guard','supplier_foreign_invoice_line_guard','supplier_foreign_new_journal_guard'] LOOP EXECUTE format('REVOKE ALL ON FUNCTION public.%I() FROM %I',f,r);END LOOP;END IF;END LOOP;END $;
+DO $$ DECLARE r text;f text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN FOREACH f IN ARRAY ARRAY['supplier_foreign_evidence_guard','supplier_foreign_immutable','supplier_foreign_line_target_guard','supplier_foreign_source_guard','supplier_foreign_invoice_line_guard','supplier_foreign_new_journal_guard'] LOOP EXECUTE format('REVOKE ALL ON FUNCTION public.%I() FROM %I',f,r);END LOOP;END IF;END LOOP;END $$;
 COMMIT;
