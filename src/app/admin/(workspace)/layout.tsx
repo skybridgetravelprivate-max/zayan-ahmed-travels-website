@@ -68,6 +68,8 @@ export default async function StaffWorkspaceLayout({
   if (user.isSuperAdmin) links.push({ key: "multi-invoice", title: "Combined customer invoices", group: "Vouchers" });
   if (user.isSuperAdmin) links.push({ key: "journal-voucher", title: "New journal voucher", group: "Vouchers" }, { key: "cash-voucher", title: "New cash voucher", group: "Vouchers" });
   if (user.isSuperAdmin) links.push({ key: "bank-voucher", title: "New bank voucher", group: "Vouchers" });
+  if (user.isSuperAdmin) links.push({ key: "supplier-foreign-settlement", title: "Foreign supplier settlement", group: "Vouchers" });
+  if (user.isSuperAdmin) links.push({ key: "invoice-foreign-refund", title: "Foreign invoice refund", group: "Vouchers" });
   if (user.isSuperAdmin) links.push({ key: "foreign-settlement", title: "Foreign customer settlement", group: "Vouchers" });
   if (user.isSuperAdmin) links.push({ key: "new-visa-invoice", title: "New visa invoice", group: "Travel invoices" });
   if (user.isSuperAdmin) links.push({ key: "new-service-invoice", title: "New general / quick invoice", group: "Vouchers" });

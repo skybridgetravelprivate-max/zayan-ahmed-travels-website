@@ -14,7 +14,7 @@
     "test:customer-auth": "node --conditions=react-server --import ./backend/node_modules/tsx/dist/loader.mjs --test src/server/customer-auth/customer-auth.test.ts src/server/customer-auth/crm-link.test.ts src/server/customer-auth/rate-limit.test.ts src/server/customer-auth/recovery.test.ts",
     "test:account:pg17": "node --conditions=react-server --import ./backend/node_modules/tsx/dist/loader.mjs --test src/server/customer-bookings/account-journey.pg17.test.ts",
     "test:receipt-retry": "node --import ./backend/node_modules/tsx/dist/loader.mjs --test src/lib/receipt-retry.test.ts",
-    "test:staff": "node --conditions=react-server --import ./backend/node_modules/tsx/dist/loader.mjs --test src/server/staff-api.test.ts src/lib/staff-leads.test.ts src/lib/staff-management.test.ts src/lib/staff-crm.test.ts src/lib/ticket-allocation.test.ts src/lib/hotel-guests.test.ts src/lib/foreign-settlement.test.ts src/lib/foreign-transport-refund.test.ts",
+    "test:staff": "node --conditions=react-server --import ./backend/node_modules/tsx/dist/loader.mjs --test src/server/staff-api.test.ts src/lib/staff-leads.test.ts src/lib/staff-management.test.ts src/lib/staff-crm.test.ts src/lib/ticket-allocation.test.ts src/lib/hotel-guests.test.ts src/lib/foreign-settlement.test.ts src/lib/foreign-transport-refund.test.ts src/lib/supplier-foreign-settlement.test.ts src/lib/invoice-foreign-refund.test.ts",
     "test:website-presentation": "node --test scripts/production-presentation.test.mjs"
   },
   "dependencies": {

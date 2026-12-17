@@ -1,0 +1,5 @@
+import test from "node:test";import assert from "node:assert/strict";import {verifiedInvoiceRefundSaved,invoiceRefundFamilies} from "./invoice-foreign-refund";
+import {RESOURCES} from "../../backend/apps/api/src/resources/registry";
+test("every refund family resolves an existing staff lookup resource",()=>{for(const family of Object.values(invoiceRefundFamilies))assert.ok(RESOURCES[family.resource],family.resource);});
+const saved={id:"ifr_"+"a".repeat(64),reference:"INV1",kind:"invoice",date:"2003-01-03T00:00:00.000Z",reason:"Cancellation",method:"BANK",paidPKR:"14400.00",lines:[{id:"line",currency:"USD",nativeRefund:"90.00",customerFeeNative:"10.00",refundROE:"160",paidPKR:"14400.00"}]};
+test("refund confirmation verifies every native conversion and total before clearing retry",()=>{assert.equal(verifiedInvoiceRefundSaved(saved).paidPKR,"14400.00");for(const v of [{...saved,paidPKR:"11250.00"},{...saved,lines:[...saved.lines,...saved.lines]},{...saved,kind:"unknown"},{...saved,lines:[{...saved.lines[0],refundROE:"125"}]}])assert.throws(()=>verifiedInvoiceRefundSaved(v));});

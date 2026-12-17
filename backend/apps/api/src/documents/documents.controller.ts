@@ -1,3 +1,4 @@
+import { readInvoiceForeignRefund } from "../workflows/foreign-invoice-refunds";
 import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
@@ -253,6 +254,17 @@ export class PdfController {
       ["Departure (UTC)", leg.departureAt.replace("T", " ").replace(".000Z", " UTC")],
       ["Arrival (UTC)", leg.arrivalAt.replace("T", " ").replace(".000Z", " UTC")],
     ]);
+  }
+
+  @Get("invoice-foreign-refund/:id")
+  async invoiceForeignRefund(@Param("id") id:string,@Query("mode") mode:string,@Res() res:Response,@Req() req:Request & {user:AuthUser}) {
+    if(!req.user.isSuperAdmin) throw new NotFoundException();
+    const value=await this.prisma.$transaction(tx=>readInvoiceForeignRefund(tx,id),{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead}),m=this.pdf.parseMode(mode);
+    return this.pdf.pipeA4(res,"Refund-"+value.reference,m,doc=>{
+      doc.fontSize(16).text("Refund confirmation "+value.reference);
+      this.pdf.writeKV(doc,[["Accounting date (UTC)",value.date.slice(0,10)],["Status","REFUNDED"]]);
+      if(m==="INCLUDED") {this.pdf.writeKV(doc,[["Recorded refund (PKR)",value.paidPKR],["Method",value.method]]);for(const [i,l] of value.lines.entries())this.pdf.writeKV(doc,[["Line",String(i+1)],["Native refund",l.currency+" "+l.nativeRefund],["Retained customer fee",l.currency+" "+l.customerFeeNative],["Agreed refund ROE",l.refundROE],["Recorded refund (PKR)",l.paidPKR]]);}
+    });
   }
 
   private writeTransportSettlement(doc: PDFKit.PDFDocument, cancellation: TransportCancellation | null, bookingId: string, mode: "INCLUDED" | "EXCLUDED") {
