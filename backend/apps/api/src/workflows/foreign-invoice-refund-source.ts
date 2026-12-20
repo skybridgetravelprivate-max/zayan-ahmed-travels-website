@@ -1,10 +1,10 @@
+import {foreignRefundReceiptEvidence} from "./foreign-refund-receipt-evidence";
 import {ConflictException,NotFoundException} from "@nestjs/common";
 import {Prisma} from "@prisma/client";
 import {createHash} from "node:crypto";
 import type {AuthUser} from "../auth/auth.types";
 import type {ReceiptOperations} from "../finance/receipt-operations";
 import {readForeignSettlementSource,foreignOriginalInclude} from "../finance/foreign-settlement-sources";
-import {readForeignSettlement} from "../finance/foreign-settlement-proof";
 import {supplierForeignSource,canonical} from "../finance/supplier-foreign-source";
 import {readForeignPricing,type ForeignPricingSnapshot} from "../../../../packages/config/foreign-pricing.cjs";
 import {journalForeignSide} from "../finance/journal-quotation";
@@ -35,21 +35,19 @@ export async function foreignInvoiceRefundSource(tx:Prisma.TransactionClient,rec
  const sale=originals.find(j=>j.kind==="SALE"),cost=originals.find(j=>j.kind==="COST");if(!sale||originals.filter(j=>j.kind==="SALE").length!==1||originals.filter(j=>j.kind==="COST").length>1)return fail();
  const arLines=sale.lines.filter(l=>l.account.code==="1300"&&l.partyType==="customer"&&l.partyId===customerId);
  if(!arLines.length)return fail();
- const checked=await readForeignSettlementSource(tx,receipts,user,arLines[0]);if(!checked.paid.eq(checked.net))return fail();
+ const checked=await readForeignSettlementSource(tx,receipts,user,arLines[0],true);if(!checked.paid.eq(checked.net))return fail();
  if(cost){const ap=cost.lines.find(l=>l.account.code==="2100");if(!ap)return fail();await supplierForeignSource(tx,ap);}
  const availableAR=[...arLines].sort((a,b)=>a.id.localeCompare(b.id)),availableAP=[...(cost?.lines.filter(l=>l.account.code==="2100")||[])].sort((a,b)=>a.id.localeCompare(b.id));
- const sources=[];const receiptIds=new Set<string>();const settlementCache=new Map<string,Awaited<ReturnType<typeof readForeignSettlement>>>();
+ const sources=[];const receiptIds=new Set<string>(),verifiedSettlements=new Set<string>();
  for(const component of components){
   const selling=journalForeignSide(component.original.selling)!,buying=journalForeignSide(component.original.buying)!;
   const ai=availableAR.findIndex(l=>canonical(l.foreignPricing)===canonical(selling));if(ai<0)return fail();const originalLine=availableAR.splice(ai,1)[0];
-  const allocation=await tx.foreignSettlementAllocation.findUnique({where:{originalJournalLineId:originalLine.id},include:{receipt:true}});if(!allocation)return fail();
-  if(!settlementCache.has(allocation.settlementId))settlementCache.set(allocation.settlementId,await readForeignSettlement(tx,allocation.settlementId));const settlement=settlementCache.get(allocation.settlementId)!;const group=settlement.allocations.find(a=>a.receiptId===allocation.receiptId);if(!group||allocation.receipt[definition.field]!==id)return fail();
-  receiptIds.add(allocation.receiptId);
+  const evidenceReceipt=await foreignRefundReceiptEvidence(tx,originalLine,definition.field,id,verifiedSettlements); for(const receiptId of evidenceReceipt.receiptIds)receiptIds.add(receiptId);
   let costLineId:string|null=null;if(new Prisma.Decimal(component.original.buying.baseAmount).gt(0)){const ci=availableAP.findIndex(l=>l.partyId===component.supplierId&&canonical(l.foreignPricing)===canonical(buying));if(ci<0)return fail();costLineId=availableAP.splice(ci,1)[0].id;}
-  const receipt={currency:component.original.selling.currency,nativeAmount:allocation.nativeAmount.toFixed(2),bookedPKR:allocation.bookedPKR.toFixed(2),actualPKR:allocation.receivedPKR.toFixed(2)};
+  const receipt=evidenceReceipt.receipt;
   // Unit cash may round to zero in a large multi-line settlement; reject only this unsupported zero-cash unit.
   if(new Prisma.Decimal(receipt.actualPKR).lte(0))return fail();
-  const evidence={allocationId:allocation.id,originalLineId:originalLine.id,costLineId,original:component.original,supplierId:component.supplierId,receipt,receiptDate:allocation.receipt.date.toISOString()};sources.push({...evidence,reviewToken:createHash("sha256").update(canonical({kind,id,customerId,branchId,...evidence})).digest("hex")});
+  const evidence={allocationId:evidenceReceipt.allocationId,...(evidenceReceipt.partialReceiptId?{partialReceiptId:evidenceReceipt.partialReceiptId,partialReceiptIds:evidenceReceipt.partialReceiptIds}:{}),originalLineId:originalLine.id,costLineId,original:component.original,supplierId:component.supplierId,receipt,receiptDate:evidenceReceipt.receiptDate};sources.push({...evidence,reviewToken:createHash("sha256").update(canonical({kind,id,customerId,branchId,...evidence})).digest("hex")});
  }
  if(availableAR.length||availableAP.length)return fail();
  const remaining=await tx.journalEntry.findMany({where:{sourceId:id,module:{in:[...definition.modules]}},select:{id:true,kind:true}}),receiptsRows=await tx.receipt.findMany({where:{id:{in:[...receiptIds]}},select:{journalId:true}}),known=new Set([...originals.map(j=>j.id),...receiptsRows.map(r=>r.journalId)]);

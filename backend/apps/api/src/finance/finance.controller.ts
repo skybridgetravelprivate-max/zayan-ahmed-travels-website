@@ -20,6 +20,8 @@ import { readVisaLineQuotations } from "./visa-line-quotations";
 import { ForeignSettlements } from "./foreign-settlements";
 import { ForeignInvoiceRefunds } from "../workflows/foreign-invoice-refunds";
 import { SupplierForeignSettlements } from "./supplier-foreign-settlements";
+import { SupplierForeignPartials } from "./supplier-foreign-partials";
+import { ForeignPartialReceipts } from "./foreign-partial-receipts";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -36,6 +38,46 @@ export class FinanceController {
   }
 
   private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+  private get foreignPartialReceipts() { return new ForeignPartialReceipts(this.prisma, this.seq, this.audit, this.accounting); }
+  @Get("foreign-partial-receipts/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  partialReceiptCandidates(@Query() query: { customerId?: string; branchId?: string; currency?: string }, @Req() req: Request & { user: AuthUser }) { return this.foreignPartialReceipts.candidates(query, req.user); }
+  @Post("foreign-partial-receipts")
+  @RequirePermission("account.post")
+  partialReceiptPost(@Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() req: Request & { user: AuthUser }) { return this.foreignPartialReceipts.post(req.user, body, key); }
+  @Get("foreign-partial-receipts/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  partialReceiptSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.foreignPartialReceipts.submission(req.user, key); }
+  @Get("foreign-partial-receipts/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  partialReceiptDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.foreignPartialReceipts.details(req.user, id); }
+  @Get("foreign-partial-receipts")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  partialReceiptHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { return this.foreignPartialReceipts.history(req.user, query); }
+  private get supplierForeignPartials() { return new SupplierForeignPartials(this.prisma, this.seq, this.audit, this.accounting); }
+  @Get("supplier-foreign-partials/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  supplierPartialCandidates(@Query() query: { supplierId?: string; branchId?: string; currency?: string }, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.candidates(query, req.user); }
+  @Post("supplier-foreign-partials")
+  @RequirePermission("account.post")
+  supplierPartialPost(@Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.post(req.user, body, key); }
+  @Get("supplier-foreign-partials/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  supplierPartialSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.submission(req.user, key); }
+  @Get("supplier-foreign-partials/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  supplierPartialDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.details(req.user, id); }
+  @Get("supplier-foreign-partials")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  supplierPartialHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.history(req.user, query); }
   private get invoiceForeignRefunds() { return new ForeignInvoiceRefunds(this.prisma,this.seq,this.audit,this.accounting); }
   @Get("invoice-foreign-refunds")
   @Header("Cache-Control","private, no-store")
@@ -412,9 +454,10 @@ export class FinanceController {
     const from = day(q.from ?? today.slice(0,4) + "-01-01"), until = day(q.to ?? today); until.setUTCDate(until.getUTCDate() + 1);
     if (from >= until) throw new BadRequestException("Select a valid cash-flow date range");
     const date = { gte: from, lt: until };
-    const [receipts, foreign, payments, expenses, customerRefunds] = await this.prisma.$transaction([
+    const [receipts, foreign, partial, payments, expenses, customerRefunds] = await this.prisma.$transaction([
       this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } }),
       this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
+      this.prisma.foreignPartialReceipt.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
       this.prisma.payment.aggregate({ _sum: { amount: true }, where: { date } }),
       this.prisma.expense.aggregate({ _sum: { amount: true }, where: { date } }),
       // Customer payouts are journal-backed; a credit note without a cash leg is not an outflow.
@@ -429,7 +472,7 @@ export class FinanceController {
           AND NOT EXISTS (SELECT 1 FROM "Expense" e WHERE e."journalId"=j.id)
       `,
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0);
+    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0).minus(partial._sum.bookedPKR ?? 0).plus(partial._sum.receivedPKR ?? 0);
     const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0).plus(customerRefunds[0]?.amount ?? 0);
     return { inflows: inflows.toFixed(2), outflows: outflows.toFixed(2), net: inflows.minus(outflows).toFixed(2) };
   }

@@ -291,13 +291,13 @@ export class ReceiptOperations {
   }
 
   /** Internal settlement workflow only: caller owns the transaction and original line review. */
-  async foreignSourceInTransaction(tx: Prisma.TransactionClient, field: ReceiptSource, id: string, user: AuthUser) {
+  async foreignSourceInTransaction(tx: Prisma.TransactionClient, field: ReceiptSource, id: string, user: AuthUser, partial = false) {
     financeAuthority(user); requireReceiptWrites();
     const source = await this.source(tx, field, id);
     await this.lockScope(tx, source.customerId, source.branchId);
     if (source.closed) throw new ConflictException("Source invoice is closed or requires review");
-    const receipts = await tx.receipt.findMany({ where: { [field]: id }, select: { amount: true, foreignAllocations: { select: { id: true } } } });
-    if (receipts.some(row => !row.foreignAllocations.length) || !source.paid.equals(receipts.reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0)))) throw new ConflictException("Unassigned historical PKR receipts require review before foreign allocation");
+    const receipts = await tx.receipt.findMany({ where: { [field]: id }, select: { amount: true, foreignAllocations: { select: { id: true } }, foreignPartialReceipt: { select: { id: true } } } });
+    if (receipts.some(row => !row.foreignAllocations.length && !(partial && row.foreignPartialReceipt)) || !source.paid.equals(receipts.reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0)))) throw new ConflictException("Unassigned historical PKR receipts require review before foreign allocation");
     return { id, customerId: source.customerId, branchId: source.branchId, net: source.net, paid: source.paid, module: source.module };
   }
 
@@ -307,6 +307,27 @@ export class ReceiptOperations {
     if (!quotations.length || quotations.length > 100 || quotations.some(quote => !quote) || !quotations.reduce((sum, quote) => sum.plus(quote!.baseAmount), new Prisma.Decimal(0)).equals(money(body.amount, true))) throw new BadRequestException("Foreign allocation must clear complete original quoted lines");
     const receipt = await this.createInTransaction(tx, body, user, key, undefined, undefined, { date, quotations: quotations as ForeignLineSnapshot[] });
     await this.audit.log({ db: tx, userId: user.id, action: "REVIEW_RECEIPT", entity: "Receipt", entityId: receipt.id });
+    return receipt;
+  }
+
+  /** Trusted typed partial workflow only; zero booked PKR still needs a positive actual-cash proof. */
+  async createPartialForeignReceiptInTransaction(tx: Prisma.TransactionClient, body: ReceiptInput, user: AuthUser, id: string, date: Date, journalId: string, fingerprint: string) {
+    financeAuthority(user); requireReceiptWrites();
+    const amount = money(body.amount), method = paymentMethod(body.method), field = this.sourceField(body);
+    if (!field) throw new BadRequestException("A partial foreign receipt must target one invoice");
+    const source = await this.source(tx, field, body[field]!);
+    await this.lockScope(tx, source.customerId, source.branchId);
+    if (source.customerId !== body.customerId || source.branchId !== body.branchId || source.closed || source.net.minus(source.paid).lessThan(amount)) throw new ConflictException("Partial receipt source or outstanding amount changed");
+    if (await tx.receipt.findUnique({ where: { id } })) throw new ConflictException("Partial receipt identity already exists; recover the original submission");
+    const pending = await tx.$queryRaw<{ id: string }[]>`SELECT r.id FROM "Receipt" r WHERE r."customerId"=${source.customerId} AND left(r.id,8)='request_' AND NOT EXISTS(SELECT 1 FROM "AuditLog" a WHERE a.action='REVIEW_RECEIPT' AND a.entity='Receipt' AND a."entityId"=r.id) LIMIT 1`;
+    if (pending.length) throw new ConflictException("Review the saved receipt before recording another payment");
+    const allocated = await tx.receipt.aggregate({ where: { [field]: source.id }, _sum: { amount: true } });
+    if (!source.paid.equals(allocated._sum.amount ?? 0)) throw new ConflictException("Source paid totals require accounting review");
+    const links = Object.fromEntries(RECEIPT_SOURCES.map(name => [name, name === field ? source.id : null]));
+    const receipt = await tx.receipt.create({ data: { ...links, id, receiptNo: await this.seq.next("rec", "ZAT-REC", tx), customerId: source.customerId, branchId: source.branchId, amount, method, date, journalId, submissionFingerprint: fingerprint, notes: "Recorded partial foreign receipt" } });
+    await source.apply(source.paid.plus(amount));
+    await this.audit.log({ db: tx, userId: user.id, action: "CREATE", entity: "Receipt", entityId: id });
+    await this.audit.log({ db: tx, userId: user.id, action: "REVIEW_RECEIPT", entity: "Receipt", entityId: id });
     return receipt;
   }
 

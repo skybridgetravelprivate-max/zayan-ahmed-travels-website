@@ -43,7 +43,7 @@ export class ForeignSettlements {
     if (!currency || currency === "PKR" || !quotationCurrencies.includes(currency)) throw new BadRequestException("Select an original foreign quotation currency");
     return this.db.$transaction(async tx => {
       const party = await this.party(tx, customerId, branchId);
-      const lines = await tx.journalLine.findMany({ where: { partyType: "customer", partyId: customerId, debit: { gt: 0 }, credit: 0, account: { code: GL.AR }, foreignSettlementAllocation: { is: null }, foreignPricing: { path: ["currency"], equals: currency }, journal: { branchId, kind: "SALE", status: "POSTED", module: { in: foreignSaleModules } } }, include: foreignOriginalInclude, orderBy: [{ journal: { date: "asc" } }, { id: "asc" }], take: 100 });
+      const lines = await tx.journalLine.findMany({ where: { partyType: "customer", partyId: customerId, debit: { gt: 0 }, credit: 0, account: { code: GL.AR }, foreignSettlementAllocation: { is: null }, foreignPartialReceipts: { none: {} }, foreignPricing: { path: ["currency"], equals: currency }, journal: { branchId, kind: "SALE", status: "POSTED", module: { in: foreignSaleModules } } }, include: foreignOriginalInclude, orderBy: [{ journal: { date: "asc" } }, { id: "asc" }], take: 100 });
       await lockForeignSettlementSources(tx, lines);
       const sources = new Map<string, Awaited<ReturnType<typeof readForeignSettlementSource>> | null>();
       const rows: { lineId: string; invoiceKey: string; reference: string; source: string; date: string; quotation: NonNullable<ReturnType<typeof readForeignLinePricing>>; reviewToken: string }[] = [];
@@ -97,6 +97,7 @@ export class ForeignSettlements {
       const identities = new Map(lines.map(line => [line.id, foreignSourceIdentity(line).key]));
       if (new Set(identities.values()).size > 25) throw new BadRequestException("Select balances from at most 25 invoices in one settlement");
       await lockForeignSettlementSources(tx, lines);
+      if (await tx.foreignPartialReceipt.findFirst({ where: { originalJournalLineId: { in: ids } }, select: { id: true } })) throw dbConflict();
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "JournalLine" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
       lines = await tx.journalLine.findMany({ where: { id: { in: ids } }, include: foreignOriginalInclude });
       const sources = new Map<string, Awaited<ReturnType<typeof readForeignSettlementSource>>>();
