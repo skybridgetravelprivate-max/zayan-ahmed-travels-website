@@ -2665,8 +2665,10 @@ model InvoiceForeignRefundLine {
  id String @id
  refundId String
  refund InvoiceForeignRefund @relation(fields:[refundId],references:[id],onDelete:Restrict)
- allocationId String @unique
- allocation ForeignSettlementAllocation @relation(fields:[allocationId],references:[id],onDelete:Restrict)
+ allocationId String? @unique
+ allocation ForeignSettlementAllocation? @relation(fields:[allocationId],references:[id],onDelete:Restrict)
+ partialReceiptId String? @unique
+ partialReceipt ForeignPartialReceipt? @relation(fields:[partialReceiptId],references:[id],onDelete:Restrict)
  costLineId String? @unique
  costLine JournalLine? @relation(fields:[costLineId],references:[id],onDelete:Restrict)
  supplierId String?
@@ -2735,6 +2737,7 @@ model SupplierForeignPartialPayment {
 }
 
 model ForeignPartialReceipt {
+  refundLine InvoiceForeignRefundLine?
   id String @id
   settlementNumber String @unique
   fingerprint String @db.VarChar(64)

@@ -1,9 +1,7 @@
 import { readForeignLinePricing, quotationCurrencies, type ForeignLineSnapshot } from "../../backend/packages/config/foreign-pricing.cjs";
-import { foreignPartialAllocationPricing, readForeignPartialAllocationPricing, type ForeignPartialAllocationPricing } from "../../backend/packages/config/foreign-partial-allocation.cjs";
+import { foreignPartialAllocationPricing, type ForeignPartialAllocationPricing } from "../../backend/packages/config/foreign-partial-allocation.cjs";
+import { partialReference as id, partialText as text, partialDate as date, verifyPartialMoney } from "./foreign-partial-common";
 
-const id = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v);
-const text = (v: unknown, max = 200): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
-const date = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
 export type SupplierPartialCandidate = { lineId: string; reference: string; source: string; date: string; quotation: ForeignLineSnapshot; allocatedNativeAmount: string; allocatedBookedPKR: string; remainingNativeAmount: string; remainingBookedPKR: string; reviewToken: string };
 export type SupplierPartialCandidates = { supplier: string; branch: string; currency: string; paidCurrency: "PKR"; excluded: number; rows: SupplierPartialCandidate[] };
 export function verifiedSupplierPartialCandidates(raw: unknown, currency: string): SupplierPartialCandidates {
@@ -21,7 +19,6 @@ export type SavedSupplierPartial = { id: string; settlementNumber: string; date:
 export function verifiedSupplierPartial(raw: unknown): SavedSupplierPartial {
   const r = raw as SavedSupplierPartial;
   if (!r || typeof r.id !== "string" || !/^sfp_[a-f0-9]{64}$/.test(r.id) || ![r.supplierId, r.branchId, r.lineId].every(id) || !text(r.settlementNumber) || !text(r.supplier) || !text(r.reference) || !text(r.paymentNo) || !date(r.date) || !["CASH", "BANK"].includes(r.method)) throw new Error("Partial supplier payment is unconfirmed; check its saved submission.");
-  const p = readForeignPartialAllocationPricing(r.calculation);
-  if (p.direction !== "PAYMENT" || r.currency !== p.quotation.currency || r.nativeAmount !== p.nativeAmount || r.bookedPKR !== p.bookedPKR || r.paidPKR !== p.actualPKR || r.gainPKR !== p.gainPKR || r.lossPKR !== p.lossPKR || r.remainingNativeAmount !== p.remainingNativeAmount || r.remainingBookedPKR !== p.remainingBookedPKR || r.complete !== p.complete) throw new Error("Saved partial supplier balances do not reconcile.");
+  verifyPartialMoney(r, "PAYMENT", r.paidPKR);
   return r;
 }

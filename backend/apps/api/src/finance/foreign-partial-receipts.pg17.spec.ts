@@ -1,3 +1,5 @@
+import {ForeignInvoiceRefunds} from "../workflows/foreign-invoice-refunds";
+import {SupplierForeignPartials} from "./supplier-foreign-partials";
 import "reflect-metadata";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -56,7 +58,8 @@ test("PG17 partial customer receipts: cash versus book, zero-book residual, six 
     await docs.receipt(first.receiptId, "INCLUDED", {} as never, { user: actor } as never);
     assert.ok(output.some(s => s.includes("320.00"))); assert.ok(output.some(s => s.includes("USD 4.00"))); assert.doesNotMatch(output.join(" "), /SAR|300\.00|600\.00|gain|loss|supplier/i);
     output.length = 0; await docs.receipt(first.receiptId, "EXCLUDED", {} as never, { user: actor } as never); assert.doesNotMatch(output.join(" "), /320\.00|4\.00|ROE/);
-    await assert.rejects(docs.receipt(first.receiptId, "INCLUDED", {} as never, { user: { ...actor, isSuperAdmin: false, defaultBranchId: other.id, branchIds: [other.id], permissions: ["document.view"] } } as never), { status: 404 });
+    await assert.rejects(docs.receipt(first.receiptId, "INCLUDED", {} as never, { user: { ...actor, isSuperAdmin: false, defaultBranchId: other.id, branchIds: [other.id], permissions: ["document.view", "account.view"] } } as never), { status: 404 });
+    await assert.rejects(new ForeignInvoiceRefunds(db as never,seq,audit,acc).preview(actor,"invoice",invoice.id),{status:409});
     const root = await db.foreignPartialReceipt.findUniqueOrThrow({ where: { id: first.id } });
     await assert.rejects(db.receipt.update({ where: { id: root.receiptId }, data: { amount: "1" } })); await assert.rejects(db.foreignPartialReceipt.delete({ where: { id: first.id } }));
     await assert.rejects(db.journalLine.update({ where: { id: row.lineId }, data: { memo: "Synthetic tamper" } })); await assert.rejects(db.serviceInvoice.update({ where: { id: invoice.id }, data: { status: "CANCELLED" } }));
@@ -105,5 +108,26 @@ test("PG17 partial customer receipts: cash versus book, zero-book residual, six 
     const heldCounts = await counts(); await assert.rejects(service.post(actor, heldBody, randomUUID()), { status: 409 }); assert.deepEqual(await counts(), heldCounts);
     await receipts.review(heldReceipt.id, true, actor);
     assert.equal((await service.post(actor, heldBody, randomUUID())).complete, true);
+    // Real installment bundle, not a fabricated whole allocation. Source and immutable cash histories survive refund.
+    const supplierPartials=new SupplierForeignPartials(db as never,seq,audit,acc),squery={supplierId:supplier.id,branchId:branch.id,currency:"SAR"};
+    const payable=(await supplierPartials.candidates(squery,actor)).rows.find(r=>r.reference===invoice.invoiceNumber)!;
+    const spBody={...squery,lineId:payable.lineId,reviewToken:payable.reviewToken,date:"2008-01-02",nativeAmount:"4",roe:"60",method:"BANK",reviewed:true};
+    const spFirst=await supplierPartials.post(actor,spBody,randomUUID()),spLast=(await supplierPartials.candidates(squery,actor)).rows.find(r=>r.lineId===payable.lineId)!;
+    await supplierPartials.post(actor,{...spBody,reviewToken:spLast.reviewToken,nativeAmount:"6"},randomUUID());
+    const refunds=new ForeignInvoiceRefunds(db as never,seq,audit,acc),preview=await refunds.preview(actor,"invoice",invoice.id);
+    assert.equal(preview.rows[0].allocationId,final.id); assert.equal(preview.rows[0].receipt.actualPKR,"740.00");
+    assert.deepEqual(preview.rows[0].partialReceiptIds,[first.id,final.id]);
+    const refundBody={date:"2008-01-03",reason:"Synthetic installment refund",method:"BANK",reviewed:true,supplierCreditReviewed:true,lines:preview.rows.map(r=>({allocationId:r.allocationId,reviewToken:r.reviewToken,customerFeeNative:"1.00",supplierFeeNative:"1.00",refundROE:"75"}))};
+    const refundCounts=await counts();
+    await assert.rejects(new ForeignInvoiceRefunds(db as never,seq,{log:async()=>{throw Error("Synthetic partial refund rollback");}} as never,acc).post(actor,"invoice",invoice.id,refundBody,randomUUID()));assert.deepEqual(await counts(),refundCounts);
+    const refundKey=randomUUID(),refunded=await Promise.all(Array.from({length:4},()=>refunds.post(actor,"invoice",invoice.id,refundBody,refundKey)));
+    assert.equal(new Set(refunded.map(r=>r.id)).size,1);assert.equal(refunded[0].paidPKR,"675.00");
+    assert.deepEqual(await refunds.recover(actor,"invoice",invoice.id,refundKey),refunded[0]);
+    const refundLine=await db.invoiceForeignRefundLine.findFirstOrThrow({where:{refundId:refunded[0].id}});assert.equal(refundLine.allocationId,null);assert.equal(refundLine.partialReceiptId,final.id);
+    assert.deepEqual(await service.details(actor,first.id),first);assert.deepEqual(await supplierPartials.details(actor,spFirst.id),spFirst);
+    assert.equal((await db.serviceInvoice.findUniqueOrThrow({where:{id:invoice.id}})).status,"CANCELLED");
+    await assert.rejects(service.post(actor,{...finalBody,nativeAmount:"1"},randomUUID()));
+    await assert.rejects(db.serviceInvoice.update({where:{id:invoice.id},data:{status:"POSTED"}}));
+    await assert.rejects(db.invoiceForeignRefundLine.update({where:{id:refundLine.id},data:{partialReceiptId:first.id}}));
   } finally { await db.$disconnect(); }
 });

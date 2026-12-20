@@ -96,7 +96,7 @@ export class SupplierForeignPartials {
       const row = await tx.supplierForeignPartialPayment.findUnique({ where: { id }, include: { originalJournalLine: { include: foreignOriginalInclude }, supplier: { select: { name: true } }, payment: true } });
       if (!row) throw new NotFoundException("Partial supplier payment is not confirmed");
       this.quotation(row.originalJournalLine, row.supplierId, row.branchId);
-      await supplierForeignSource(tx, row.originalJournalLine);
+      await supplierForeignSource(tx, row.originalJournalLine, true);
       await this.chain(tx, row.originalJournalLine);
       const p = readForeignPartialAllocationPricing(row.pricing);
       return { id: row.id, settlementNumber: row.settlementNumber, date: row.date.toISOString(), supplierId: row.supplierId, branchId: row.branchId, lineId: row.originalJournalLineId, supplier: row.supplier.name, reference: row.sourceReference, currency: p.quotation.currency, nativeAmount: p.nativeAmount, bookedPKR: p.bookedPKR, paidPKR: p.actualPKR, gainPKR: p.gainPKR, lossPKR: p.lossPKR, remainingNativeAmount: p.remainingNativeAmount, remainingBookedPKR: p.remainingBookedPKR, complete: p.complete, method: row.payment.method, paymentNo: row.payment.paymentNo, calculation: p };
