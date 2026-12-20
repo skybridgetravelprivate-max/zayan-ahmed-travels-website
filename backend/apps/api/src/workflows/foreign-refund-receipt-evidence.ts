@@ -9,14 +9,17 @@ import type { ForeignOriginalLine } from "../finance/foreign-settlement-sources"
 import { readForeignLinePricing } from "../../../../packages/config/foreign-pricing.cjs";
 
 /** Reads actual immutable receipts. It never creates a legacy full allocation for installments. */
-export async function foreignRefundReceiptEvidence(tx: Prisma.TransactionClient, line: ForeignOriginalLine, field: "bookingId" | "ticketSaleId" | "hotelBookingId" | "serviceInvoiceId" | "transportBookingId", sourceId: string) {
+export async function foreignRefundReceiptEvidence(tx: Prisma.TransactionClient, line: Pick<ForeignOriginalLine, "id" | "foreignPricing">, field: "bookingId" | "ticketSaleId" | "hotelBookingId" | "serviceInvoiceId" | "transportBookingId", sourceId: string, verifiedSettlements = new Set<string>()) {
   const fail = (): never => { throw new ConflictException("Refund requires complete verified native receipt evidence"); };
   const q = readForeignLinePricing(line.foreignPricing); if (!q) return fail();
   const full = await tx.foreignSettlementAllocation.findUnique({ where: { originalJournalLineId: line.id }, include: { receipt: true } });
   const partials = await tx.foreignPartialReceipt.findMany({ where: { originalJournalLineId: line.id }, include: { receipt: true }, orderBy: { position: "asc" }, take: 1001 });
   if (full) {
     if (partials.length || full.receipt[field] !== sourceId) return fail();
-    await readForeignSettlement(tx, full.settlementId);
+    if (!verifiedSettlements.has(full.settlementId)) {
+      await readForeignSettlement(tx, full.settlementId);
+      verifiedSettlements.add(full.settlementId);
+    }
     return { allocationId: full.id, fullAllocationId: full.id, partialReceiptId: null, receiptIds: [full.receiptId], receiptDate: full.receipt.date.toISOString(), receipt: { currency: q.currency, nativeAmount: full.nativeAmount.toFixed(2), bookedPKR: full.bookedPKR.toFixed(2), actualPKR: full.receivedPKR.toFixed(2) } };
   }
   if (!partials.length || partials.length > 1000 || partials.some(p => p.receipt[field] !== sourceId)) return fail();

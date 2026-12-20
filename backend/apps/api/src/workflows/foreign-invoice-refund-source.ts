@@ -38,11 +38,11 @@ export async function foreignInvoiceRefundSource(tx:Prisma.TransactionClient,rec
  const checked=await readForeignSettlementSource(tx,receipts,user,arLines[0],true);if(!checked.paid.eq(checked.net))return fail();
  if(cost){const ap=cost.lines.find(l=>l.account.code==="2100");if(!ap)return fail();await supplierForeignSource(tx,ap);}
  const availableAR=[...arLines].sort((a,b)=>a.id.localeCompare(b.id)),availableAP=[...(cost?.lines.filter(l=>l.account.code==="2100")||[])].sort((a,b)=>a.id.localeCompare(b.id));
- const sources=[];const receiptIds=new Set<string>();
+ const sources=[];const receiptIds=new Set<string>(),verifiedSettlements=new Set<string>();
  for(const component of components){
   const selling=journalForeignSide(component.original.selling)!,buying=journalForeignSide(component.original.buying)!;
   const ai=availableAR.findIndex(l=>canonical(l.foreignPricing)===canonical(selling));if(ai<0)return fail();const originalLine=availableAR.splice(ai,1)[0];
-  const evidenceReceipt=await foreignRefundReceiptEvidence(tx,originalLine,definition.field,id); for(const receiptId of evidenceReceipt.receiptIds)receiptIds.add(receiptId);
+  const evidenceReceipt=await foreignRefundReceiptEvidence(tx,originalLine,definition.field,id,verifiedSettlements); for(const receiptId of evidenceReceipt.receiptIds)receiptIds.add(receiptId);
   let costLineId:string|null=null;if(new Prisma.Decimal(component.original.buying.baseAmount).gt(0)){const ci=availableAP.findIndex(l=>l.partyId===component.supplierId&&canonical(l.foreignPricing)===canonical(buying));if(ci<0)return fail();costLineId=availableAP.splice(ci,1)[0].id;}
   const receipt=evidenceReceipt.receipt;
   // Unit cash may round to zero in a large multi-line settlement; reject only this unsupported zero-cash unit.
