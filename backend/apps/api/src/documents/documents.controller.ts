@@ -1,4 +1,7 @@
 import { readInvoiceForeignRefund } from "../workflows/foreign-invoice-refunds";
+import { SupplierForeignPartials } from "../finance/supplier-foreign-partials";
+import { SequenceService } from "../common/sequence.service";
+import { AccountingService } from "../finance/accounting.service";
 import { readForeignPricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { storedFlightLegs, type FlightLeg } from "../workflows/flight-legs";
 import { storedPackageVoucher } from "../umrah/stored-package-voucher";
@@ -9,7 +12,6 @@ import { readVisaLineQuotations } from "../finance/visa-line-quotations";
 import { readTransportQuotation } from "../workflows/transport-quotation";
 import { customerTicketPricing, readTicketPricing } from "../../../../packages/config/ticket-pricing.cjs";
 import { receiptBatchDetails } from "../finance/receipt-operations";
-import { sumMoney } from "../finance/invoice-lines";
 import { ticketSeatBookingDetails } from "../workflows/ticket-seat-bookings";
 import { groupFlightSnapshot } from "../workflows/ticket-group-itinerary";
 import { transportInvoiceDetails } from "../workflows/transport-invoices";
@@ -247,6 +249,28 @@ export class PdfController {
     private prisma: PrismaService,
     private pdf: DocumentPdfService,
   ) {}
+
+  @Get("supplier-foreign-partial/:id")
+  async supplierForeignPartial(@Param("id") id: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
+    if (!req.user.isSuperAdmin) throw new NotFoundException();
+    const seq = new SequenceService(this.prisma), audit = new AuditService(this.prisma);
+    const service = new SupplierForeignPartials(this.prisma, seq, audit, new AccountingService(this.prisma, seq, audit));
+    // Validate all saved source/payment/journal evidence before PDF headers or bytes.
+    const value = await service.details(req.user, id);
+    return this.pdf.pipeA4(res, "Supplier-" + value.settlementNumber, "INCLUDED", doc => {
+      doc.fontSize(16).text("Partial supplier payment " + value.settlementNumber);
+      this.pdf.writeKV(doc, [
+        ["Supplier", value.supplier], ["Original invoice", value.reference],
+        ["Accounting date (UTC)", value.date.slice(0, 10)], ["Payment reference", value.paymentNo], ["Method", value.method],
+        ["Native amount paid", value.currency + " " + value.nativeAmount], ["Agreed PKR per native unit", value.calculation.cashQuotation.roe],
+        ["Actual payment (PKR)", value.paidPKR], ["Original booked value cleared (PKR)", value.bookedPKR],
+        ["Exchange gain (PKR)", value.gainPKR], ["Exchange loss (PKR)", value.lossPKR],
+        ["Remaining native after this payment", value.currency + " " + value.remainingNativeAmount],
+        ["Remaining booked PKR after this payment", value.remainingBookedPKR],
+      ]);
+      doc.moveDown().fontSize(9).text("Recorded accounting payment. This document does not initiate or verify a bank transfer.");
+    }, { internalReport: true, includeCompanyTerms: false });
+  }
 
   private writeFlightItinerary(doc: PDFKit.PDFDocument, flights: FlightLeg[]) {
     for (const [index, leg] of flights.entries()) this.pdf.writeKV(doc, [
