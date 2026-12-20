@@ -1,4 +1,5 @@
 "use client";
+import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -408,7 +409,7 @@ export function WebsiteWorkspace({
                 Page slug
                 <input
                   className={control}
-                  pattern="[a-z][a-z0-9-]{0,79}"
+                  pattern={htmlPatterns.pageSlug}
                   value={slug}
                   disabled={!!selected}
                   required
