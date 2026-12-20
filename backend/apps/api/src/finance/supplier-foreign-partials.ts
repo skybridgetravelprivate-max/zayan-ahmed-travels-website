@@ -79,7 +79,7 @@ export class SupplierForeignPartials {
     if (!currency || currency === "PKR" || !quotationCurrencies.includes(currency)) throw new BadRequestException("Select an original foreign quotation currency");
     return this.db.$transaction(async tx => {
       const party = await this.party(tx, supplierId, branchId);
-      const lines = await tx.journalLine.findMany({ where: { partyType: "supplier", partyId: supplierId, account: { code: GL.AP }, debit: 0, credit: { gt: 0 }, supplierForeignAllocation: { is: null }, foreignPricing: { path: ["currency"], equals: currency }, journal: { kind: "COST", status: "POSTED", branchId } }, include: foreignOriginalInclude, orderBy: [{ journal: { date: "asc" } }, { id: "asc" }], take: 100 });
+      const lines = await tx.journalLine.findMany({ where: { partyType: "supplier", partyId: supplierId, account: { code: GL.AP }, debit: 0, credit: { gt: 0 }, supplierForeignAllocation: { is: null }, supplierForeignPartialPayments: { none: { pricing: { path: ["complete"], equals: true } } }, foreignPricing: { path: ["currency"], equals: currency }, journal: { kind: "COST", status: "POSTED", branchId } }, include: foreignOriginalInclude, orderBy: [{ journal: { date: "asc" } }, { id: "asc" }], take: 100 });
       await lockForeignSettlementSources(tx, lines);
       const rows = []; let excluded = 0;
       for (const line of lines) try {
@@ -99,15 +99,15 @@ export class SupplierForeignPartials {
       await supplierForeignSource(tx, row.originalJournalLine);
       await this.chain(tx, row.originalJournalLine);
       const p = readForeignPartialAllocationPricing(row.pricing);
-      return { id: row.id, settlementNumber: row.settlementNumber, date: row.date.toISOString(), supplier: row.supplier.name, reference: row.sourceReference, currency: p.quotation.currency, nativeAmount: p.nativeAmount, bookedPKR: p.bookedPKR, paidPKR: p.actualPKR, gainPKR: p.gainPKR, lossPKR: p.lossPKR, remainingNativeAmount: p.remainingNativeAmount, remainingBookedPKR: p.remainingBookedPKR, complete: p.complete, method: row.payment.method, paymentNo: row.payment.paymentNo };
+      return { id: row.id, settlementNumber: row.settlementNumber, date: row.date.toISOString(), supplierId: row.supplierId, branchId: row.branchId, lineId: row.originalJournalLineId, supplier: row.supplier.name, reference: row.sourceReference, currency: p.quotation.currency, nativeAmount: p.nativeAmount, bookedPKR: p.bookedPKR, paidPKR: p.actualPKR, gainPKR: p.gainPKR, lossPKR: p.lossPKR, remainingNativeAmount: p.remainingNativeAmount, remainingBookedPKR: p.remainingBookedPKR, complete: p.complete, method: row.payment.method, paymentNo: row.payment.paymentNo, calculation: p };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60000 });
   }
   async submission(user: AuthUser, key: unknown) { return this.details(user, identity(user, key)); }
   async history(user: AuthUser, query: { page?: string }) {
     this.authority(user); const page = Number(query.page || 1);
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000) throw new BadRequestException("Select a valid history page");
-    const [total, rows] = await this.db.$transaction([this.db.supplierForeignPartialPayment.count(), this.db.supplierForeignPartialPayment.findMany({ skip: (page - 1) * 50, take: 50, orderBy: [{ date: "desc" }, { id: "desc" }], select: { id: true, settlementNumber: true, date: true, nativeAmount: true, paidPKR: true, sourceReference: true, supplier: { select: { name: true } } } })]);
-    return { total, rows, page, pageSize: 50 };
+    const [total, rows] = await this.db.$transaction([this.db.supplierForeignPartialPayment.count(), this.db.supplierForeignPartialPayment.findMany({ skip: (page - 1) * 50, take: 50, orderBy: [{ date: "desc" }, { id: "desc" }], select: { id: true, settlementNumber: true, date: true, pricing: true, sourceReference: true, supplier: { select: { name: true } } } })]);
+    return { total, rows: rows.map(({ pricing, ...row }) => { const p = readForeignPartialAllocationPricing(pricing); return { ...row, currency: p.quotation.currency, nativeAmount: p.nativeAmount, paidPKR: p.actualPKR }; }), page, pageSize: 50 };
   }
   async post(user: AuthUser, raw: unknown, key: unknown) {
     this.authority(user, true); const input = supplierPartialInput(raw), id = identity(user, key), fingerprint = digest(input); let replay = false;
@@ -143,7 +143,7 @@ export class SupplierForeignPartials {
         await tx.supplierForeignPartialPayment.create({ data: { id, settlementNumber: number, fingerprint, createdById: user.id, supplierId: input.supplierId, branchId: input.branchId, originalJournalLineId: line.id, position: (prior.last?.position || 0) + 1, previousId: prior.last?.id || null, paymentId: payment.id, journalId: journal.id, cashAccountId: cash.id, differenceAccountId: input.fxAccountId, sourceReference: source.reference, date, nativeAmount: p.nativeAmount, bookedPKR: p.bookedPKR, paidPKR: p.actualPKR, gainPKR: p.gainPKR, lossPKR: p.lossPKR, pricing: p } });
         await this.audit.log({ db: tx, userId: user.id, entity: "SupplierForeignPartialPayment", entityId: id, action: "POST_SUPPLIER_FOREIGN_PARTIAL", after: { fingerprint } });
       }, { maxWait: 10000, timeout: 60000 });
-    } catch (e) { if (!replay && e instanceof ConflictException) throw new ConflictException({ code: "SUPPLIER_PARTIAL_NOT_POSTED", message: e.message }); throw e; }
+    } catch (e) { if (!replay && (e instanceof ConflictException || e instanceof BadRequestException || e instanceof NotFoundException)) throw new ConflictException({ code: "SUPPLIER_PARTIAL_NOT_POSTED", message: e.message }); throw e; }
     return this.details(user, id);
   }
 }

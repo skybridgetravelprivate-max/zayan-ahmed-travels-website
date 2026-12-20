@@ -2,7 +2,7 @@
 
 ## Status
 
-Calculation foundation only, on the shared remaining-parity branch. Not an enabled payment/receipt workflow, not production-deployed and not complete Assan equivalence. Existing complete-line settlements and refund contracts remain unchanged.
+The calculation foundation passed CI at19524e76702dddc1613247ec5d5799195202beab. Partial supplier payment API, immutable database chains and staff UI are now implemented on the same shared draft branch, under PostgreSQL/browser acceptance. Customer partial receipts remain open. Nothing in this batch is production-deployed; this is not complete Assan equivalence.
 
 ## Exact allocation contract under implementation
 
@@ -27,3 +27,13 @@ Each separately recorded cash event uses its own explicitly agreed MULTIPLY ROE.
 Twenty targeted pure-money tests passed locally, including eight new partial-allocation cases. The new cases cover partitioned rounding boundaries, original MULTIPLY/DIVIDE conversion, all supported foreign currency codes, inverse supplier FX, amounts beyond JavaScript Number safe precision, immutable inputs, malformed/tampered history and complete-allocation compatibility. TypeScript declaration check passes. The spec is added to the existing backend test command, so CI cannot omit it. This evidence does not replace integration, PostgreSQL or browser acceptance.
 
 Saved proof reader recomputes the entire calculation and compares every original/cumulative/cash quotation, amount, remaining total, direction, version and completion flag. Modified, missing or extra evidence is rejected before a caller uses it in history or PDF. This validates arithmetic only; authoritative source association, actor scope and immutable SQL history remain integration requirements.
+
+## Partial supplier implementation under acceptance
+
+One original COST/AP quotation per recorded PKR payment, with an indexed restrictive chain of up to1000 installments. Server reads/revalidates locked history and issues a review token tied to the preceding record. Original source prices, cost journal, every installment/payment/journal and service lines are immutable; complete-line and partial allocation cannot overlap. Receipt posting on the original customer invoice remains permitted. Operational refund/cancellation of a partially supplier-settled source stays blocked until a matching reviewed reversal exists.
+
+Cumulative original AP debit and previous cumulative AP credit preserve valid original quotation snapshots, including zero-booked final native residuals, while separate actual PKR cash and gain/loss lines balance. A first amount whose cumulative booked value rounds to zero is rejected because the journal contract requires a positive PKR line; no native amount silently disappears. History retains the remaining amount at each installment, not a promise that the current balance is unchanged.
+
+The staff form recomputes preview amounts and verifies returned evidence/party/source before clearing the durable retry key. Uncertain failures retain it; a definite rolled-back rejection can release it. Super Admin page/API gates, business-write flag, paged history, branch/date/supplier checks and audit rollback remain required. No bank transfer is sent.
+
+First supplier CI attempt0d278b89967e5964a66fe147de319b74f3efc62d passed build, unit/API/HTTP and earlier PG suites. The new PG suite reached the first successful payment and replay assertions, then exposed a fixture expectation: the existing debit-minus-credit supplier report correctly displays a remaining payable as-6.00, not+6.00. The expectation is corrected without changing report logic. Full acceptance remains pending for the next exact head, including six source families, zero-booked residual, direct-SQL tamper guards, competing requests and rollback.

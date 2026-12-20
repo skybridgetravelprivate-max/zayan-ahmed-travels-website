@@ -49,7 +49,7 @@ test("PG17 partial supplier payments: exact residuals, actual cash, immutable ch
     await assert.rejects(service.details({ ...actor, isSuperAdmin: false }, first.id), { status: 403 });
     assert.equal((await full.candidates(query, actor)).rows.length, 0);
     let ledger = await reports.run("foreign-supplier-ledger", { from: "2067-01-01", to: body.date, currency: "SAR", partyId: supplier.id });
-    assert.equal(ledger.rows.at(-1)?.balance, "6.00");
+    assert.equal(ledger.rows.at(-1)?.balance, "-6.00"); // Existing reports use debit-minus-credit, including payables.
     const rawFirst = await db.supplierForeignPartialPayment.findUniqueOrThrow({ where: { id: first.id } });
     await assert.rejects(db.payment.update({ where: { id: rawFirst.paymentId }, data: { amount: "1" } }));
     await assert.rejects(db.supplierForeignPartialPayment.delete({ where: { id: first.id } }));
