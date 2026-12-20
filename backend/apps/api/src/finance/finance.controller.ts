@@ -20,6 +20,7 @@ import { readVisaLineQuotations } from "./visa-line-quotations";
 import { ForeignSettlements } from "./foreign-settlements";
 import { ForeignInvoiceRefunds } from "../workflows/foreign-invoice-refunds";
 import { SupplierForeignSettlements } from "./supplier-foreign-settlements";
+import { SupplierForeignPartials } from "./supplier-foreign-partials";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -36,6 +37,26 @@ export class FinanceController {
   }
 
   private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+  private get supplierForeignPartials() { return new SupplierForeignPartials(this.prisma, this.seq, this.audit, this.accounting); }
+  @Get("supplier-foreign-partials/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  supplierPartialCandidates(@Query() query: { supplierId?: string; branchId?: string; currency?: string }, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.candidates(query, req.user); }
+  @Post("supplier-foreign-partials")
+  @RequirePermission("account.post")
+  supplierPartialPost(@Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.post(req.user, body, key); }
+  @Get("supplier-foreign-partials/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  supplierPartialSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.submission(req.user, key); }
+  @Get("supplier-foreign-partials/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  supplierPartialDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.details(req.user, id); }
+  @Get("supplier-foreign-partials")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  supplierPartialHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { return this.supplierForeignPartials.history(req.user, query); }
   private get invoiceForeignRefunds() { return new ForeignInvoiceRefunds(this.prisma,this.seq,this.audit,this.accounting); }
   @Get("invoice-foreign-refunds")
   @Header("Cache-Control","private, no-store")

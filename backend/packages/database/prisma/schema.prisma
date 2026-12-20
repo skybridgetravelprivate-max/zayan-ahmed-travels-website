@@ -236,6 +236,7 @@ model CompanySettings {
 }
 
 model Branch {
+  supplierForeignPartialPayments SupplierForeignPartialPayment[]
   foreignInvoiceRefunds InvoiceForeignRefund[]
   supplierForeignSettlements SupplierForeignSettlement[]
   foreignSettlements ForeignSettlement[]
@@ -349,6 +350,7 @@ model RolePermission {
 }
 
 model User {
+  supplierForeignPartialPayments SupplierForeignPartialPayment[]
   foreignInvoiceRefunds InvoiceForeignRefund[]
   supplierForeignSettlements SupplierForeignSettlement[]
   foreignSettlements ForeignSettlement[]
@@ -1593,6 +1595,7 @@ model HotelVoucher {
 }
 
 model Supplier {
+  supplierForeignPartialPayments SupplierForeignPartialPayment[]
   foreignInvoiceRefundLines InvoiceForeignRefundLine[]
   supplierForeignSettlements SupplierForeignSettlement[]
   ticketGroups TicketGroup[]
@@ -1997,6 +2000,8 @@ model AgentCommission {
 }
 
 model ChartOfAccount {
+  supplierPartialCash SupplierForeignPartialPayment[] @relation("SupplierPartialCash")
+  supplierPartialDifference SupplierForeignPartialPayment[] @relation("SupplierPartialDifference")
   foreignInvoiceRefundCash InvoiceForeignRefund[] @relation("InvoiceForeignRefundCash")
   foreignInvoiceRefundDifferenceLines InvoiceForeignRefundLine[]
   supplierSettlementCash SupplierForeignSettlement[] @relation("SupplierSettlementCash")
@@ -2026,6 +2031,7 @@ model ChartOfAccount {
 }
 
 model JournalEntry {
+  supplierForeignPartialPayment SupplierForeignPartialPayment?
   foreignInvoiceRefundJournal InvoiceForeignRefundJournal? @relation("InvoiceRefundJournal")
   foreignInvoiceRefundOriginal InvoiceForeignRefundJournal? @relation("InvoiceRefundOriginal")
   foreignSettlement ForeignSettlement?
@@ -2052,6 +2058,7 @@ model JournalEntry {
 }
 
 model JournalLine {
+  supplierForeignPartialPayments SupplierForeignPartialPayment[]
   foreignInvoiceRefundCost InvoiceForeignRefundLine?
   supplierForeignAllocation SupplierForeignAllocation?
   foreignSettlementAllocation ForeignSettlementAllocation?
@@ -2069,6 +2076,7 @@ model JournalLine {
 }
 
 model Payment {
+  supplierForeignPartialPayment SupplierForeignPartialPayment?
   supplierForeignSettlement SupplierForeignSettlement?
   id              String         @id @default(cuid())
   paymentNo       String         @unique
@@ -2674,4 +2682,45 @@ model InvoiceForeignRefundJournal {
  originalJournal JournalEntry? @relation("InvoiceRefundOriginal",fields:[originalJournalId],references:[id],onDelete:Restrict)
  @@index([refundId])
  @@index([lineId])
+}
+
+model SupplierForeignPartialPayment {
+  id String @id
+  settlementNumber String @unique
+  fingerprint String @db.VarChar(64)
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  supplierId String
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  branchId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  originalJournalLineId String
+  originalJournalLine JournalLine @relation(fields: [originalJournalLineId], references: [id], onDelete: Restrict)
+  position Int
+  previousId String? @unique
+  previous SupplierForeignPartialPayment? @relation("SupplierPartialChain", fields: [previousId], references: [id], onDelete: Restrict)
+  next SupplierForeignPartialPayment? @relation("SupplierPartialChain")
+  paymentId String @unique
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  journalId String @unique
+  journal JournalEntry @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  cashAccountId String
+  cashAccount ChartOfAccount @relation("SupplierPartialCash", fields: [cashAccountId], references: [id], onDelete: Restrict)
+  differenceAccountId String?
+  differenceAccount ChartOfAccount? @relation("SupplierPartialDifference", fields: [differenceAccountId], references: [id], onDelete: Restrict)
+  sourceReference String @db.VarChar(200)
+  date DateTime
+  nativeAmount Decimal @db.Decimal(18,2)
+  bookedPKR Decimal @db.Decimal(18,2)
+  paidPKR Decimal @db.Decimal(18,2)
+  gainPKR Decimal @db.Decimal(18,2)
+  lossPKR Decimal @db.Decimal(18,2)
+  pricing Json
+  createdAt DateTime @default(now())
+
+  @@unique([originalJournalLineId, position])
+  @@index([supplierId, branchId, date])
+  @@index([createdById])
+  @@index([cashAccountId])
+  @@index([differenceAccountId])
 }

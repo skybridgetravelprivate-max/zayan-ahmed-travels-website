@@ -1,0 +1,120 @@
+import "reflect-metadata";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { PrismaClient, Prisma } from "@prisma/client";
+import { SupplierForeignPartials, supplierPartialJournal } from "./supplier-foreign-partials";
+import { SupplierForeignSettlements } from "./supplier-foreign-settlements";
+import { postServiceVoucher } from "./service-vouchers";
+import { postPackageVoucher } from "../umrah/package-vouchers";
+import { postTransportInvoice } from "../workflows/transport-invoices";
+import { postTicketVoucher } from "../workflows/ticket-vouchers";
+import { ReservationService } from "../reservation/reservation.service";
+import { AccountingService } from "./accounting.service";
+import { SequenceService } from "../common/sequence.service";
+import { AuditService } from "../common/audit.service";
+import { ReportsService } from "../reports/reports.service";
+import { FinanceController } from "./finance.controller";
+import type { AuthUser } from "../auth/auth.types";
+import { readForeignPartialAllocationPricing } from "../../../../packages/config/foreign-partial-allocation.cjs";
+
+test("PG17 partial supplier payments: exact residuals, actual cash, immutable chains and six source families", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
+  const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
+  assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
+  const db = new PrismaClient({ datasourceUrl: url.toString() });
+  try {
+    for (const [code, type] of [["1100", "ASSET"], ["1200", "ASSET"], ["1300", "ASSET"], ["2100", "LIABILITY"], ["4100", "REVENUE"], ["4200", "REVENUE"], ["4300", "REVENUE"], ["4400", "REVENUE"], ["4500", "REVENUE"], ["4600", "REVENUE"], ["5100", "EXPENSE"], ["4996", "REVENUE"], ["5996", "EXPENSE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, type, name: "Synthetic partial settlement account" } });
+    const tag = randomUUID(), branch = await db.branch.create({ data: { code: tag, name: "Synthetic partial branch" } }), other = await db.branch.create({ data: { code: "other-" + tag, name: "Synthetic other branch" } });
+    const user = await db.user.create({ data: { username: tag, email: tag + "@example.invalid", fullName: "Synthetic partial operator", passwordHash: "invalid" } });
+    const customer = await db.customer.create({ data: { customerNumber: tag, fullName: "Synthetic customer", branchId: branch.id } }), supplier = await db.supplier.create({ data: { name: "Synthetic partial supplier" } });
+    const actor = { id: user.id, isSuperAdmin: true, defaultBranchId: branch.id } as AuthUser;
+    const seq = new SequenceService(db as never), audit = new AuditService(db as never), acc = new AccountingService(db as never, seq, audit);
+    const service = new SupplierForeignPartials(db as never, seq, audit, acc), full = new SupplierForeignSettlements(db as never, seq, audit, acc), reports = new ReportsService(db as never, acc), finance = new FinanceController(db as never, seq, audit, acc);
+    const gain = await db.chartOfAccount.findUniqueOrThrow({ where: { code: "4996" } }), loss = await db.chartOfAccount.findUniqueOrThrow({ where: { code: "5996" } });
+    const q = { buying: { currency: "SAR", amount: "10", roe: "75" }, selling: { currency: "USD", amount: "100", roe: "125" } }, common = { date: "2067-01-01", customerId: customer.id, supplierId: supplier.id };
+    const make = () => postServiceVoucher(db as never, seq, acc, audit, actor, { ...common, foreignPricing: q, lines: [{ description: "Synthetic invoice", qty: 1, cost: "750", unitPrice: "12500" }] }, randomUUID(), "GENERAL");
+    const invoice = await make(), query = { supplierId: supplier.id, branchId: branch.id, currency: "SAR" };
+    let candidate = (await service.candidates(query, actor)).rows[0];
+    assert.equal(candidate.remainingNativeAmount, "10.00");
+    const body = { supplierId: supplier.id, branchId: branch.id, lineId: candidate.lineId, reviewToken: candidate.reviewToken, date: "2067-01-02", nativeAmount: "4", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true };
+    const before = await finance.cashFlow({ from: body.date, to: body.date }), request = "partial-" + tag;
+    const attempts = await Promise.all(Array.from({ length: 4 }, () => service.post(actor, body, request)));
+    assert.equal(new Set(attempts.map(r => r.id)).size, 1);
+    const first = attempts[0];
+    assert.equal(first.bookedPKR, "300.00"); assert.equal(first.paidPKR, "320.00"); assert.equal(first.lossPKR, "20.00"); assert.equal(first.remainingNativeAmount, "6.00"); assert.equal(first.remainingBookedPKR, "450.00");
+    assert.deepEqual(await service.submission(actor, request), first);
+    await assert.rejects(service.post(actor, { ...body, nativeAmount: "5" }, request), { status: 409 });
+    await assert.rejects(service.post(actor, body, randomUUID()), { status: 409 });
+    await assert.rejects(service.candidates(query, { ...actor, isSuperAdmin: false }), { status: 403 });
+    await assert.rejects(service.details({ ...actor, isSuperAdmin: false }, first.id), { status: 403 });
+    assert.equal((await full.candidates(query, actor)).rows.length, 0);
+    let ledger = await reports.run("foreign-supplier-ledger", { from: "2067-01-01", to: body.date, currency: "SAR", partyId: supplier.id });
+    assert.equal(ledger.rows.at(-1)?.balance, "6.00");
+    const rawFirst = await db.supplierForeignPartialPayment.findUniqueOrThrow({ where: { id: first.id } });
+    await assert.rejects(db.payment.update({ where: { id: rawFirst.paymentId }, data: { amount: "1" } }));
+    await assert.rejects(db.supplierForeignPartialPayment.delete({ where: { id: first.id } }));
+    await assert.rejects(db.journalLine.update({ where: { id: candidate.lineId }, data: { memo: "tamper" } }));
+    await assert.rejects(db.journalLine.create({ data: { journalId: rawFirst.journalId, accountId: loss.id, debit: "1", credit: "0" } }));
+    await assert.rejects(db.serviceInvoice.update({ where: { id: invoice.id }, data: { status: "CANCELLED" } }));
+    await assert.rejects(db.serviceInvoiceLine.updateMany({ where: { invoiceId: invoice.id }, data: { description: "changed" } }));
+    // A direct SQL allocation with a valid journal but stale cumulative proof must fail at COMMIT.
+    const initialQuote = readForeignPartialAllocationPricing(rawFirst.pricing);
+    const original = await db.journalLine.findUniqueOrThrow({ where: { id: candidate.lineId } });
+    await assert.rejects(db.$transaction(async tx => {
+      const id = "forged-" + randomUUID();
+      const j = await acc.postJournal({ db: tx, userId: user.id, branchId: branch.id, date: new Date(body.date), kind: "PAYMENT", module: "supplier-foreign-partial", sourceId: id, memo: "Synthetic stale proof", lines: supplierPartialJournal(initialQuote, original.accountId, supplier.id, rawFirst.cashAccountId, loss.id) });
+      const p = await tx.payment.create({ data: { paymentNo: id, supplierId: supplier.id, branchId: branch.id, date: new Date(body.date), method: "BANK", amount: "320", journalId: j.id } });
+      await tx.supplierForeignPartialPayment.create({ data: { ...rawFirst, id, settlementNumber: id, position: 2, previousId: first.id, journalId: j.id, paymentId: p.id } });
+      await audit.log({ db: tx, userId: user.id, entity: "SupplierForeignPartialPayment", entityId: id, action: "POST_SUPPLIER_FOREIGN_PARTIAL", after: { fingerprint: rawFirst.fingerprint } });
+    }));
+    candidate = (await service.candidates(query, actor)).rows[0];
+    const next = { ...body, reviewToken: candidate.reviewToken, nativeAmount: "6", roe: "70", fxAccountId: gain.id };
+    const counts = async () => [await db.supplierForeignPartialPayment.count(), await db.payment.count(), await db.journalEntry.count()];
+    const baseline = await counts();
+    await assert.rejects(new SupplierForeignPartials(db as never, seq, { log: async () => { throw Error("Synthetic audit failure"); } } as never, acc).post(actor, next, randomUUID()));
+    assert.deepEqual(await counts(), baseline);
+    for (const change of [{ nativeAmount: "6.01" }, { date: "2067-01-01" }, { branchId: other.id }, { fxAccountId: loss.id }, { roe: "0" }]) await assert.rejects(service.post(actor, { ...next, ...change }, randomUUID()));
+    const flag = process.env.BUSINESS_WRITES_DISABLED;
+    try { process.env.BUSINESS_WRITES_DISABLED = "true"; await assert.rejects(service.post(actor, next, randomUUID()), { status: 503 }); }
+    finally { if (flag === undefined) delete process.env.BUSINESS_WRITES_DISABLED; else process.env.BUSINESS_WRITES_DISABLED = flag; }
+    const final = await service.post(actor, next, randomUUID());
+    assert.equal(final.bookedPKR, "450.00"); assert.equal(final.paidPKR, "420.00"); assert.equal(final.gainPKR, "30.00"); assert.equal(final.complete, true); assert.equal(final.remainingNativeAmount, "0.00"); assert.equal(final.remainingBookedPKR, "0.00");
+    assert.equal((await service.candidates(query, actor)).rows.length, 0);
+    const after = await finance.cashFlow({ from: body.date, to: body.date }); assert.equal(new Prisma.Decimal(after.outflows).minus(before.outflows).toFixed(2), "740.00");
+    ledger = await reports.run("foreign-supplier-ledger", { from: "2067-01-01", to: body.date, currency: "SAR", partyId: supplier.id }); assert.equal(ledger.rows.at(-1)?.balance, "0.00");
+    // Rounded zero-book residuals still clear native units through valid cumulative quote legs.
+    const tiny = { buying: { currency: "SAR", amount: "0.04", roe: "0.5" }, selling: { currency: "USD", amount: "1", roe: "1" } };
+    await postServiceVoucher(db as never, seq, acc, audit, actor, { ...common, foreignPricing: tiny, lines: [{ description: "Synthetic cent residual", qty: 1, cost: "0.02", unitPrice: "1" }] }, randomUUID(), "GENERAL");
+    const cent = (await service.candidates(query, actor)).rows[0];
+    const one = await service.post(actor, { ...body, lineId: cent.lineId, reviewToken: cent.reviewToken, nativeAmount: "0.03", roe: "1", fxAccountId: loss.id }, randomUUID());
+    assert.equal(one.bookedPKR, "0.02");
+    const centLast = (await service.candidates(query, actor)).rows[0];
+    const two = await service.post(actor, { ...body, lineId: centLast.lineId, reviewToken: centLast.reviewToken, nativeAmount: "0.01", roe: "1", fxAccountId: loss.id }, randomUUID());
+    assert.equal(two.bookedPKR, "0.00"); assert.equal(two.complete, true);
+    const hotel = await db.hotel.create({ data: { hotelNumber: tag, name: "Synthetic hotel", city: "Makkah", country: "Saudi Arabia" } });
+    await new ReservationService(db as never, seq, audit, acc).createInvoice(actor, { date: common.date, customerId: customer.id, stays: [{ hotelId: hotel.id, supplierId: supplier.id, checkIn: "2067-02-01", nights: 1, rooms: 1, occupancy: 2, foreignNightlyPricing: q }] }, randomUUID());
+    await postServiceVoucher(db as never, seq, acc, audit, actor, { ...common, lines: [{ description: "Synthetic visa", qty: 1, cost: "750", unitPrice: "12500", foreignPricing: q, visaDetails: { fullName: "Synthetic passenger", passportNo: "SYN-PARTIAL", country: "Synthetic" } }] }, randomUUID(), "VISA");
+    await postPackageVoucher(db as never, seq, audit, acc, actor, { date: common.date, customerId: customer.id, components: [{ kind: "HOTEL", description: "Synthetic package", qty: 1, buying: "750", selling: "12500", supplierId: supplier.id, foreignPricing: q }] }, randomUUID());
+    await postTransportInvoice(db as never, seq, acc, audit, actor, { date: common.date, trips: [{ customerId: customer.id, supplierId: supplier.id, pickup: "Synthetic airport", dropoff: "Synthetic hotel", tripDate: "2067-02-01", tripTime: "10:00", paxCount: 1, cost: "750", sellingPrice: "12500", foreignPricing: q }] }, randomUUID());
+    await postTicketVoucher(db as never, seq, acc, audit, actor, { date: common.date, branchId: branch.id, tickets: [{ ticketNumber: randomUUID(), customerId: customer.id, supplierId: supplier.id, net: "12500", cost: "750", foreignPricing: q }] }, randomUUID());
+    const families = (await service.candidates(query, actor)).rows; assert.equal(families.length, 5);
+    for (const row of families) {
+      const partial = await service.post(actor, { ...body, lineId: row.lineId, reviewToken: row.reviewToken, nativeAmount: "1", roe: "75", fxAccountId: undefined }, randomUUID());
+      assert.equal(partial.remainingNativeAmount, "9.00");
+      const updated = (await service.candidates(query, actor)).rows.find(r => r.lineId === row.lineId)!;
+      const done = await service.post(actor, { ...body, lineId: row.lineId, reviewToken: updated.reviewToken, nativeAmount: "9", roe: "75", fxAccountId: undefined }, randomUUID());
+      assert.equal(done.complete, true);
+    }
+    assert.equal((await service.candidates(query, actor)).rows.length, 0);
+    assert.ok((await service.history(actor, {})).total >= 14);
+    await make();
+    const concurrent = (await service.candidates(query, actor)).rows[0];
+    const concurrentBody = { ...body, lineId: concurrent.lineId, reviewToken: concurrent.reviewToken, nativeAmount: "1", roe: "75", fxAccountId: undefined };
+    const competing = await Promise.allSettled([service.post(actor, concurrentBody, randomUUID()), service.post(actor, concurrentBody, randomUUID())]);
+    assert.equal(competing.filter(r => r.status === "fulfilled").length, 1);
+    assert.equal(competing.filter(r => r.status === "rejected").length, 1);
+    const remaining = (await service.candidates(query, actor)).rows[0];
+    assert.equal(remaining.remainingNativeAmount, "9.00");
+    await service.post(actor, { ...concurrentBody, reviewToken: remaining.reviewToken, nativeAmount: "9" }, randomUUID());
+  } finally { await db.$disconnect(); }
+});
