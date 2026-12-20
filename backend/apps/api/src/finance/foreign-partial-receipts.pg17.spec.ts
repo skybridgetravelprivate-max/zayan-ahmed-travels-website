@@ -112,7 +112,7 @@ test("PG17 partial customer receipts: cash versus book, zero-book residual, six 
     // Real installment bundle, not a fabricated whole allocation. Source and immutable cash histories survive refund.
     const supplierPartials=new SupplierForeignPartials(db as never,seq,audit,acc),squery={supplierId:supplier.id,branchId:branch.id,currency:"SAR"};
     const payable=(await supplierPartials.candidates(squery,actor)).rows.find(r=>r.reference===invoice.invoiceNumber)!;
-    const spBody={...squery,lineId:payable.lineId,reviewToken:payable.reviewToken,date:"2008-01-02",nativeAmount:"4",roe:"60",method:"BANK",reviewed:true};
+    const spBody={supplierId:supplier.id,branchId:branch.id,lineId:payable.lineId,reviewToken:payable.reviewToken,date:"2008-01-02",nativeAmount:"4",roe:"60",method:"BANK",reviewed:true};
     const spFirst=await supplierPartials.post(actor,spBody,randomUUID()),spLast=(await supplierPartials.candidates(squery,actor)).rows.find(r=>r.lineId===payable.lineId)!;
     await supplierPartials.post(actor,{...spBody,reviewToken:spLast.reviewToken,nativeAmount:"6"},randomUUID());
     const refunds=new ForeignInvoiceRefunds(db as never,seq,audit,acc),preview=await refunds.preview(actor,"invoice",invoice.id);
