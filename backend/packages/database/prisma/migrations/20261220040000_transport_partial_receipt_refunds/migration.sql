@@ -106,7 +106,7 @@ DECLARE modules text[];field text;BEGIN
  modules:=CASE TG_TABLE_NAME WHEN 'TicketSale' THEN ARRAY['ticket','tickets'] WHEN 'UmrahBooking' THEN ARRAY['umrah'] WHEN 'HotelBooking' THEN ARRAY['reservation','hotel'] WHEN 'TransportBooking' THEN ARRAY['transport'] ELSE ARRAY['service','visa'] END;
  IF EXISTS(SELECT 1 FROM "ForeignPartialReceipt" s JOIN "JournalLine" l ON l.id=s."originalJournalLineId" JOIN "JournalEntry" j ON j.id=l."journalId" WHERE j.module=ANY(modules) AND j."sourceId"=OLD.id) THEN
   IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Partially settled source cannot be deleted'; END IF;
-  FOREACH field IN ARRAY ARRAY['id','customerId','branchId','customerId','cost','net','sellingPrice','fare','foreignPricing','invoiceForeignPricing','packageComponents','ticketPricing','tax','discount','currency','exchangeRate','date','deletedAt','invoiceId'] LOOP
+  FOREACH field IN ARRAY ARRAY['id','customerId','branchId','supplierId','cost','net','sellingPrice','fare','foreignPricing','invoiceForeignPricing','packageComponents','ticketPricing','tax','discount','currency','exchangeRate','date','deletedAt','invoiceId'] LOOP
    IF to_jsonb(OLD)->field IS DISTINCT FROM to_jsonb(NEW)->field THEN RAISE EXCEPTION 'Partially settled original prices and ownership are immutable'; END IF;
   END LOOP;
   IF (((to_jsonb(OLD)->>'status') IS DISTINCT FROM (to_jsonb(NEW)->>'status') AND coalesce(to_jsonb(NEW)->>'status','') ~* 'CANCEL|REFUND|REISSU|VOID') OR ((to_jsonb(OLD)->'cancelledAt') IS DISTINCT FROM (to_jsonb(NEW)->'cancelledAt') AND to_jsonb(NEW)->>'cancelledAt' IS NOT NULL)) AND NOT partial_refund_source_transition(TG_TABLE_NAME,to_jsonb(OLD),to_jsonb(NEW)) THEN RAISE EXCEPTION 'Partial customer settlement needs a reviewed operational refund'; END IF;

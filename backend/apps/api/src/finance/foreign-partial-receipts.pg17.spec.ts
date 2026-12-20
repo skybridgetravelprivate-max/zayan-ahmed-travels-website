@@ -62,6 +62,7 @@ test("PG17 partial customer receipts: cash versus book, zero-book residual, six 
     await assert.rejects(docs.receipt(first.receiptId, "INCLUDED", {} as never, { user: { ...actor, isSuperAdmin: false, defaultBranchId: other.id, branchIds: [other.id], permissions: ["document.view", "account.view"] } } as never), { status: 404 });
     await assert.rejects(new ForeignInvoiceRefunds(db as never,seq,audit,acc).preview(actor,"invoice",invoice.id),{status:409});
     const root = await db.foreignPartialReceipt.findUniqueOrThrow({ where: { id: first.id } });
+    await assert.rejects(db.serviceInvoice.update({where:{id:invoice.id},data:{supplierId:null}}));
     await assert.rejects(db.receipt.update({ where: { id: root.receiptId }, data: { amount: "1" } })); await assert.rejects(db.foreignPartialReceipt.delete({ where: { id: first.id } }));
     await assert.rejects(db.journalLine.update({ where: { id: row.lineId }, data: { memo: "Synthetic tamper" } })); await assert.rejects(db.serviceInvoice.update({ where: { id: invoice.id }, data: { status: "CANCELLED" } }));
     await assert.rejects(acc.postJournal({ userId: user.id, branchId: branch.id, date: new Date(body.date), kind: "RECEIPT", module: "foreign-partial-receipt", sourceId: randomUUID(), memo: "Synthetic unowned receipt", lines: foreignPartialJournal(readForeignPartialAllocationPricing(root.pricing), (await db.journalLine.findUniqueOrThrow({ where: { id: row.lineId } })).accountId, customer.id, root.cashAccountId, gain.id) }));
