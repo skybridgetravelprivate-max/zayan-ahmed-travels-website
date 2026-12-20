@@ -26,7 +26,7 @@ test("customer partial confirmations recompute original, cash, exchange differen
 test("a valid zero-booked final native residual retains actual cash and exchange gain", () => {
   const original = foreignLinePricing({ currency: "SAR", amount: "0.04", roe: "0.5", action: "MULTIPLY" });
   const final = foreignPartialAllocationPricing({ quotation: original, allocatedNativeAmount: "0.03", allocatedBookedPKR: "0.02", nativeAmount: "0.01", roe: "1", direction: "RECEIPT" });
-  const value = { ...saved, calculation: final, nativeAmount: final.nativeAmount, bookedPKR: final.bookedPKR, receivedPKR: final.actualPKR, gainPKR: final.gainPKR, lossPKR: final.gainPKR, remainingNativeAmount: final.remainingNativeAmount, remainingBookedPKR: final.remainingBookedPKR, complete: final.complete };
+  const value = { ...saved, calculation: final, nativeAmount: final.nativeAmount, bookedPKR: final.bookedPKR, receivedPKR: final.actualPKR, gainPKR: final.gainPKR, lossPKR: final.lossPKR, remainingNativeAmount: final.remainingNativeAmount, remainingBookedPKR: final.remainingBookedPKR, complete: final.complete };
   assert.equal(verifiedCustomerPartial(value).bookedPKR, "0.00");
   assert.equal(final.gainPKR, "0.01"); assert.equal(final.complete, true);
 });

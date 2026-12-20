@@ -26,7 +26,17 @@ export async function supplierForeignSource(tx: Prisma.TransactionClient, line: 
  else if(source.field==="transportBookingId") {const r=await tx.transportBooking.findUniqueOrThrow({where:{id:source.id}}),q=readTransportQuotation(r);branchId=r.branchId;reference=r.bookingNumber;active=r.status!=="CANCELLED";if(!q)return fail();add(r.cost,r.supplierId,q);}
  else {const r=await tx.serviceInvoice.findUniqueOrThrow({where:{id:source.id},include:{lines:true}});branchId=r.branchId;reference=r.invoiceNumber;active=r.status==="POSTED";if(r.kind==="VISA"){const qs=readVisaLineQuotations(r);for(const c of r.lines)add(money(c.unitCost??0).times(c.qty),r.supplierId,qs.get(c.id));}else{const q=readForeignPricing(r.foreignPricing);if(!q||q.buying.baseAmount!==r.cost.toFixed(2))return fail();add(r.cost,r.supplierId,q);}}
  let refundJournalIds:string[]=[];
- if(!active&&historical){const refund=await tx.invoiceForeignRefund.findFirst({where:{snapshot:{path:["id"],equals:source.id}},include:{journals:true}});if(!refund)return fail();const {readInvoiceForeignRefund}=await import("../workflows/foreign-invoice-refunds");await readInvoiceForeignRefund(tx,refund.id);refundJournalIds=refund.journals.map(j=>j.journalId);active=true;}
+ if(!active&&historical){
+  if(source.field==="transportBookingId"){
+   const booking=await tx.transportBooking.findUniqueOrThrow({where:{id:source.id}});if(!booking.invoiceId)return fail();
+   const invoice=await tx.transportInvoice.findUniqueOrThrow({where:{id:booking.invoiceId},include:{bookings:true}}),record=await tx.transportCancellationRecord.findUnique({where:{invoiceId:invoice.id},include:{lines:{include:{journals:true}}}});if(!record)return fail();
+   const {readForeignTransportRefund}=await import("../workflows/foreign-transport-refund-proof");await readForeignTransportRefund(tx,invoice,record);refundJournalIds=record.lines.flatMap(l=>l.journals.map(j=>j.journalId));
+  }else{
+   const refund=await tx.invoiceForeignRefund.findFirst({where:{snapshot:{path:["id"],equals:source.id}},include:{journals:true}});if(!refund)return fail();
+   const {readInvoiceForeignRefund}=await import("../workflows/foreign-invoice-refunds");await readInvoiceForeignRefund(tx,refund.id);refundJournalIds=refund.journals.map(j=>j.journalId);
+  }
+  active=true;
+ }
  if(!active||!branchId||branchId!==line.journal.branchId||expected.some(r=>!r.supplierId))return fail();
  const [ap,cogs]=await Promise.all([tx.chartOfAccount.findUnique({where:{code:"2100"}}),tx.chartOfAccount.findUnique({where:{code:"5100"}})]);if(!ap||!cogs||ap.type!=="LIABILITY"||cogs.type!=="EXPENSE")return fail();
  const journals=await tx.journalEntry.findMany({where:{sourceId:source.id,module:{in:source.field==="ticketSaleId"?["ticket","tickets"]:source.field==="hotelBookingId"?["hotel","reservation"]:[line.journal.module!]}},include:{lines:true}});

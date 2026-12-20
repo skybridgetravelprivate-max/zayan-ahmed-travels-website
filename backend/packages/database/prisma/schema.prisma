@@ -2498,6 +2498,8 @@ model PackageComponentLink {
 }
 
 model TransportCancellationLine {
+  foreignPartialReceiptId String? @unique
+  foreignPartialReceipt ForeignPartialReceipt? @relation(fields: [foreignPartialReceiptId], references: [id], onDelete: Restrict)
   foreignAllocationId String? @unique
   foreignAllocation ForeignSettlementAllocation? @relation(fields: [foreignAllocationId], references: [id], onDelete: Restrict)
   foreignPricing Json?
@@ -2737,6 +2739,7 @@ model SupplierForeignPartialPayment {
 }
 
 model ForeignPartialReceipt {
+  transportRefundLine TransportCancellationLine?
   refundLine InvoiceForeignRefundLine?
   id String @id
   settlementNumber String @unique

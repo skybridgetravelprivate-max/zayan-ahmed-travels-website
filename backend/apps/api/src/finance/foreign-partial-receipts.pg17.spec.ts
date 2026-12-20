@@ -1,3 +1,4 @@
+import {ForeignTransportRefunds} from "../workflows/foreign-transport-refunds";
 import {ForeignInvoiceRefunds} from "../workflows/foreign-invoice-refunds";
 import {SupplierForeignPartials} from "./supplier-foreign-partials";
 import "reflect-metadata";
@@ -129,5 +130,19 @@ test("PG17 partial customer receipts: cash versus book, zero-book residual, six 
     await assert.rejects(service.post(actor,{...finalBody,nativeAmount:"1"},randomUUID()));
     await assert.rejects(db.serviceInvoice.update({where:{id:invoice.id},data:{status:"POSTED"}}));
     await assert.rejects(db.invoiceForeignRefundLine.update({where:{id:refundLine.id},data:{partialReceiptId:first.id}}));
+    const transportBooking=await db.transportBooking.findFirstOrThrow({where:{customerId:customer.id,branchId:branch.id,foreignPricing:{not:Prisma.DbNull}}});
+    const transportRefunds=new ForeignTransportRefunds(db as never,acc,audit),transportPreview=await transportRefunds.preview(actor,transportBooking.invoiceId!);
+    const transportBody={date:"2008-01-03",reason:"Synthetic installment transport refund",method:"BANK",reviewed:true,supplierCreditReviewed:true,lines:transportPreview.rows.map(r=>({bookingId:r.bookingId,reviewToken:r.reviewToken,customerFeeNative:"1.00",supplierFeeNative:"1.00",refundROE:"75"}))};
+    const transportKey=randomUUID(),transportResults=await Promise.all(Array.from({length:4},()=>transportRefunds.post(actor,transportBooking.invoiceId!,transportBody,transportKey)));
+    assert.deepEqual(await transportRefunds.recover(actor,transportBooking.invoiceId!,transportKey),transportResults[0]);
+    const transportLine=await db.transportCancellationLine.findUniqueOrThrow({where:{bookingId:transportBooking.id}});assert.equal(transportLine.foreignAllocationId,null);assert.ok(transportLine.foreignPartialReceiptId);assert.equal(transportLine.receiptIds.length,2);
+    await assert.rejects(db.transportCancellationLine.update({where:{id:transportLine.id},data:{receiptIds:[]}}));
+    for(const family of families){
+      const line=await db.journalLine.findUniqueOrThrow({where:{id:family.lineId},include:{journal:true}});if(line.journal.module==="transport")continue;
+      const kind=line.journal.module==="umrah"?"package":line.journal.module==="hotel"||line.journal.module==="reservation"?"hotel":line.journal.module==="ticket"||line.journal.module==="tickets"?"ticket":"invoice";
+      const review=await refunds.preview(actor,kind,line.journal.sourceId!),body={...refundBody,lines:review.rows.map(r=>({allocationId:r.allocationId,reviewToken:r.reviewToken,customerFeeNative:"1.00",supplierFeeNative:"1.00",refundROE:"75"}))};
+      const result=await refunds.post(actor,kind,line.journal.sourceId!,body,randomUUID());assert.equal(result.paidPKR,"675.00");
+      const evidence=await db.invoiceForeignRefundLine.findFirstOrThrow({where:{refundId:result.id}});assert.equal(evidence.allocationId,null);assert.ok(evidence.partialReceiptId);
+    }
   } finally { await db.$disconnect(); }
 });
