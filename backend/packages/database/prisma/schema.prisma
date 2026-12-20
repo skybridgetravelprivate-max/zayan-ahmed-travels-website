@@ -2720,6 +2720,7 @@ model SupplierForeignPartialPayment {
 
   @@unique([originalJournalLineId, position])
   @@index([supplierId, branchId, date])
+  @@index([branchId])
   @@index([createdById])
   @@index([cashAccountId])
   @@index([differenceAccountId])

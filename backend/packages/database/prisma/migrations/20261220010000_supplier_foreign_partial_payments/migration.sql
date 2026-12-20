@@ -22,8 +22,9 @@ CREATE TABLE "SupplierForeignPartialPayment" (
  "pricing" JSONB NOT NULL,"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
  CONSTRAINT "SupplierPartial_difference" CHECK(("gainPKR"=0 OR "lossPKR"=0) AND "bookedPKR"-"paidPKR"="gainPKR"-"lossPKR")
 );
-CREATE UNIQUE INDEX "SupplierForeignPartialPayment_originalJournalLineId_position_key" ON "SupplierForeignPartialPayment"("originalJournalLineId","position");
+CREATE UNIQUE INDEX "SupplierForeignPartialPayment_originalJournalLineId_positio_key" ON "SupplierForeignPartialPayment"("originalJournalLineId","position");
 CREATE INDEX "SupplierForeignPartialPayment_supplierId_branchId_date_idx" ON "SupplierForeignPartialPayment"("supplierId","branchId","date");
+CREATE INDEX "SupplierForeignPartialPayment_branchId_idx" ON "SupplierForeignPartialPayment"("branchId");
 CREATE INDEX "SupplierForeignPartialPayment_createdById_idx" ON "SupplierForeignPartialPayment"("createdById");
 CREATE INDEX "SupplierForeignPartialPayment_cashAccountId_idx" ON "SupplierForeignPartialPayment"("cashAccountId");
 CREATE INDEX "SupplierForeignPartialPayment_differenceAccountId_idx" ON "SupplierForeignPartialPayment"("differenceAccountId");
@@ -104,6 +105,12 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE CONSTRAINT TRIGGER supplier_partial_evidence AFTER INSERT ON "SupplierForeignPartialPayment" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION supplier_partial_evidence_guard();
+CREATE FUNCTION supplier_partial_journal_owner_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+BEGIN
+ IF NEW.module='supplier-foreign-partial' AND NOT EXISTS(SELECT 1 FROM "SupplierForeignPartialPayment" WHERE id=NEW."sourceId" AND "journalId"=NEW.id) THEN RAISE EXCEPTION 'Partial supplier journal requires typed payment evidence'; END IF;
+ RETURN NEW;
+END $$;
+CREATE CONSTRAINT TRIGGER supplier_partial_journal_owner AFTER INSERT OR UPDATE ON "JournalEntry" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION supplier_partial_journal_owner_guard();
 
 CREATE FUNCTION supplier_partial_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 DECLARE data jsonb;target text;BEGIN
@@ -124,10 +131,11 @@ DECLARE modules text[];field text;BEGIN
  modules:=CASE TG_TABLE_NAME WHEN 'TicketSale' THEN ARRAY['ticket','tickets'] WHEN 'UmrahBooking' THEN ARRAY['umrah'] WHEN 'HotelBooking' THEN ARRAY['reservation','hotel'] WHEN 'TransportBooking' THEN ARRAY['transport'] ELSE ARRAY['service','visa'] END;
  IF EXISTS(SELECT 1 FROM "SupplierForeignPartialPayment" s JOIN "JournalLine" l ON l.id=s."originalJournalLineId" JOIN "JournalEntry" j ON j.id=l."journalId" WHERE j.module=ANY(modules) AND j."sourceId"=OLD.id) THEN
   IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Partially settled source cannot be deleted'; END IF;
-  FOREACH field IN ARRAY ARRAY['customerId','branchId','supplierId','cost','net','sellingPrice','paidAmountOriginal','foreignPricing','invoiceForeignPricing','packageComponents','ticketPricing','tax','discount','currency','exchangeRate','date'] LOOP
+  FOREACH field IN ARRAY ARRAY['id','customerId','branchId','supplierId','cost','net','sellingPrice','fare','foreignPricing','invoiceForeignPricing','packageComponents','ticketPricing','tax','discount','currency','exchangeRate','date','deletedAt','invoiceId'] LOOP
    IF to_jsonb(OLD)->field IS DISTINCT FROM to_jsonb(NEW)->field THEN RAISE EXCEPTION 'Partially settled original prices and ownership are immutable'; END IF;
   END LOOP;
   IF ((to_jsonb(OLD)->>'status') IS DISTINCT FROM (to_jsonb(NEW)->>'status') AND coalesce(to_jsonb(NEW)->>'status','') ~* 'CANCEL|REFUND|REISSU|VOID') OR ((to_jsonb(OLD)->'cancelledAt') IS DISTINCT FROM (to_jsonb(NEW)->'cancelledAt') AND to_jsonb(NEW)->>'cancelledAt' IS NOT NULL) THEN RAISE EXCEPTION 'Partial supplier settlement needs a reviewed operational refund'; END IF;
+  IF TG_TABLE_NAME='ServiceInvoice' AND to_jsonb(OLD)->'status' IS DISTINCT FROM to_jsonb(NEW)->'status' THEN RAISE EXCEPTION 'Partially settled posted invoice status is immutable'; END IF;
  END IF;
  IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
 END $$;
@@ -151,7 +159,7 @@ END $$;
 CREATE TRIGGER supplier_partial_new_journal BEFORE INSERT ON "JournalEntry" FOR EACH ROW EXECUTE FUNCTION supplier_partial_new_journal_guard();
 
 DO $$ DECLARE f text;r text;BEGIN
- FOREACH f IN ARRAY ARRAY['supplier_partial_chain_guard','supplier_full_after_partial_guard','supplier_partial_evidence_guard','supplier_partial_immutable','supplier_partial_source_guard','supplier_partial_service_line_guard','supplier_partial_new_journal_guard'] LOOP
+ FOREACH f IN ARRAY ARRAY['supplier_partial_chain_guard','supplier_full_after_partial_guard','supplier_partial_evidence_guard','supplier_partial_journal_owner_guard','supplier_partial_immutable','supplier_partial_source_guard','supplier_partial_service_line_guard','supplier_partial_new_journal_guard'] LOOP
   EXECUTE format('REVOKE ALL ON FUNCTION public.%I() FROM PUBLIC',f);
   FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('REVOKE ALL ON FUNCTION public.%I() FROM %I',f,r);END IF;END LOOP;
  END LOOP;

@@ -60,6 +60,7 @@ test("PG17 partial supplier payments: exact residuals, actual cash, immutable ch
     // A direct SQL allocation with a valid journal but stale cumulative proof must fail at COMMIT.
     const initialQuote = readForeignPartialAllocationPricing(rawFirst.pricing);
     const original = await db.journalLine.findUniqueOrThrow({ where: { id: candidate.lineId } });
+    await assert.rejects(acc.postJournal({ userId: user.id, branchId: branch.id, date: new Date(body.date), kind: "PAYMENT", module: "supplier-foreign-partial", sourceId: randomUUID(), memo: "Synthetic unowned partial journal", lines: supplierPartialJournal(initialQuote, original.accountId, supplier.id, rawFirst.cashAccountId, loss.id) }));
     await assert.rejects(db.$transaction(async tx => {
       const id = "forged-" + randomUUID();
       const j = await acc.postJournal({ db: tx, userId: user.id, branchId: branch.id, date: new Date(body.date), kind: "PAYMENT", module: "supplier-foreign-partial", sourceId: id, memo: "Synthetic stale proof", lines: supplierPartialJournal(initialQuote, original.accountId, supplier.id, rawFirst.cashAccountId, loss.id) });
