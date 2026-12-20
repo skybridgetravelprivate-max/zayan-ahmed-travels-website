@@ -1,4 +1,5 @@
 "use client";
+import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import { quotationCurrencies } from "../../../backend/packages/config/foreign-pricing.cjs";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -105,7 +106,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
       {selected.endsWith("account-ledger") && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {selected.startsWith("foreign-") && <label>Currency<select name="currency" className={control} required>{quotationCurrencies.filter(code => code !== "PKR").map(code => <option key={code} value={code}>{code}</option>)}</select></label>}
       {stayFilters(selected) && <><ReferenceInput key={`${selected}-hotel`} field={{ name: "hotelId", label: "Hotel (all if blank)", reference: "hotels", type: "String", required: false, nullable: true }} value="" disabled={loading} /><ReferenceInput key={`${selected}-customer`} field={{ name: "customerId", label: "Billing customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} /></>}
-      {statusFilter(selected) && <label key={`${selected}-status`}>Record status (all if blank)<input name="status" className={control} maxLength={40} pattern="[A-Za-z0-9 _-]+" placeholder="For example CONFIRMED" /></label>}
+      {statusFilter(selected) && <label key={`${selected}-status`}>Record status (all if blank)<input name="status" className={control} maxLength={40} pattern={htmlPatterns.recordStatus} placeholder="For example CONFIRMED" /></label>}
       {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {["customer-ledger", "supplier-ledger", "customer-invoices", "foreign-customer-ledger", "foreign-supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected.endsWith("supplier-ledger") ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected.endsWith("supplier-ledger") ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {selected === "consultant-activity" && <ReferenceInput field={{ name: "consultantId", label: "Consultant (all assigned if blank)", reference: "consultants", type: "String", required: false, nullable: true }} value="" disabled={loading} />}

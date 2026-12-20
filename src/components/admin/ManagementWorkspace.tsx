@@ -1,4 +1,5 @@
 "use client";
+import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import { canonicalMoney } from "@/lib/staff-management";
 import { accountingModules } from "@/lib/accounting-workspace";
 
@@ -624,7 +625,7 @@ function NewStaffForm({
               autoComplete={f.name === "password" ? "new-password" : "off"}
               minLength={f.name === "password" ? 10 : undefined}
               maxLength={f.name === "password" ? 72 : 254}
-              pattern={f.name === "username" ? "[a-z0-9._-]{3,32}" : undefined}
+              pattern={f.name === "username" ? htmlPatterns.username : undefined}
             />
           </label>
         ))}
