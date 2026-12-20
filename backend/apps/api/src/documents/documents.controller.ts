@@ -714,10 +714,10 @@ export class PdfController {
     await authorizeDocumentOwner(this.prisma, req.user, "receipt", id);
     const r = await this.prisma.receipt.findUnique({
       where: { id },
-      include: { customer: true, foreignAllocations: { select: { id: true }, take: 1 } },
+      include: { customer: true, foreignAllocations: { select: { id: true }, take: 1 }, foreignPartialReceipt: { select: { id: true } } },
     });
     if (!r) return res.status(404).send("Not found");
-    const foreign = r.foreignAllocations?.length ? await foreignReceiptProjection(this.prisma, r.id) : null;
+    const foreign = r.foreignAllocations?.length || r.foreignPartialReceipt ? await foreignReceiptProjection(this.prisma, r.id) : null;
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, r.receiptNo, m, (doc) => {
       doc.fontSize(16).text(`Receipt ${r.receiptNo}`);

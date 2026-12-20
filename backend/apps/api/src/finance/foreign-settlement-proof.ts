@@ -5,6 +5,9 @@ import { money } from "./money";
 import { foreignOriginalInclude, foreignSourceIdentity } from "./foreign-settlement-sources";
 import { foreignSettlementPricing } from "../../../../packages/config/foreign-settlement-pricing.cjs";
 import { readForeignLinePricing } from "../../../../packages/config/foreign-pricing.cjs";
+import { SequenceService } from "../common/sequence.service";
+import { AuditService } from "../common/audit.service";
+import { AccountingService } from "./accounting.service";
 
 type Db = Prisma.TransactionClient | PrismaService;
 const fail = (): never => { throw new ConflictException("Recorded foreign settlement evidence requires review; do not post again"); };
@@ -65,6 +68,14 @@ export async function readForeignSettlement(db: Db, id: string) {
 export async function foreignReceiptProjection(db: PrismaService, receiptId: string) {
   return db.$transaction(async tx => {
     const allocations = await tx.foreignSettlementAllocation.findMany({ where: { receiptId }, select: { settlementId: true }, distinct: ["settlementId"] });
+    const partial = await tx.foreignPartialReceipt.findUnique({ where: { receiptId }, select: { id: true } });
+    if (partial) {
+      if (allocations.length) return fail();
+      const { ForeignPartialReceipts } = await import("./foreign-partial-receipts");
+      const seq = new SequenceService(db), audit = new AuditService(db);
+      const receipt = await new ForeignPartialReceipts(db, seq, audit, new AccountingService(db, seq, audit)).readInTransaction(tx, partial.id);
+      return { settlementNumber: receipt.settlementNumber, currency: receipt.currency, roe: receipt.calculation.cashQuotation.roe, nativeAmount: receipt.nativeAmount, receivedPKR: receipt.receivedPKR, reference: receipt.reference };
+    }
     if (!allocations.length) return null;
     if (allocations.length !== 1) return fail();
     const settlement = await readForeignSettlement(tx, allocations[0].settlementId), receipt = settlement.allocations.find(row => row.receiptId === receiptId);

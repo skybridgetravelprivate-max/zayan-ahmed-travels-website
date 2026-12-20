@@ -128,6 +128,7 @@ jobs:
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/supplier-foreign-settlements.pg17.spec.ts
           node backend/node_modules/typescript/bin/tsc -p backend/apps/api/tsconfig.foreign-partial-tests.json
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/supplier-foreign-partials.pg17.spec.ts
+          timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/foreign-partial-receipts.pg17.spec.ts
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/workflows/foreign-invoice-refunds.pg17.spec.ts
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/foreign-settlements.pg17.spec.ts
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/workflows/foreign-transport-refunds.pg17.spec.ts

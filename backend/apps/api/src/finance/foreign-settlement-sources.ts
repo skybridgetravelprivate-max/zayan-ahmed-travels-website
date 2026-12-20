@@ -38,8 +38,8 @@ export async function lockForeignSettlementSources(tx: Prisma.TransactionClient,
 }
 
 type Expected = { amount: Prisma.Decimal; quotation: ForeignLineSnapshot | null };
-export async function readForeignSettlementSource(tx: Prisma.TransactionClient, receipts: ReceiptOperations, user: AuthUser, line: ForeignOriginalLine) {
-  const identity = foreignSourceIdentity(line), source = await receipts.foreignSourceInTransaction(tx, identity.field, identity.id, user);
+export async function readForeignSettlementSource(tx: Prisma.TransactionClient, receipts: ReceiptOperations, user: AuthUser, line: ForeignOriginalLine, partial = false) {
+  const identity = foreignSourceIdentity(line), source = await receipts.foreignSourceInTransaction(tx, identity.field, identity.id, user, partial);
   const expected: Expected[] = [];
   let reference: string, date: string | undefined;
   const add = (amount: string | Prisma.Decimal, quotation?: ReturnType<typeof readForeignPricing>) => {
