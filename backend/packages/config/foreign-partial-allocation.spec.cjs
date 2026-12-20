@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const { foreignLinePricing } = require("./foreign-pricing.cjs");
-const { foreignPartialAllocationPricing: price } = require("./foreign-partial-allocation.cjs");
+const { foreignPartialAllocationPricing: price, readForeignPartialAllocationPricing: read } = require("./foreign-partial-allocation.cjs");
 const quote = (amount, roe = "1.5", action = "MULTIPLY") => foreignLinePricing({ currency: "SAR", amount, roe, action });
 const input = quotation => ({ quotation, allocatedNativeAmount: "0", allocatedBookedPKR: "0", nativeAmount: quotation.amount, roe: "2", direction: "RECEIPT" });
 const cents = amount => BigInt(amount.replace(".", ""));
@@ -88,4 +88,21 @@ test("invalid history, over-allocation, tampered quotations and zero cash are re
     { quotation: quote("0") }, { quotation: quote("0.01", "0.00000001") },
   ]) assert.throws(() => price({ ...valid, ...change }));
   for (const raw of [null, [], true, "1"]) assert.throws(() => price(raw));
+});
+
+test("saved allocation proofs recompute every amount and reject modified, omitted or extra evidence", () => {
+  const result = price({ ...input(quote("10", "75")), nativeAmount: "4", roe: "80" });
+  assert.deepEqual(read(JSON.parse(JSON.stringify(result))), result);
+  const reordered = Object.fromEntries(Object.entries(result).toReversed());
+  assert.deepEqual(read(reordered), result);
+  for (const field of ["bookedPKR", "actualPKR", "gainPKR", "lossPKR", "allocatedNativeAmount", "allocatedBookedPKR", "remainingNativeAmount", "remainingBookedPKR"]) {
+    assert.throws(() => read({ ...result, [field]: "0.01" }));
+  }
+  for (const field of ["quotation", "before", "after", "cashQuotation"]) {
+    assert.throws(() => read({ ...result, [field]: { ...result[field], baseAmount: "0.01" } }));
+    assert.throws(() => read({ ...result, [field]: { ...result[field], hidden: true } }));
+    const missing = { ...result }; delete missing[field]; assert.throws(() => read(missing));
+  }
+  for (const change of [{ version: 2 }, { basis: "PROPORTIONAL_FLOAT" }, { direction: "PAYMENT" }, { complete: true }, { extra: true }, { nativeAmount: "4.01" }]) assert.throws(() => read({ ...result, ...change }));
+  for (const raw of [undefined, null, [], 1]) assert.throws(() => read(raw));
 });

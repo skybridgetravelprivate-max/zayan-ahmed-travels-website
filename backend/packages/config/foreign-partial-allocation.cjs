@@ -49,4 +49,20 @@ function foreignPartialAllocationPricing(raw) {
   };
 }
 
-module.exports = { foreignPartialAllocationPricing };
+const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item);
+
+/** Recompute a saved proof before it is used in history, another allocation or a PDF. */
+function readForeignPartialAllocationPricing(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || raw.version !== 1 || raw.basis !== "CUMULATIVE_ORIGINAL_CONVERSION") throw new Error("Unsupported saved partial allocation");
+  const before = readForeignLinePricing(raw.before), cash = readForeignLinePricing(raw.cashQuotation);
+  if (!before || !cash) throw new Error("Partial allocation quotation evidence is missing");
+  const result = foreignPartialAllocationPricing({
+    quotation: raw.quotation, allocatedNativeAmount: before.amount, allocatedBookedPKR: before.baseAmount,
+    nativeAmount: raw.nativeAmount, roe: cash.roe, direction: raw.direction,
+  });
+  if (canonical(result) !== canonical(raw)) throw new Error("Saved partial allocation does not reconcile");
+  return result;
+}
+
+module.exports = { foreignPartialAllocationPricing, readForeignPartialAllocationPricing };

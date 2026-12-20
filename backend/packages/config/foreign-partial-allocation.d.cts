@@ -28,3 +28,4 @@ export type ForeignPartialAllocationPricing = {
   complete: boolean;
 };
 export function foreignPartialAllocationPricing(raw: unknown): ForeignPartialAllocationPricing;
+export function readForeignPartialAllocationPricing(raw: unknown): ForeignPartialAllocationPricing;
