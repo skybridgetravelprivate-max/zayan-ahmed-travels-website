@@ -148,18 +148,18 @@ test("PG17 partial supplier payments: exact residuals, actual cash, immutable ch
     // A previously refunded source cannot acquire a new partial supplier payment, even through raw SQL.
     const closedCustomer = await db.customer.create({ data: { customerNumber: "closed-" + tag, fullName: "Synthetic closed invoice customer", branchId: branch.id } });
     const closedSupplier = await db.supplier.create({ data: { name: "Synthetic closed invoice supplier" } });
-    const closedInvoice = await postServiceVoucher(db as never, seq, acc, audit, actor, { ...common, customerId: closedCustomer.id, supplierId: closedSupplier.id, foreignPricing: q, lines: [{ description: "Synthetic closed source", qty: 1, cost: "750", unitPrice: "12500" }] }, randomUUID(), "GENERAL");
+    const closedInvoice = await postServiceVoucher(db as never, seq, acc, audit, actor, { ...common, date: "2004-01-01", customerId: closedCustomer.id, supplierId: closedSupplier.id, foreignPricing: q, lines: [{ description: "Synthetic closed source", qty: 1, cost: "750", unitPrice: "12500" }] }, randomUUID(), "GENERAL");
     const settlements = new ForeignSettlements(db as never, seq, audit, acc), refunds = new ForeignInvoiceRefunds(db as never, seq, audit, acc);
     const open = await settlements.candidates({ customerId: closedCustomer.id, branchId: branch.id, currency: "USD" }, actor);
-    await settlements.post(actor, { customerId: closedCustomer.id, branchId: branch.id, currency: "USD", date: "2067-01-02", roe: "125", method: "CASH", reviewed: true, lines: open.rows.map(r => ({ lineId: r.lineId, reviewToken: r.reviewToken })) }, randomUUID());
+    await settlements.post(actor, { customerId: closedCustomer.id, branchId: branch.id, currency: "USD", date: "2004-01-02", roe: "125", method: "CASH", reviewed: true, lines: open.rows.map(r => ({ lineId: r.lineId, reviewToken: r.reviewToken })) }, randomUUID());
     const preview = await refunds.preview(actor, "invoice", closedInvoice.id);
-    await refunds.post(actor, "invoice", closedInvoice.id, { date: "2067-01-03", reason: "Synthetic closed source", method: "BANK", reviewed: true, supplierCreditReviewed: true, lines: preview.rows.map(r => ({ allocationId: r.allocationId, reviewToken: r.reviewToken, customerFeeNative: "0", supplierFeeNative: "0", refundROE: "125" })) }, randomUUID());
+    await refunds.post(actor, "invoice", closedInvoice.id, { date: "2004-01-03", reason: "Synthetic closed source", method: "BANK", reviewed: true, supplierCreditReviewed: true, lines: preview.rows.map(r => ({ allocationId: r.allocationId, reviewToken: r.reviewToken, customerFeeNative: "0", supplierFeeNative: "0", refundROE: "125" })) }, randomUUID());
     const closedLine = await db.journalLine.findFirstOrThrow({ where: { partyType: "supplier", partyId: closedSupplier.id, journal: { sourceId: closedInvoice.id, kind: "COST" }, credit: { gt: 0 } } });
     await assert.rejects(db.$transaction(async tx => {
       const id = "closed-forgery-" + randomUUID();
-      const j = await acc.postJournal({ db: tx, userId: user.id, branchId: branch.id, date: new Date("2067-01-04"), kind: "PAYMENT", module: "supplier-foreign-partial", sourceId: id, memo: "Synthetic closed source rejection", lines: supplierPartialJournal(initialQuote, closedLine.accountId, closedSupplier.id, rawFirst.cashAccountId, loss.id) });
-      const p = await tx.payment.create({ data: { paymentNo: id, supplierId: closedSupplier.id, branchId: branch.id, date: new Date("2067-01-04"), method: "BANK", amount: "320", journalId: j.id } });
-      await tx.supplierForeignPartialPayment.create({ data: { ...rawFirst, id, settlementNumber: id, supplierId: closedSupplier.id, originalJournalLineId: closedLine.id, sourceReference: closedInvoice.invoiceNumber, date: new Date("2067-01-04"), pricing: initialQuote, position: 1, previousId: null, journalId: j.id, paymentId: p.id } });
+      const j = await acc.postJournal({ db: tx, userId: user.id, branchId: branch.id, date: new Date("2004-01-04"), kind: "PAYMENT", module: "supplier-foreign-partial", sourceId: id, memo: "Synthetic closed source rejection", lines: supplierPartialJournal(initialQuote, closedLine.accountId, closedSupplier.id, rawFirst.cashAccountId, loss.id) });
+      const p = await tx.payment.create({ data: { paymentNo: id, supplierId: closedSupplier.id, branchId: branch.id, date: new Date("2004-01-04"), method: "BANK", amount: "320", journalId: j.id } });
+      await tx.supplierForeignPartialPayment.create({ data: { ...rawFirst, id, settlementNumber: id, supplierId: closedSupplier.id, originalJournalLineId: closedLine.id, sourceReference: closedInvoice.invoiceNumber, date: new Date("2004-01-04"), pricing: initialQuote, position: 1, previousId: null, journalId: j.id, paymentId: p.id } });
     }), /Original supplier source is closed/);
   } finally { await db.$disconnect(); }
 });
