@@ -35,9 +35,18 @@ DO $$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOO
 END LOOP; END $$;
 
 CREATE FUNCTION supplier_partial_chain_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
-DECLARE prior "SupplierForeignPartialPayment"%ROWTYPE;
+DECLARE prior "SupplierForeignPartialPayment"%ROWTYPE; original record; checked record; source_data jsonb;source_table text;
 BEGIN
+ SELECT j.id,j.module,j."sourceId" INTO STRICT original FROM "JournalLine" l JOIN "JournalEntry" j ON j.id=l."journalId" WHERE l.id=NEW."originalJournalLineId";
+ source_table:=CASE original.module WHEN 'ticket' THEN 'TicketSale' WHEN 'tickets' THEN 'TicketSale' WHEN 'hotel' THEN 'HotelBooking' WHEN 'reservation' THEN 'HotelBooking' WHEN 'umrah' THEN 'UmrahBooking' WHEN 'transport' THEN 'TransportBooking' WHEN 'service' THEN 'ServiceInvoice' WHEN 'visa' THEN 'ServiceInvoice' ELSE NULL END;
+ IF source_table IS NULL OR original."sourceId" IS NULL THEN RAISE EXCEPTION 'Original supplier source is unavailable'; END IF;
+ -- Match application source -> original-entry -> original-line ordering, including direct SQL callers.
+ EXECUTE format('SELECT to_jsonb(s) FROM public.%I s WHERE id=$1 FOR UPDATE',source_table) INTO source_data USING original."sourceId";
+ PERFORM id FROM "JournalEntry" WHERE id=original.id FOR SHARE;
  PERFORM id FROM "JournalLine" WHERE id=NEW."originalJournalLineId" FOR UPDATE;
+ SELECT j.id,j.module,j."sourceId" INTO STRICT checked FROM "JournalLine" l JOIN "JournalEntry" j ON j.id=l."journalId" WHERE l.id=NEW."originalJournalLineId";
+ IF checked.id IS DISTINCT FROM original.id OR checked.module IS DISTINCT FROM original.module OR checked."sourceId" IS DISTINCT FROM original."sourceId" THEN RAISE EXCEPTION 'Original supplier source changed'; END IF;
+ IF source_data IS NULL OR source_data->>'deletedAt' IS NOT NULL OR source_data->>'cancelledAt' IS NOT NULL OR coalesce(source_data->>'status','') ~* 'CANCEL|REFUND|REISSU|VOID' OR (source_table='ServiceInvoice' AND source_data->>'status' IS DISTINCT FROM 'POSTED') THEN RAISE EXCEPTION 'Original supplier source is closed'; END IF;
  IF EXISTS(SELECT 1 FROM "SupplierForeignAllocation" WHERE "originalJournalLineId"=NEW."originalJournalLineId") THEN RAISE EXCEPTION 'Original payable already fully allocated'; END IF;
  SELECT * INTO prior FROM "SupplierForeignPartialPayment" WHERE "originalJournalLineId"=NEW."originalJournalLineId" ORDER BY position DESC LIMIT 1;
  IF NEW.position<>coalesce(prior.position,0)+1 OR NEW."previousId" IS DISTINCT FROM prior.id OR (prior.id IS NOT NULL AND NEW.date<prior.date) THEN RAISE EXCEPTION 'Partial supplier allocation chain changed'; END IF;
