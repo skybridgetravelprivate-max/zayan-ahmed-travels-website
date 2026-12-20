@@ -65,8 +65,10 @@ BEGIN
  IF s."previousId" IS NOT NULL THEN SELECT * INTO STRICT prior FROM "SupplierForeignPartialPayment" WHERE id=s."previousId"; END IF;
  q:=l."foreignPricing";original_amount:=(q->>'amount')::numeric;original_rate:=(q->>'roe')::numeric;
  n_before:=coalesce((prior.pricing->>'allocatedNativeAmount')::numeric,0);n_after:=n_before+s."nativeAmount";
- book_before:=CASE WHEN q->>'action'='MULTIPLY' THEN round(n_before*original_rate,2) ELSE round(n_before/original_rate,2) END;
- book_after:=CASE WHEN q->>'action'='MULTIPLY' THEN round(n_after*original_rate,2) ELSE round(n_after/original_rate,2) END;
+ -- div() retains integer quotient semantics even for amounts beyond float precision.
+ -- An intermediate numeric division rounded to a finite scale must not round a tie twice.
+ book_before:=CASE WHEN q->>'action'='MULTIPLY' THEN round(n_before*original_rate,2) ELSE div(n_before*100*100000000+div(original_rate*100000000,2),original_rate*100000000)*0.01 END;
+ book_after:=CASE WHEN q->>'action'='MULTIPLY' THEN round(n_after*original_rate,2) ELSE div(n_after*100*100000000+div(original_rate*100000000,2),original_rate*100000000)*0.01 END;
  actual_rate:=(s.pricing->'cashQuotation'->>'roe')::numeric;cash_amount:=round(s."nativeAmount"*actual_rate,2);
  b:=jsonb_build_object('version',1,'currency',q->>'currency','action',q->>'action','roe',q->>'roe','amount',to_char(n_before,'FM9999999999999990.00'),'baseAmount',to_char(book_before,'FM9999999999999990.00'));
  a:=jsonb_build_object('version',1,'currency',q->>'currency','action',q->>'action','roe',q->>'roe','amount',to_char(n_after,'FM9999999999999990.00'),'baseAmount',to_char(book_after,'FM9999999999999990.00'));

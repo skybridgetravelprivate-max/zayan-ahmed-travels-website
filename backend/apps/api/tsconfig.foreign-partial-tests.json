@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../../..",
+    "noEmit": true,
+    "typeRoots": ["../../node_modules/@types", "../../../node_modules/@types"]
+  },
+  "files": [
+    "src/finance/supplier-foreign-partials.pg17.spec.ts",
+    "../../../src/lib/supplier-foreign-partial.test.ts"
+  ],
+  "include": [],
+  "exclude": []
+}

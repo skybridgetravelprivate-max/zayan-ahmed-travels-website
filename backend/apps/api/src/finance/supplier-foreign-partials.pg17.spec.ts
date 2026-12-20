@@ -21,12 +21,18 @@ import { PdfController } from "../documents/documents.controller";
 import { DocumentPdfService } from "../documents/document-pdf.service";
 import type { AuthUser } from "../auth/auth.types";
 import { readForeignPartialAllocationPricing } from "../../../../packages/config/foreign-partial-allocation.cjs";
+import { foreignLinePricing } from "../../../../packages/config/foreign-pricing.cjs";
 
 test("PG17 partial supplier payments: exact residuals, actual cash, immutable chains and six source families", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async () => {
   const url = new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);
   assert.equal(url.hostname, "127.0.0.1"); assert.match(url.pathname, /^\/zat_synthetic_[a-z0-9_]+$/);
   const db = new PrismaClient({ datasourceUrl: url.toString() });
   try {
+    for (const [amount, rate] of [["0.03", "6"], ["900719925474099.99", "1.00000001"], ["9999999999999999.99", "75.12345678"], ["10000000000000.01", "999999999.99999999"]]) {
+      const expected = foreignLinePricing({ currency: "SAR", amount, roe: rate, action: "DIVIDE" });
+      const values = await db.$queryRaw<{ value: Prisma.Decimal }[]>`SELECT div(${amount}::numeric*100*100000000+div(${rate}::numeric*100000000,2),${rate}::numeric*100000000)*0.01 AS value`;
+      assert.equal(values[0].value.toFixed(2), expected.baseAmount);
+    }
     for (const [code, type] of [["1100", "ASSET"], ["1200", "ASSET"], ["1300", "ASSET"], ["2100", "LIABILITY"], ["4100", "REVENUE"], ["4200", "REVENUE"], ["4300", "REVENUE"], ["4400", "REVENUE"], ["4500", "REVENUE"], ["4600", "REVENUE"], ["5100", "EXPENSE"], ["4996", "REVENUE"], ["5996", "EXPENSE"]] as const) await db.chartOfAccount.upsert({ where: { code }, update: {}, create: { code, type, name: "Synthetic partial settlement account" } });
     const tag = randomUUID(), branch = await db.branch.create({ data: { code: tag, name: "Synthetic partial branch" } }), other = await db.branch.create({ data: { code: "other-" + tag, name: "Synthetic other branch" } });
     const user = await db.user.create({ data: { username: tag, email: tag + "@example.invalid", fullName: "Synthetic partial operator", passwordHash: "invalid" } });
@@ -85,7 +91,7 @@ test("PG17 partial supplier payments: exact residuals, actual cash, immutable ch
       const id = "forged-" + randomUUID();
       const j = await acc.postJournal({ db: tx, userId: user.id, branchId: branch.id, date: new Date(body.date), kind: "PAYMENT", module: "supplier-foreign-partial", sourceId: id, memo: "Synthetic stale proof", lines: supplierPartialJournal(initialQuote, original.accountId, supplier.id, rawFirst.cashAccountId, loss.id) });
       const p = await tx.payment.create({ data: { paymentNo: id, supplierId: supplier.id, branchId: branch.id, date: new Date(body.date), method: "BANK", amount: "320", journalId: j.id } });
-      await tx.supplierForeignPartialPayment.create({ data: { ...rawFirst, id, settlementNumber: id, position: 2, previousId: first.id, journalId: j.id, paymentId: p.id } });
+      await tx.supplierForeignPartialPayment.create({ data: { ...rawFirst, pricing: initialQuote, id, settlementNumber: id, position: 2, previousId: first.id, journalId: j.id, paymentId: p.id } });
       await audit.log({ db: tx, userId: user.id, entity: "SupplierForeignPartialPayment", entityId: id, action: "POST_SUPPLIER_FOREIGN_PARTIAL", after: { fingerprint: rawFirst.fingerprint } });
     }));
     candidate = (await service.candidates(query, actor)).rows[0];
