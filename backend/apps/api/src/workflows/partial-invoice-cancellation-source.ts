@@ -126,7 +126,10 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
       if (represented.has(receipt.id)) continue;
       if (receipt.foreignAllocations.length || receipt.foreignPartialReceipt || ar.some(l => { const q = readForeignLinePricing(l.foreignPricing); return q && q.currency !== "PKR"; })) return fail();
       const lines = receiptJournal.lines;
-      if (lines.length !== 2 || !lines.some(l => l.account.code === "1300" && l.partyType === "customer" && l.partyId === unit.customerId && l.credit.eq(receipt.amount) && l.debit.isZero()) || !lines.some(l => ["1100", "1200"].includes(l.account.code) && l.debit.eq(receipt.amount) && l.credit.isZero()) || receipt.amount.lte(0) || receiptJournal.branchId !== branchId || receiptJournal.date.getTime() !== receipt.date.getTime()) return fail();
+      // Legacy PKR creation used database-now for the receipt and application-now
+      // for its journal. Match the accounting day, not incidental milliseconds.
+      if (lines.length !== 2 || !lines.some(l => l.account.code === "1300" && l.partyType === "customer" && l.partyId === unit.customerId && l.credit.eq(receipt.amount) && l.debit.isZero()) || !lines.some(l => ["1100", "1200"].includes(l.account.code) && l.debit.eq(receipt.amount) && l.credit.isZero()) || receipt.amount.lte(0) || receiptJournal.branchId !== branchId || receiptJournal.date.toISOString().slice(0,10) !== receipt.date.toISOString().slice(0,10)) return fail();
+      if (receiptJournal.date > latest) latest = receiptJournal.date;
       legacy = legacy.plus(receipt.amount); represented.add(receipt.id);
     }
     if (legacy.gt(0)) payout.push({ id: "pkr_" + unit.id, customerId: unit.customerId, sourceId: unit.id, accountId: ar[0].accountId, currency: "PKR", nativeAmount: legacy.toFixed(2), bookedPKR: legacy.toFixed(2), receivedPKR: legacy.toFixed(2), quote: null, date: latest.toISOString() });

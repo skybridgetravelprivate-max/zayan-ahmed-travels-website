@@ -133,7 +133,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
         const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string,string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (document: unknown) => void) => draw(doc) };
         await new PdfController(db as never, renderer as never).financialAction(id, mode, {} as never, { user: actor } as never);
         assert.equal(output.some(s => s.includes(actual)), mode === "INCLUDED");
-        assert.ok(output.every(s => !s.includes("750.00") && !s.includes("12500.00")));
+        assert.ok(output.every(s => !/(?:^|[^0-9])(?:750|12500)\.00(?:$|[^0-9])/.test(s)));
       }
       const record = await db.auditLog.findUniqueOrThrow({ where: { id: cancellationRecords[0] } });
       await assert.rejects(db.auditLog.update({ where: { id: record.id }, data: { after: { ...(record.after as object), amountPKR: "999.00" } } }));

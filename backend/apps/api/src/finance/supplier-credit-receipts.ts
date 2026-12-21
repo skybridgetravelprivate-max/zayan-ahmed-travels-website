@@ -6,7 +6,7 @@ import type { AccountingService } from "./accounting.service";
 import type { AuditService } from "../common/audit.service";
 import { foreignSettlementDay, foreignSettlementReference } from "./foreign-settlement-input";
 import { readForeignLinePricing, foreignLinePricing } from "../../../../packages/config/foreign-pricing.cjs";
-import { foreignPartialAllocationPricing, readForeignPartialAllocationPricing } from "../../../../packages/config/foreign-partial-allocation.cjs";
+import { supplierCreditAllocationPricing, readSupplierCreditAllocationPricing } from "../../../../packages/config/supplier-credit-allocation.cjs";
 import { foreignPartialJournal } from "./foreign-partial-receipts";
 import { assertBaseCurrency } from "./base-currency";
 import { actionId, actionJournal, financialAuthority, financialDigest, financialObject, readFinancialAction, financialActionDisplay, type FinancialAction } from "./financial-action-proof";
@@ -46,14 +46,14 @@ export class SupplierCreditReceipts {
   private async chain(tx: Prisma.TransactionClient, line: CreditLine) {
     const records = await tx.auditLog.findMany({ where: { entity: "FinanceAction", entityId: line.id, action: "SUPPLIER_CREDIT_RECEIPT" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 1001 });
     if (records.length > 1000) throw refresh();
-    let lastId: string | null = null, pricing: ReturnType<typeof readForeignPartialAllocationPricing> | undefined;
+    let lastId: string | null = null, pricing: ReturnType<typeof readSupplierCreditAllocationPricing> | undefined;
     // Previous IDs, rather than timestamps, define the immutable cumulative allocation order.
     const pending = new Map(records.map(r => [r.id, r]));
     while (pending.size) {
       const next = [...pending.values()].filter(r => (r.after as unknown as FinancialAction).evidence?.previousId === lastId);
       if (next.length !== 1) throw refresh();
       const current = next[0], saved = await readFinancialAction(tx, current.id), evidence = saved.data.evidence;
-      const p = readForeignPartialAllocationPricing(evidence.calculation);
+      const p = readSupplierCreditAllocationPricing(evidence.calculation);
       if (evidence.lineId !== line.id || evidence.supplierId !== line.partyId || saved.data.branchId !== line.journal.branchId || financialDigest(p.quotation) !== financialDigest(this.quote(line)) || p.before.amount !== (pricing?.allocatedNativeAmount ?? "0.00") || p.before.baseAmount !== (pricing?.allocatedBookedPKR ?? "0.00")) throw refresh();
       lastId = current.id; pricing = p; pending.delete(current.id);
     }
@@ -101,8 +101,8 @@ export class SupplierCreditReceipts {
       const q = this.quote(line), prior = await this.chain(tx, line), credit = await this.credit(tx, input.supplierId, input.branchId), available = credit.native.get(q.currency) ?? new Prisma.Decimal(0);
       const evidence = { lineId: line.id, supplierId: input.supplierId, branchId: input.branchId, quote: q, previousId: prior.lastId, previous: prior.pricing ?? null, availableNative: available.toFixed(2), availableBookedPKR: credit.booked.toFixed(2) };
       if (input.reviewToken !== financialDigest(evidence) || (q.currency === "PKR" && input.roe !== "1")) throw refresh();
-      let p: ReturnType<typeof foreignPartialAllocationPricing>;
-      try { p = foreignPartialAllocationPricing({ direction: "RECEIPT", quotation: q, allocatedNativeAmount: prior.pricing?.allocatedNativeAmount ?? "0.00", allocatedBookedPKR: prior.pricing?.allocatedBookedPKR ?? "0.00", nativeAmount: input.nativeAmount, roe: input.roe }); } catch { throw new BadRequestException("Invalid supplier return amount or agreed rate"); }
+      let p: ReturnType<typeof supplierCreditAllocationPricing>;
+      try { p = supplierCreditAllocationPricing({ direction: "RECEIPT", quotation: q, allocatedNativeAmount: prior.pricing?.allocatedNativeAmount ?? "0.00", allocatedBookedPKR: prior.pricing?.allocatedBookedPKR ?? "0.00", nativeAmount: input.nativeAmount, roe: input.roe }); } catch { throw new BadRequestException("Invalid supplier return amount or agreed rate"); }
       if (new Prisma.Decimal(p.nativeAmount).gt(available) || new Prisma.Decimal(p.bookedPKR).gt(credit.booked)) throw new BadRequestException("Supplier return exceeds the verified debit balance");
       const latest = credit.rows.reduce((d, row) => row.journal.date > d ? row.journal.date : d, line.journal.date);
       if (input.date < latest.toISOString().slice(0,10)) throw new BadRequestException("Supplier return cannot precede its credit history");
