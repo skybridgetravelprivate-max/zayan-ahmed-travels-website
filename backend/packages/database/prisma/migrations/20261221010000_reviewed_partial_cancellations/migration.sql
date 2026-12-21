@@ -91,7 +91,11 @@ BEGIN
   IF TG_OP<>'INSERT' AND (row_data->>'entity'='FinanceAction' OR (TG_OP='UPDATE' AND to_jsonb(NEW)->>'entity'='FinanceAction')) THEN RAISE EXCEPTION 'Financial action audit is immutable';END IF;
  ELSIF TG_TABLE_NAME IN('JournalEntry','JournalLine') THEN
   j_id:=CASE TG_TABLE_NAME WHEN 'JournalEntry' THEN row_data->>'id' ELSE row_data->>'journalId' END;
-  FOR h IN SELECT * FROM "ReviewedInvoiceCancellation" c WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(c.data->'journals') x WHERE x->>'id'=j_id) OR EXISTS(SELECT 1 FROM jsonb_array_elem…121 tokens truncated…IS DISTINCT FROM to_jsonb(OLD)->>'journalId' AND EXISTS(SELECT 1 FROM "ReviewedInvoiceCancellation" c WHERE EXISTS(SELECT 1 FROM jsonb_array_elements((c.data->'journals')||(c.data->'originals')) x WHERE x->>'id'=to_jsonb(NEW)->>'journalId')) THEN RAISE EXCEPTION 'Cannot move lines into cancellation evidence';END IF;
+  FOR h IN SELECT * FROM "ReviewedInvoiceCancellation" c WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(c.data->'journals') x WHERE x->>'id'=j_id) OR EXISTS(SELECT 1 FROM jsonb_array_elements(c.data->'originals') x WHERE x->>'id'=j_id) LOOP
+   SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(h.data->'originals') x WHERE x->>'id'=j_id) INTO is_original;
+   IF TG_OP<>'INSERT' OR is_original OR h."transactionId"<>txid_current() OR EXISTS(SELECT 1 FROM "AuditLog" WHERE id=h.id) THEN RAISE EXCEPTION 'Cancellation original and posted journals are immutable';END IF;
+  END LOOP;
+  IF TG_OP='UPDATE' AND TG_TABLE_NAME='JournalLine' AND to_jsonb(NEW)->>'journalId' IS DISTINCT FROM to_jsonb(OLD)->>'journalId' AND EXISTS(SELECT 1 FROM "ReviewedInvoiceCancellation" c WHERE EXISTS(SELECT 1 FROM jsonb_array_elements((c.data->'journals')||(c.data->'originals')) x WHERE x->>'id'=to_jsonb(NEW)->>'journalId')) THEN RAISE EXCEPTION 'Cannot move lines into cancellation evidence';END IF;
  ELSE
   FOR h IN SELECT * FROM "ReviewedInvoiceCancellation" c WHERE c.data->>'kind'=CASE TG_TABLE_NAME WHEN 'ServiceInvoice' THEN 'invoice' WHEN 'TicketSale' THEN 'ticket' WHEN 'HotelBooking' THEN 'hotel' WHEN 'UmrahBooking' THEN 'package' ELSE 'transport' END AND EXISTS(SELECT 1 FROM jsonb_array_elements(c.data->'units') x WHERE x->>'id'=row_data->>'id') LOOP
    IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Cancelled source cannot be deleted';END IF;
