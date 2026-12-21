@@ -9,6 +9,23 @@ import type { AuthUser } from "../auth/auth.types";
 import { bookingDocumentUrl, bookingFieldSection } from "../../../../../src/lib/booking-presentation";
 import { PdfController } from "./documents.controller";
 
+test("cancelled service invoices show no collectible balance while retaining the original receipt history", async () => {
+  const { Prisma } = await import("@prisma/client");
+  for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+    const output: string[] = [], doc = { fontSize: () => doc, text: (value: string) => { output.push(value); return doc; } }, pdf = new DocumentPdfService({} as never);
+    const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string,string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (document: unknown) => void) => draw(doc) };
+    const invoice = { status: "CANCELLED", kind: "GENERAL", invoiceNumber: "INV-CANCELLED", date: new Date("2003-01-01"), customer: { fullName: "Synthetic customer" }, lines: [], sellingPrice: new Prisma.Decimal("123.45"), net: new Prisma.Decimal("123.45"), paid: new Prisma.Decimal("23.45"), tax: new Prisma.Decimal(0), discount: new Prisma.Decimal(0) };
+    await new PdfController({ serviceInvoice: { findUnique: async () => invoice } } as never, renderer as never).serviceInvoice("synthetic", mode, {} as never, { user: { isSuperAdmin: true } } as never);
+    assert.ok(output.some(text => text.includes("CANCELLED")));
+    assert.ok(!output.some(text => text.includes("Balance: 100.00")));
+    assert.equal(output.includes("Balance: 0.00"), mode === "INCLUDED");
+    assert.equal(output.includes("Paid: 23.45"), mode === "INCLUDED");
+  }
+});
+test("financial action PDF refuses scoped staff before any proof or document access", async () => {
+  await assert.rejects(new PdfController({} as never, {} as never).financialAction("fac_" + "a".repeat(64), "INCLUDED", {} as never, { user: { isSuperAdmin: false } } as never), { status: 403 });
+});
+
 // These document fixtures represent independent, unlinked bookings.
 function unlinkedPackageDb(db: Record<string, unknown> = {}) {
   const decorate = (tx: Record<string, unknown>) => ({ ...tx, packageComponentLink: { findFirst: async () => null } });

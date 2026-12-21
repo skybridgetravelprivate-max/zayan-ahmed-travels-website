@@ -2781,3 +2781,11 @@ model ForeignPartialReceipt {
   @@index([cashAccountId])
   @@index([differenceAccountId])
 }
+
+// Immutable transaction-bound cancellation proof; SQL constraints validate journal roles.
+model ReviewedInvoiceCancellation {
+  id String @id
+  data Json
+  transactionId BigInt @default(dbgenerated("txid_current()"))
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+}

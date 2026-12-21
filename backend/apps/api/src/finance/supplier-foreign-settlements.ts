@@ -13,6 +13,7 @@ import {foreignSettlementPricing} from "../../../../packages/config/foreign-sett
 import {readForeignLinePricing,quotationCurrencies} from "../../../../packages/config/foreign-pricing.cjs";
 import {foreignSourceIdentity,lockForeignSettlementSources,type ForeignOriginalLine} from "./foreign-settlement-sources";
 import {foreignOriginalInclude,supplierForeignSource,supplierReviewToken,canonical,journalShape} from "./supplier-foreign-source";
+import {reviewSupplierDebitHistory,assertSupplierCreditLimit} from "./supplier-credit-limits";
 
 export function supplierSettlementInput(raw:unknown){
  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw new BadRequestException("Review supplier settlement");
@@ -38,16 +39,15 @@ export class SupplierForeignSettlements{
  constructor(private db:PrismaService,private seq:SequenceService,private audit:AuditService,private accounting:AccountingService){}
  private authority(user:AuthUser,write=false){foreignSettlementAuthority(user);if(write&&process.env.BUSINESS_WRITES_DISABLED&&process.env.BUSINESS_WRITES_DISABLED!=="false")throw new ServiceUnavailableException("Business writes are temporarily disabled");}
  private async party(tx:Prisma.TransactionClient,supplierId:string,branchId:string){
-  await tx.$queryRaw`SELECT id FROM "Branch" WHERE id=${branchId} FOR SHARE`;await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id=${supplierId} FOR SHARE`;
+  await tx.$queryRaw`SELECT id FROM "Branch" WHERE id=${branchId} FOR SHARE`;await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id=${supplierId} FOR UPDATE`;
   const [supplier,branch]=await Promise.all([tx.supplier.findUnique({where:{id:supplierId}}),tx.branch.findUnique({where:{id:branchId}})]);
   if(!supplier||supplier.deletedAt||supplier.status!=="ACTIVE"||!branch||branch.status!=="ACTIVE")throw new NotFoundException("Supplier or branch unavailable");
   // Unassigned legacy AP debits cannot be inferred to settle a particular original quotation.
-  const ambiguous=await tx.journalLine.findFirst({where:{partyType:"supplier",partyId:supplierId,account:{code:GL.AP},debit:{gt:0},journal:{branchId,status:{in:["POSTED","REVERSED"]},NOT:{module:{in:["supplier-foreign-settlement","supplier-foreign-partial"]}}}},select:{id:true}});
-  if(ambiguous)throw conflict();return {supplier:supplier.name,branch:branch.name};
+  await reviewSupplierDebitHistory(tx,supplierId,branchId);return {supplier:supplier.name,branch:branch.name};
  }
  private eligible(l:ForeignOriginalLine,supplierId:string,branchId:string,currency:string){const q=readForeignLinePricing(l.foreignPricing);if(!q||q.currency!==currency||q.amount==="0.00"||q.baseAmount==="0.00"||l.account.code!==GL.AP||l.account.type!=="LIABILITY"||l.partyType!=="supplier"||l.partyId!==supplierId||!l.debit.isZero()||l.credit.toFixed(2)!==q.baseAmount||l.journal.kind!=="COST"||l.journal.status!=="POSTED"||l.journal.branchId!==branchId)throw conflict();return q;}
  async candidates(query:{supplierId?:string;branchId?:string;currency?:string},user:AuthUser){this.authority(user);const supplierId=foreignSettlementReference(query.supplierId),branchId=foreignSettlementReference(query.branchId),currency=query.currency;if(!currency||currency==="PKR"||!quotationCurrencies.includes(currency))throw new BadRequestException("Select original foreign currency");
-  return this.db.$transaction(async tx=>{const party=await this.party(tx,supplierId,branchId);const lines=await tx.journalLine.findMany({where:{partyType:"supplier",partyId:supplierId,credit:{gt:0},debit:0,account:{code:GL.AP},supplierForeignAllocation:{is:null},supplierForeignPartialPayments:{none:{}},foreignPricing:{path:["currency"],equals:currency},journal:{branchId,kind:"COST",status:"POSTED"}},include:foreignOriginalInclude,orderBy:[{journal:{date:"asc"}},{id:"asc"}],take:100});await lockForeignSettlementSources(tx,lines);const rows=[];let excluded=0;
+  return this.db.$transaction(async tx=>{const lines=await tx.journalLine.findMany({where:{partyType:"supplier",partyId:supplierId,credit:{gt:0},debit:0,account:{code:GL.AP},supplierForeignAllocation:{is:null},supplierForeignPartialPayments:{none:{}},foreignPricing:{path:["currency"],equals:currency},journal:{branchId,kind:"COST",status:"POSTED"}},include:foreignOriginalInclude,orderBy:[{journal:{date:"asc"}},{id:"asc"}],take:100});await lockForeignSettlementSources(tx,lines);const party=await this.party(tx,supplierId,branchId);const rows=[];let excluded=0;
    for(const l of lines)try{const quotation=this.eligible(l,supplierId,branchId,currency),s=await supplierForeignSource(tx,l);rows.push({lineId:l.id,invoiceKey:s.key,reference:s.reference,source:s.field,date:s.date,quotation,reviewToken:supplierReviewToken(l,s)});}catch(e){if(e instanceof ConflictException||e instanceof BadRequestException||e instanceof NotFoundException)excluded++;else throw e;}
    return {...party,currency,paidCurrency:"PKR",rows,excluded};},{maxWait:10000,timeout:60000});
  }
@@ -70,12 +70,13 @@ export class SupplierForeignSettlements{
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id},31))::text`;
   const prior=await tx.supplierForeignSettlement.findUnique({where:{id}});if(prior){replay=true;if(prior.fingerprint!==fingerprint||prior.createdById!==user.id)throw conflict();return this.read(tx,id);}
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`supplier-payment:${input.supplierId}:${input.branchId}`},2))::text`;
-  await assertBaseCurrency(tx,{currency:"PKR"});await this.party(tx,input.supplierId,input.branchId);
+  await assertBaseCurrency(tx,{currency:"PKR"});
   const ids=input.lines.map(l=>l.lineId);let originals=await tx.journalLine.findMany({where:{id:{in:ids},supplierForeignAllocation:{is:null},supplierForeignPartialPayments:{none:{}}},include:foreignOriginalInclude});if(originals.length!==ids.length||new Set(originals.map(l=>foreignSourceIdentity(l).key)).size>25)throw conflict();
-  await lockForeignSettlementSources(tx,originals);await tx.$queryRaw(Prisma.sql`SELECT id FROM "JournalLine" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
+  await lockForeignSettlementSources(tx,originals);await this.party(tx,input.supplierId,input.branchId);await tx.$queryRaw(Prisma.sql`SELECT id FROM "JournalLine" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`);
   originals=await tx.journalLine.findMany({where:{id:{in:ids},supplierForeignAllocation:{is:null},supplierForeignPartialPayments:{none:{}}},include:foreignOriginalInclude});if(originals.length!==ids.length)throw conflict();
   const sources=[];for(const l of originals){this.eligible(l,input.supplierId,input.branchId,input.currency);const s=await supplierForeignSource(tx,l);if(supplierReviewToken(l,s)!==input.lines.find(x=>x.lineId===l.id)!.reviewToken||new Date(input.date)<new Date(s.date))throw conflict();sources.push({lineId:l.id,reference:s.reference,source:s.field,sourceId:s.id});}
   const p=calculation(input.currency,input.roe,originals),hasDifference=p.gainPKR!=="0.00"||p.lossPKR!=="0.00";if(hasDifference!==!!input.fxAccountId)throw new BadRequestException("Select a difference account exactly when a difference exists");
+  await assertSupplierCreditLimit(tx,input.supplierId,input.branchId,input.currency,p.nativeAmount,p.bookedPKR);
   let cash=await this.accounting.accountByCode(input.method==="CASH"?GL.CASH:GL.BANK,tx);let fx=input.fxAccountId?await tx.chartOfAccount.findUnique({where:{id:input.fxAccountId}}):null;const accountIds=[...new Set([cash.id,...originals.map(l=>l.accountId),...(input.fxAccountId?[input.fxAccountId]:[])])].sort();
   await tx.$queryRaw(Prisma.sql`SELECT id FROM "ChartOfAccount" WHERE id IN (${Prisma.join(accountIds)}) ORDER BY id FOR SHARE`);
   cash=await tx.chartOfAccount.findUniqueOrThrow({where:{id:cash.id}});fx=input.fxAccountId?await tx.chartOfAccount.findUnique({where:{id:input.fxAccountId}}):null;

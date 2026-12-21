@@ -5,6 +5,7 @@ import { readTransportRefundCancellation } from "./transport-refund-proof";
 import { readTransportQuotation } from "./transport-quotation";
 import { readForeignLinePricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { journalForeignSide } from "../finance/journal-quotation";
+import { readFinancialAction } from "../finance/financial-action-proof";
 
 type Invoice = Pick<TransportInvoice, "id" | "branchId" | "fingerprint" | "date"> & { bookings: TransportBooking[] };
 type Journal = Prisma.JournalEntryGetPayload<{ include: { lines: { include: { account: true } } } }>;
@@ -39,6 +40,13 @@ export function validateTransportOriginals(invoice: Invoice, journals: Journal[]
 }
 
 export async function readTransportCancellation(db: Pick<Prisma.TransactionClient, "auditLog" | "journalEntry" | "receipt" | "transportCancellationRecord">, invoice: Invoice): Promise<TransportCancellation | null> {
+  const correction = await db.auditLog.findFirst({ where: { action: "CANCEL_PARTIAL_INVOICE", entity: "FinanceAction", entityId: `transport:${invoice.id}` }, select: { id: true } });
+  if (correction) {
+    const { data } = await readFinancialAction(db as Prisma.TransactionClient, correction.id);
+    const ids = invoice.bookings.map(b => b.id).sort();
+    if (data.evidence.kind !== "transport" || data.evidence.sourceId !== invoice.id || JSON.stringify(data.evidence.unitIds) !== JSON.stringify(ids) || data.branchId !== invoice.branchId || invoice.bookings.some(b => b.status.toUpperCase() !== "CANCELLED")) throw new ConflictException("Transport cancellation evidence requires review");
+    return { reason: data.reason, cancelledAt: data.date, accountingDate: data.date };
+  }
   if (db.transportCancellationRecord) { const paid = await readTransportRefundCancellation(db,invoice); if (paid) return paid; }
   const proof = await db.auditLog.findFirst({ where: { action: "CANCEL_TRANSPORT_INVOICE", entity: "TransportInvoice", entityId: invoice.id }, orderBy: { createdAt: "desc" }, select: { after: true } });
   const cancelled = invoice.bookings.filter(row => row.status.toUpperCase() === "CANCELLED");

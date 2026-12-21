@@ -1,4 +1,5 @@
 import { readInvoiceForeignRefund } from "../workflows/foreign-invoice-refunds";
+import { financialAuthority, readFinancialAction } from "../finance/financial-action-proof";
 import { SupplierForeignPartials } from "../finance/supplier-foreign-partials";
 import { SequenceService } from "../common/sequence.service";
 import { AccountingService } from "../finance/accounting.service";
@@ -250,6 +251,22 @@ export class PdfController {
     private pdf: DocumentPdfService,
   ) {}
 
+  @Get("financial-action/:id")
+  async financialAction(@Param("id") id: string, @Query("mode") mode: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
+    financialAuthority(req.user);
+    if (!/^fac_[a-f0-9]{64}$/.test(id)) throw new BadRequestException("Invalid financial document reference");
+    const saved = await this.prisma.$transaction(tx => readFinancialAction(tx, id), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    const data = saved.data, m = this.pdf.parseMode(mode), supplier = data.action === "SUPPLIER_CREDIT_RECEIPT";
+    return this.pdf.pipeA4(res, `${supplier ? "Supplier-return" : "Cancellation"}-${data.reference}`, m, doc => {
+      doc.fontSize(16).text(supplier ? "Supplier money returned" : "Invoice cancellation confirmation - CANCELLED");
+      this.pdf.writeKV(doc, [["Reference", data.reference], ["Accounting date (UTC)", data.date.slice(0,10)], ["Method", data.method]]);
+      doc.text(supplier ? "Records money already received. This document does not initiate a transfer." : "The complete invoice is cancelled. Original receipt history is retained. This is not an active travel voucher.");
+      const amounts = [{ label: supplier ? "Actual received PKR" : "Actual customer refund PKR", value: data.amountPKR }];
+      if (!supplier) amounts.push({ label: "Uncollected balance waived PKR", value: String(data.evidence.waivedPKR) });
+      this.pdf.customerLines(m, amounts).forEach(line => doc.text(`${line.label}: ${line.value}`));
+    });
+  }
+
   @Get("supplier-foreign-partial/:id")
   async supplierForeignPartial(@Param("id") id: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
     if (!req.user.isSuperAdmin) throw new NotFoundException();
@@ -357,7 +374,7 @@ export class PdfController {
     if (packageVoucher && !packageVoucher.net.equals(b.net)) throw new BadRequestException("Package totals need review");
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
-      doc.fontSize(16).text(`${packageVoucher ? "Package Voucher" : "Umrah Booking"} ${b.bookingNumber}`);
+      doc.fontSize(16).text(`${packageVoucher ? "Package Voucher" : "Umrah Booking"} ${b.bookingNumber}${b.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       if (packageVoucher) doc.fontSize(10).text("Financial voucher only. Supplier reservations and travel documents require separate confirmation.");
       this.pdf.writeKV(doc, [
         ["Document no.", b.bookingNumber],
@@ -416,7 +433,7 @@ export class PdfController {
     await assertHotelInvoiceQuotation(this.prisma, v.booking);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
-      doc.fontSize(16).text(`Accommodation Voucher ${v.voucherNo}`);
+      doc.fontSize(16).text(`Accommodation Voucher ${v.voucherNo}${v.booking.cancelledAt || v.booking.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf.writeKV(doc, [
         ["Document no.", v.voucherNo],
@@ -451,7 +468,7 @@ export class PdfController {
     const quotation = await assertHotelInvoiceQuotation(this.prisma, b);
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
-      doc.fontSize(16).text(`Hotel Reservation ${b.bookingNumber}`);
+      doc.fontSize(16).text(`Hotel Reservation ${b.bookingNumber}${b.cancelledAt || b.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       this.pdf.writeKV(doc, [
         ["Document no.", b.bookingNumber],
         ["Hotel", b.hotel?.name],
@@ -582,7 +599,7 @@ export class PdfController {
     if (pricingSnapshot && (!quotation || quotation.buying.amount !== pricingSnapshot.buying || quotation.selling.amount !== pricingSnapshot.selling)) throw new BadRequestException("Saved ticket price adjustments need review");
     const m = this.pdf.parseMode(mode);
     return this.pdf.pipeA4(res, t.ticketNumber || t.id, m, (doc) => {
-      doc.fontSize(16).text(`Ticket Invoice ${t.ticketNumber || t.id}`);
+      doc.fontSize(16).text(`Ticket Invoice ${t.ticketNumber || t.id}${t.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       this.pdf.writeKV(doc, [
         ["PNR / ticket", `${t.pnr?.pnr || "-"} / ${t.ticketNumber || "-"}`],
         ["Customer", t.customer?.fullName ?? t.passenger?.fullName ?? "-"],
@@ -655,7 +672,7 @@ export class PdfController {
     const m = this.pdf.parseMode(mode);
     const pricing = readForeignPricing(inv.foreignPricing);
     return this.pdf.pipeA4(res, inv.invoiceNumber, m, (doc) => {
-      doc.fontSize(16).text(`${inv.kind === "VISA" ? "Visa" : "Service"} Invoice ${inv.invoiceNumber}`);
+      doc.fontSize(16).text(`${inv.kind === "VISA" ? "Visa" : "Service"} Invoice ${inv.invoiceNumber}${inv.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       if (inv.kind === "VISA") doc.fontSize(10).text("Financial invoice only. This document does not issue or verify a visa.");
       this.pdf.writeKV(doc, [
         ["Document no.", inv.invoiceNumber],
@@ -682,7 +699,7 @@ export class PdfController {
           { label: "Discount", value: inv.discount.toFixed(2) },
           { label: "Net", value: inv.net.toFixed(2) },
           { label: "Paid", value: inv.paid.toFixed(2) },
-          { label: "Balance", value: inv.net.minus(inv.paid).toFixed(2) },
+          { label: "Balance", value: inv.status === "CANCELLED" ? "0.00" : inv.net.minus(inv.paid).toFixed(2) },
         ])
         .forEach((x) => doc.text(`${x.label}: ${x.value}`));
     });

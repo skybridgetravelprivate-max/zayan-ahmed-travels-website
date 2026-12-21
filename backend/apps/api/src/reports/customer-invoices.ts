@@ -29,10 +29,15 @@ export async function customerInvoices(db: PrismaService, q: Record<string, stri
         UNION ALL SELECT id,"customerId",'transport',"bookingNumber",'Transport' FROM "TransportBooking" WHERE (${recovery && !q.partyId} OR "customerId"=${q.partyId || ""})
         UNION ALL SELECT id,"customerId",'umrah',"bookingNumber",'Package' FROM "UmrahBooking" WHERE (${recovery && !q.partyId} OR "customerId"=${q.partyId || ""})
         UNION ALL SELECT id,"customerId",CASE WHEN kind='VISA' THEN 'visa' ELSE 'service' END,"invoiceNumber",CASE WHEN kind='VISA' THEN 'Visa' ELSE 'General' END FROM "ServiceInvoice" WHERE (${recovery && !q.partyId} OR "customerId"=${q.partyId || ""})
+      ), journal_sources AS (
+        SELECT s.id,s.module,j.id AS journal_id FROM sources s JOIN "JournalEntry" j ON j.module=s.module AND j."sourceId"=s.id
+        UNION
+        SELECT s.id,s.module,r."journalId" FROM sources s JOIN "Receipt" r ON r."customerId"=s."customerId" AND r."journalId" IS NOT NULL AND
+          CASE s.module WHEN 'ticket' THEN r."ticketSaleId" WHEN 'reservation' THEN r."hotelBookingId" WHEN 'transport' THEN r."transportBookingId" WHEN 'umrah' THEN r."bookingId" ELSE r."serviceInvoiceId" END=s.id
       )
       SELECT c."fullName" AS customer,c."customerNumber",s.number AS invoice,s.service,to_char(MIN(j.date) FILTER (WHERE j.kind='SALE'),'YYYY-MM-DD') AS "saleDate",
         SUM(l.debit)::text AS debit,SUM(l.credit)::text AS credit
-      FROM sources s JOIN "Customer" c ON c.id=s."customerId" JOIN "JournalEntry" j ON j.module=s.module AND j."sourceId"=s.id
+      FROM sources s JOIN "Customer" c ON c.id=s."customerId" JOIN journal_sources linked ON linked.id=s.id AND linked.module=s.module JOIN "JournalEntry" j ON j.id=linked.journal_id
       JOIN "JournalLine" l ON l."journalId"=j.id JOIN receivables a ON a.id=l."accountId"
       WHERE j.status IN ('POSTED','REVERSED') AND l."partyType"='customer' AND l."partyId"=s."customerId"
         AND j.date < ${until.toISOString().slice(0,19)}::timestamp
