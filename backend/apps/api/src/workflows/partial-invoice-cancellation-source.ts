@@ -69,7 +69,7 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
   for (const unit of units) {
     await assertPeopleLinksInBranch(tx, { customerId: unit.customerId }, branchId);
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"customer:" + unit.customerId}, 1))::text`;
-    if (unit.field !== "bookingId" && await tx.packageComponentLink.findFirst({ where: { [unit.field]: unit.id }, select: { id: true } })) return fail();
+    if (["ticketSaleId", "hotelBookingId", "transportBookingId"].includes(unit.field) && await tx.packageComponentLink.findFirst({ where: { [unit.field]: unit.id }, select: { id: true } })) return fail();
     const modules = unit.module === "ticket" ? ["ticket", "tickets"] : unit.module === "reservation" ? ["reservation", "hotel"] : [unit.module];
     const entries = await tx.journalEntry.findMany({ where: { sourceId: unit.id, module: { in: modules } }, include: { lines: { include: foreignOriginalInclude } }, take: 1001 });
     const sale = entries.filter(j => j.kind === "SALE"), cost = entries.filter(j => j.kind === "COST");
