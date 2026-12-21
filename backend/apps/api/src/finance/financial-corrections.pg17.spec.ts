@@ -39,7 +39,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
     const ticket = await postTicketVoucher(db as never, seq, accounting, audit, actor, { date: common.date, branchId: branch.id, tickets: [{ ticketNumber: randomUUID(), customerId: customer.id, supplierId: supplier.id, cost: "750", net: "12500", foreignPricing: quote }] }, randomUUID());
     const stay = await hotels.createInvoice(actor, { date: common.date, customerId: customer.id, stays: [{ hotelId: hotel.id, supplierId: supplier.id, checkIn: "2003-02-01", nights: 1, rooms: 1, occupancy: 2, foreignNightlyPricing: quote }] }, randomUUID());
     const pack = await postPackageVoucher(db as never, seq, audit, accounting, actor, { date: common.date, customerId: customer.id, components: [{ kind: "HOTEL", description: "Synthetic component", qty: 1, buying: "750", selling: "12500", supplierId: supplier.id, foreignPricing: quote }] }, randomUUID());
-    const transport = await postTransportInvoice(db as never, seq, accounting, audit, actor, { date: common.date, branchId: branch.id, trips: [{ customerId: customer.id, supplierId: supplier.id, pickup: "Synthetic A", dropoff: "Synthetic B", tripDate: "2003-02-01T00:00:00.000Z", paxCount: 1, sellingPrice: "12500", cost: "750", foreignPricing: quote }] }, randomUUID());
+    const transport = await postTransportInvoice(db as never, seq, accounting, audit, actor, { date: common.date, branchId: branch.id, trips: [{ customerId: customer.id, supplierId: supplier.id, pickup: "Synthetic A", dropoff: "Synthetic B", tripDate: "2003-02-01", paxCount: 1, sellingPrice: "12500", cost: "750", foreignPricing: quote }] }, randomUUID());
     const sources: [CancellationFamily,string][] = [["invoice",general.id],["invoice",visa.id],["ticket",ticket.tickets[0].id],["hotel",stay.id],["package",pack.id],["transport",transport.id]];
     const cq = { customerId: customer.id, branchId: branch.id, currency: "USD" }, candidates = await receipts.candidates(cq, actor);
     assert.equal(candidates.rows.length, 6);
@@ -92,6 +92,13 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       assert.equal((await reports.run("foreign-supplier-ledger", { partyId: supplier.id, currency: "SAR", from: "2003-01-01", to: "2003-01-04" })).rows.at(-1)!.balance, "0.00");
       assert.deepEqual(await finance.cashFlow({ from: "2003-01-03", to: "2003-01-04" }), { inflows: "3240.00", outflows: "28800.00", net: "-25560.00" });
     });
+    await t.test("a supplier remains usable for a new invoice after proved credits have been returned", async () => {
+      await postServiceVoucher(db as never, seq, accounting, audit, actor, { ...common, date: "2003-01-07", foreignPricing: quote, lines: [{ description: "Synthetic subsequent invoice", qty: 1, unitPrice: "12500", cost: "750" }] }, randomUUID(), "GENERAL");
+      const available = await payments.candidates(sq, actor); assert.equal(available.rows.length, 1);
+      const row = available.rows[0];
+      await payments.post(actor, { ...sq, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-07", nativeAmount: "6", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true }, randomUUID());
+      assert.equal(await partyBalance("supplier", supplier.id), "-300.00");
+    });
     await t.test("unquoted PKR partial and wholly unpaid invoices cancel without invented foreign evidence or cash", async () => {
       const pkr = await postServiceVoucher(db as never, seq, accounting, audit, actor, { ...common, date: "2003-01-05", lines: [{ description: "Synthetic PKR", qty: 1, unitPrice: "100", cost: "50" }] }, randomUUID(), "GENERAL");
       await new ReceiptOperations(db as never, seq, audit, accounting).create({ customerId: customer.id, branchId: branch.id, serviceInvoiceId: pkr.id, amount: "25", method: "CASH" }, actor, randomUUID());
@@ -100,9 +107,9 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       const unpaid = await postServiceVoucher(db as never, seq, accounting, audit, actor, { ...common, lines: [{ description: "Unpaid synthetic", qty: 1, unitPrice: "100", cost: "0" }] }, randomUUID(), "GENERAL");
       const review = await cancel.preview(actor, "invoice", unpaid.id); assert.equal(review.payouts.length, 0);
       const saved = await cancel.post(actor, "invoice", unpaid.id, { reviewToken: review.reviewToken, date: "2003-01-06", reason: "Synthetic unpaid cancellation", method: "CASH", reviewed: true, supplierCreditReviewed: true, lines: [] }, randomUUID()); assert.equal(saved.amountPKR, "0.00");
-      assert.equal(await partyBalance("customer", customer.id), "0.00");
+      assert.equal(await partyBalance("customer", customer.id), "12500.00");
     });
     for (const journal of await db.journalEntry.findMany({ include: { lines: true } })) assert.equal(journal.lines.reduce((sum,l) => sum + BigInt(l.debit.toFixed(2).replace(".","")) - BigInt(l.credit.toFixed(2).replace(".","")), BigInt(0)), BigInt(0));
-    assert.equal(await db.receipt.count(), 7); assert.equal(await db.payment.count(), 6);
+    assert.equal(await db.receipt.count(), 7); assert.equal(await db.payment.count(), 7);
   } finally { await db.$disconnect(); }
 });

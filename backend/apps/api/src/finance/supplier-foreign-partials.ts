@@ -11,6 +11,7 @@ import { assertBaseCurrency } from "./base-currency";
 import { foreignSettlementAuthority, foreignSettlementDay, foreignSettlementReference } from "./foreign-settlement-input";
 import { foreignOriginalInclude, lockForeignSettlementSources, type ForeignOriginalLine } from "./foreign-settlement-sources";
 import { supplierForeignSource, canonical, journalShape } from "./supplier-foreign-source";
+import { reviewSupplierDebitHistory, assertSupplierCreditLimit } from "./supplier-credit-limits";
 import { readForeignLinePricing, quotationCurrencies } from "../../../../packages/config/foreign-pricing.cjs";
 import { foreignPartialAllocationPricing, readForeignPartialAllocationPricing, type ForeignPartialAllocationPricing } from "../../../../packages/config/foreign-partial-allocation.cjs";
 
@@ -44,10 +45,10 @@ export class SupplierForeignPartials {
   }
   private async party(tx: Prisma.TransactionClient, supplierId: string, branchId: string) {
     await tx.$queryRaw`SELECT id FROM "Branch" WHERE id=${branchId} FOR SHARE`;
-    await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id=${supplierId} FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id=${supplierId} FOR UPDATE`;
     const supplier = await tx.supplier.findUnique({ where: { id: supplierId } }), branch = await tx.branch.findUnique({ where: { id: branchId } });
     if (!supplier || supplier.deletedAt || supplier.status !== "ACTIVE" || !branch || branch.status !== "ACTIVE") throw new NotFoundException("Supplier or branch unavailable");
-    if (await tx.journalLine.findFirst({ where: { partyType: "supplier", partyId: supplierId, debit: { gt: 0 }, account: { code: GL.AP }, journal: { branchId, status: { in: ["POSTED", "REVERSED"] }, NOT: { module: { in: ["supplier-foreign-settlement", "supplier-foreign-partial"] } } } }, select: { id: true } })) throw conflict();
+    await reviewSupplierDebitHistory(tx, supplierId, branchId);
     return { supplier: supplier.name, branch: branch.name };
   }
   private quotation(line: ForeignOriginalLine, supplierId: string, branchId: string) {
@@ -129,6 +130,7 @@ export class SupplierForeignPartials {
         let p: ForeignPartialAllocationPricing;
         try { p = foreignPartialAllocationPricing({ quotation, allocatedNativeAmount: prior.pricing?.allocatedNativeAmount || "0.00", allocatedBookedPKR: prior.pricing?.allocatedBookedPKR || "0.00", nativeAmount: input.nativeAmount, roe: input.roe, direction: "PAYMENT" }); }
         catch (e) { throw new BadRequestException(e instanceof Error ? e.message : "Invalid partial allocation"); }
+        await assertSupplierCreditLimit(tx, input.supplierId, input.branchId, quotation.currency, p.nativeAmount, p.bookedPKR);
         const difference = p.gainPKR !== "0.00" || p.lossPKR !== "0.00";
         if (difference !== !!input.fxAccountId) throw new BadRequestException("Select a difference account exactly when an exchange difference exists");
         let cash = await this.accounting.accountByCode(input.method === "CASH" ? GL.CASH : GL.BANK, tx);

@@ -14,6 +14,7 @@ import { assertHotelInvoiceQuotation } from "../reservation/hotel-invoice-quotat
 import { storedPackageFinancials } from "../umrah/stored-package-voucher";
 import { transportInvoiceDetails } from "./transport-invoices";
 import { validateTransportOriginals } from "./transport-cancellation-proof";
+import { supplierForeignSource } from "../finance/supplier-foreign-source";
 
 export const cancellationFamilies = { invoice: { table: "ServiceInvoice", field: "serviceInvoiceId" }, ticket: { table: "TicketSale", field: "ticketSaleId" }, hotel: { table: "HotelBooking", field: "hotelBookingId" }, package: { table: "UmrahBooking", field: "bookingId" }, transport: { table: "TransportInvoice", field: "transportBookingId" } } as const;
 export type CancellationFamily = keyof typeof cancellationFamilies;
@@ -93,6 +94,8 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
     const ar = sale[0].lines.filter(l => l.account.code === "1300");
     const quoted = ar.find(l => { const q = readForeignLinePricing(l.foreignPricing); return q && q.currency !== "PKR"; });
     if (quoted) await readForeignSettlementSource(tx, receipts, user, quoted, true);
+    const quotedPayable = cost[0]?.lines.find(l => l.account.code === "2100" && l.foreignPricing != null);
+    if (quotedPayable) await supplierForeignSource(tx, quotedPayable);
     const receiptRows = await tx.receipt.findMany({ where: { [unit.field]: unit.id }, include: { foreignAllocations: true, foreignPartialReceipt: true }, take: 1001 });
     const receiptJournals = await tx.journalEntry.findMany({ where: { id: { in: receiptRows.flatMap(r => r.journalId ? [r.journalId] : []) } }, include: { lines: { include: { account: true } } } });
     if (receiptRows.length > 1000 || !receiptRows.reduce((s,r) => s.plus(r.amount), new Prisma.Decimal(0)).eq(unit.paid)) return fail();

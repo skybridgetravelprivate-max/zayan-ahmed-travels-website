@@ -34,6 +34,12 @@ export async function readFinancialAction(tx: Prisma.TransactionClient, id: stri
     const journal = journals.find(j => j.id === expected.id)!;
     if (journal.status !== "POSTED" || canonical(actionJournal(journal)) !== canonical(expected) || !journal.lines.reduce((s,l) => s.plus(l.debit).minus(l.credit), new Prisma.Decimal(0)).isZero()) return fail();
   }
+  if (data.action === "CANCEL_PARTIAL_INVOICE") {
+    const originals = data.evidence.originalJournals as unknown as ActionJournal[];
+    if (!Array.isArray(originals) || !originals.length || originals.length > 50 || new Set(originals.map(j => j.id)).size !== originals.length) return fail();
+    const persisted = await tx.journalEntry.findMany({ where: { id: { in: originals.map(j => j.id) } }, include: { lines: true } });
+    if (persisted.length !== originals.length || originals.some(expected => { const j = persisted.find(row => row.id === expected.id); return !j || j.status !== "POSTED" || canonical(actionJournal(j)) !== canonical(expected); })) return fail();
+  }
   return { record, data };
 }
 export function financialActionDisplay(id: string, data: FinancialAction) {
