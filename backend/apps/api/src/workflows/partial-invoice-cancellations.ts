@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import type { PrismaService } from "../common/prisma.service";
 import type { AccountingService, JournalLineInput } from "../finance/accounting.service";
 import type { AuditService } from "../common/audit.service";
@@ -52,6 +53,7 @@ export class PartialInvoiceCancellations {
       const cash = await this.accounting.accountByCode(input.method === "BANK" ? "1200" : "1100", tx);
       if (cash.type !== "ASSET") throw new BadRequestException("Invalid refund cash ledger");
       const journals = [], payouts = [];
+      const planned: { id: string; kind: string; module: string; sourceId: string; memo: string; lines: JournalLineInput[] }[] = [];
       let total = new Prisma.Decimal(0);
       for (const allocation of source.payout) {
         const reviewed = lines.find(l => l.id === allocation.id);
@@ -66,21 +68,24 @@ export class PartialInvoiceCancellations {
         if (booked.gt(0)) posting.push({ accountId: allocation.accountId, debit: booked, credit: "0", partyType: "customer", partyId: allocation.customerId, ...(allocation.quote ? { foreignPricing: allocation.quote } : {}) });
         posting.push({ accountId: cash.id, debit: "0", credit: actual, foreignPricing: quote });
         if (!difference.isZero()) posting.push({ accountId: fx!.id, debit: difference.lt(0) ? difference.abs() : "0", credit: difference.gt(0) ? difference : "0" });
-        const journal = await this.accounting.postJournal({ db: tx, userId: user.id, branchId: source.branchId, date, kind: "CUSTOMER_REFUND", module: "partial-invoice-cancel", sourceId: id, memo: `Collected money returned: ${source.reference}`, lines: posting });
-        journals.push(actionJournal(journal)); total = total.plus(actual);
+        const originalSale = source.originals.find(j => j.kind === "SALE" && j.sourceId === allocation.sourceId)!;
+        planned.push({ id: randomUUID(), kind: "CUSTOMER_REFUND", module: originalSale.module!, sourceId: allocation.sourceId, memo: `Collected money returned: ${source.reference}`, lines: posting });
+        total = total.plus(actual);
         payouts.push({ ...allocation, actualPKR: actual.toFixed(2), refundROE: quote.roe, fxAccountId: reviewed.fxAccountId });
       }
       for (const original of source.originals) {
-        const journal = await this.accounting.postJournal({ db: tx, userId: user.id, branchId: source.branchId, date, kind: "CANCELLATION", module: original.module!, sourceId: original.sourceId!, memo: `Full cancellation ${source.reference}: ${original.entryNumber}`, lines: original.lines.map(l => ({ accountId: l.accountId, debit: l.credit, credit: l.debit, partyType: l.partyType ?? undefined, partyId: l.partyId ?? undefined, ...(l.foreignPricing != null ? { foreignPricing: l.foreignPricing as Prisma.InputJsonValue } : {}) })) });
-        journals.push(actionJournal(journal));
+        planned.push({ id: randomUUID(), kind: "CANCELLATION", module: original.module!, sourceId: original.sourceId!, memo: `Full cancellation ${source.reference}: ${original.entryNumber}`, lines: original.lines.map(l => ({ accountId: l.accountId, debit: l.credit, credit: l.debit, partyType: l.partyType ?? undefined, partyId: l.partyId ?? undefined, ...(l.foreignPricing != null ? { foreignPricing: l.foreignPricing as Prisma.InputJsonValue } : {}) })) });
       }
+      const intent = { kind, sourceId, branchId: source.branchId, userId: user.id, date: date.toISOString(), method: input.method, amountPKR: total.toFixed(2), requestHash, units: source.units.map(u => ({ id: u.id, module: u.module, customerId: u.customerId, net: u.net.toFixed(2), paid: u.paid.toFixed(2), cost: u.cost.toFixed(2) })), originals: source.originals.map(actionJournal), payouts, journals: planned.map(j => ({ ...j, lines: j.lines.map(l => ({ accountId: l.accountId, debit: new Prisma.Decimal(l.debit ?? 0).toFixed(2), credit: new Prisma.Decimal(l.credit ?? 0).toFixed(2), partyType: l.partyType ?? null, partyId: l.partyId ?? null, foreignPricing: l.foreignPricing ?? null })) })) };
+      await tx.$executeRaw`INSERT INTO "ReviewedInvoiceCancellation" (id,data) VALUES (${id},${JSON.stringify(intent)}::jsonb)`;
+      for (const plan of planned) journals.push(actionJournal(await this.accounting.postJournal({ ...plan, db: tx, userId: user.id, branchId: source.branchId, date })));
+      const proof = { version: 1 as const, action: "CANCEL_PARTIAL_INVOICE" as const, requestHash, branchId: source.branchId, date: date.toISOString(), reference: source.reference, amountPKR: total.toFixed(2), reason: input.reason, method: input.method, journals, evidence: { kind, sourceId, unitIds: source.units.map(u => u.id).sort(), originalJournals: source.originals.map(actionJournal), invoicePKR: source.net, collectedBookedPKR: source.paid, waivedPKR: source.waivedPKR, payouts } };
+      await this.audit.log({ db: tx, id, userId: user.id, action: proof.action, entity: "FinanceAction", entityId: `${kind}:${sourceId}`, after: { ...proof, fingerprint: financialDigest(proof) } });
       if (kind === "invoice") await tx.serviceInvoice.update({ where: { id: sourceId }, data: { status: "CANCELLED" } });
       else if (kind === "ticket") await tx.ticketSale.update({ where: { id: sourceId }, data: { status: "CANCELLED" } });
       else if (kind === "hotel") await tx.hotelBooking.update({ where: { id: sourceId }, data: { status: "CANCELLED", cancelledAt: date, cancelReason: input.reason, balance: "0" } });
       else if (kind === "package") await tx.umrahBooking.update({ where: { id: sourceId }, data: { status: "CANCELLED", workflowStep: "Cancelled", balance: "0" } });
       else await tx.transportBooking.updateMany({ where: { invoiceId: sourceId }, data: { status: "CANCELLED" } });
-      const proof = { version: 1 as const, action: "CANCEL_PARTIAL_INVOICE" as const, requestHash, branchId: source.branchId, date: date.toISOString(), reference: source.reference, amountPKR: total.toFixed(2), reason: input.reason, method: input.method, journals, evidence: { kind, sourceId, unitIds: source.units.map(u => u.id).sort(), originalJournals: source.originals.map(actionJournal), invoicePKR: source.net, collectedBookedPKR: source.paid, waivedPKR: source.waivedPKR, payouts } };
-      await this.audit.log({ db: tx, id, userId: user.id, action: proof.action, entity: "FinanceAction", entityId: `${kind}:${sourceId}`, after: { ...proof, fingerprint: financialDigest(proof) } });
     }, { maxWait: 10000, timeout: 60000 }); } catch (e) { if (!replay && e instanceof ConflictException) throw new ConflictException({ code: "FINANCIAL_ACTION_NOT_POSTED", message: "The review changed and this request was not posted. Refresh the original evidence." }); throw e; }
     return this.details(user, id);
   }

@@ -79,9 +79,10 @@ export class SupplierForeignPartials {
     const supplierId = foreignSettlementReference(query.supplierId), branchId = foreignSettlementReference(query.branchId), currency = query.currency;
     if (!currency || currency === "PKR" || !quotationCurrencies.includes(currency)) throw new BadRequestException("Select an original foreign quotation currency");
     return this.db.$transaction(async tx => {
-      const party = await this.party(tx, supplierId, branchId);
+      
       const lines = await tx.journalLine.findMany({ where: { partyType: "supplier", partyId: supplierId, account: { code: GL.AP }, debit: 0, credit: { gt: 0 }, supplierForeignAllocation: { is: null }, supplierForeignPartialPayments: { none: { pricing: { path: ["complete"], equals: true } } }, foreignPricing: { path: ["currency"], equals: currency }, journal: { kind: "COST", status: "POSTED", branchId } }, include: foreignOriginalInclude, orderBy: [{ journal: { date: "asc" } }, { id: "asc" }], take: 100 });
       await lockForeignSettlementSources(tx, lines);
+      const party = await this.party(tx, supplierId, branchId);
       const rows = []; let excluded = 0;
       for (const line of lines) try {
         const quotation = this.quotation(line, supplierId, branchId), source = await supplierForeignSource(tx, line), prior = await this.chain(tx, line);
@@ -118,10 +119,11 @@ export class SupplierForeignPartials {
         const saved = await tx.supplierForeignPartialPayment.findUnique({ where: { id } });
         if (saved) { replay = true; if (saved.createdById !== user.id || saved.fingerprint !== fingerprint) throw conflict(); return; }
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`supplier-payment:${input.supplierId}:${input.branchId}`}, 2))::text`;
-        await assertBaseCurrency(tx, { currency: "PKR" }); await this.party(tx, input.supplierId, input.branchId);
+        await assertBaseCurrency(tx, { currency: "PKR" });
         let line = await tx.journalLine.findUnique({ where: { id: input.lineId }, include: foreignOriginalInclude });
         if (!line) throw conflict();
         await lockForeignSettlementSources(tx, [line]);
+        await this.party(tx, input.supplierId, input.branchId);
         await tx.$queryRaw`SELECT id FROM "JournalLine" WHERE id=${input.lineId} FOR UPDATE`;
         line = await tx.journalLine.findUniqueOrThrow({ where: { id: input.lineId }, include: foreignOriginalInclude });
         const quotation = this.quotation(line, input.supplierId, input.branchId), source = await supplierForeignSource(tx, line), prior = await this.chain(tx, line);

@@ -74,6 +74,8 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
     for(const saved of await db.foreignPartialReceipt.findMany()) assert.equal((await receipts.details(actor,saved.id)).id,saved.id);
     const reports = new ReportsService(db as never, accounting), customerLedger = await reports.run("foreign-customer-ledger", { partyId: customer.id, currency: "USD", from: "2003-01-01", to: "2003-01-03" });
     assert.equal(customerLedger.rows.at(-1)!.balance, "0.00");
+    const combined = await reports.run("customer-invoices", { partyId: customer.id, from: "2003-01-01", to: "2003-01-03" });
+    assert.equal(combined.total, 6); assert.ok(combined.rows.every(row => row.balance === "0.00"));
     const partyBalance = async (partyType: string, partyId: string) => { const values = await db.journalLine.aggregate({ where: { partyType, partyId, account: { code: partyType === "customer" ? "1300" : "2100" }, journal: { branchId: branch.id, status: { in: ["POSTED","REVERSED"] } } }, _sum: { debit: true, credit: true } }); return (values._sum.debit ?? new (await import("@prisma/client")).Prisma.Decimal(0)).minus(values._sum.credit ?? 0).toFixed(2); };
     assert.equal(await partyBalance("customer", customer.id), "0.00"); assert.equal(await partyBalance("supplier", supplier.id), "2700.00");
     const recoverCredit = async (amount: string) => {
@@ -89,6 +91,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       returnRecords.push(values[0].id);
       assert.equal((await returns.submission(actor, key)).id, values[0].id);
       await assert.rejects(returns.post(actor, { ...body, reason: "Changed" }, key), { status: 409 });
+      await assert.rejects(returns.post(actor, body, randomUUID()), { status: 409 });
     };
     await t.test("supplier native money returned in partial tranches closes only verified credits", async () => {
       for (let n = 0; n < 12; n++) await recoverCredit("3");
@@ -123,10 +126,19 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
         assert.ok(output.every(s => !s.includes("750.00") && !s.includes("12500.00")));
       }
       const record = await db.auditLog.findUniqueOrThrow({ where: { id: cancellationRecords[0] } });
-      const modified = { ...(record.after as object), amountPKR: "999.00" };
-      await db.auditLog.update({ where: { id: record.id }, data: { after: modified } });
-      await assert.rejects(cancel.details(actor, record.id), { status: 409 });
-      await db.auditLog.update({ where: { id: record.id }, data: { after: record.after! } });
+      await assert.rejects(db.auditLog.update({ where: { id: record.id }, data: { after: { ...(record.after as object), amountPKR: "999.00" } } }));
+      assert.equal((await cancel.details(actor, record.id)).amountPKR, "4800.00");
+      await assert.rejects(db.auditLog.delete({ where: { id: record.id } }));
+    });
+    await t.test("actual PKR supplier returns cannot be undone by reversing their source credit", async () => {
+      const party = await db.supplier.create({ data: { name: "Synthetic independent credit" } });
+      const ap = await db.chartOfAccount.findUniqueOrThrow({ where: { code: "2100" } }), cash = await db.chartOfAccount.findUniqueOrThrow({ where: { code: "1100" } });
+      const original = await accounting.postJournal({ userId: actor.id, branchId: branch.id, date: new Date("2003-02-01"), kind: "MANUAL", module: "accounts", lines: [{ accountId: ap.id, debit: "50", credit: "0", partyType: "supplier", partyId: party.id }, { accountId: cash.id, debit: "0", credit: "50" }] });
+      const row = (await returns.candidates(actor, { supplierId: party.id, branchId: branch.id })).rows[0]; assert.ok(row);
+      const value = await returns.post(actor, { supplierId: party.id, branchId: branch.id, lineId: row.lineId, reviewToken: row.reviewToken, nativeAmount: "20", roe: "1", method: "CASH", date: "2003-02-02", reason: "Synthetic PKR vendor money returned", reviewed: true }, randomUUID());
+      assert.equal(value.amountPKR, "20.00");
+      await assert.rejects(accounting.reverse(original.id, actor.id), { status: 400 });
+      assert.equal(await partyBalance("supplier", party.id), "30.00");
     });
     for (const journal of await db.journalEntry.findMany({ include: { lines: true } })) assert.equal(journal.lines.reduce((sum,l) => sum + BigInt(l.debit.toFixed(2).replace(".","")) - BigInt(l.credit.toFixed(2).replace(".","")), BigInt(0)), BigInt(0));
     assert.equal(await db.receipt.count(), 7); assert.equal(await db.payment.count(), 7);
