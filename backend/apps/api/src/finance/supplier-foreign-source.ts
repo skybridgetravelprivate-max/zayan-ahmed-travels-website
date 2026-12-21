@@ -27,7 +27,14 @@ export async function supplierForeignSource(tx: Prisma.TransactionClient, line: 
  else {const r=await tx.serviceInvoice.findUniqueOrThrow({where:{id:source.id},include:{lines:true}});branchId=r.branchId;reference=r.invoiceNumber;active=r.status==="POSTED";if(r.kind==="VISA"){const qs=readVisaLineQuotations(r);for(const c of r.lines)add(money(c.unitCost??0).times(c.qty),r.supplierId,qs.get(c.id));}else{const q=readForeignPricing(r.foreignPricing);if(!q||q.buying.baseAmount!==r.cost.toFixed(2))return fail();add(r.cost,r.supplierId,q);}}
  let refundJournalIds:string[]=[];
  if(!active&&historical){
-  if(source.field==="transportBookingId"){
+  const correctionKind=source.field==="ticketSaleId"?"ticket":source.field==="hotelBookingId"?"hotel":source.field==="bookingId"?"package":source.field==="serviceInvoiceId"?"invoice":"transport";
+  const correctionSource=source.field==="transportBookingId"?(await tx.transportBooking.findUniqueOrThrow({where:{id:source.id}})).invoiceId:source.id;
+  const correction=correctionSource?await tx.auditLog.findFirst({where:{entity:"FinanceAction",action:"CANCEL_PARTIAL_INVOICE",entityId:`${correctionKind}:${correctionSource}`},select:{id:true}}):null;
+  if(correction){
+   const {readFinancialAction}=await import("./financial-action-proof");const saved=await readFinancialAction(tx,correction.id);
+   if(saved.data.branchId!==branchId||saved.data.evidence.kind!==correctionKind||saved.data.evidence.sourceId!==correctionSource||!Array.isArray(saved.data.evidence.unitIds)||!saved.data.evidence.unitIds.includes(source.id))return fail();
+   refundJournalIds=saved.data.journals.map(j=>j.id);
+  }else if(source.field==="transportBookingId"){
    const booking=await tx.transportBooking.findUniqueOrThrow({where:{id:source.id}});if(!booking.invoiceId)return fail();
    const invoice=await tx.transportInvoice.findUniqueOrThrow({where:{id:booking.invoiceId},include:{bookings:true}}),record=await tx.transportCancellationRecord.findUnique({where:{invoiceId:invoice.id},include:{lines:{include:{journals:true}}}});if(!record)return fail();
    const {readForeignTransportRefund}=await import("../workflows/foreign-transport-refund-proof");await readForeignTransportRefund(tx,invoice,record);refundJournalIds=record.lines.flatMap(l=>l.journals.map(j=>j.journalId));

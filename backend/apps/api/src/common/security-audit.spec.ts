@@ -177,10 +177,13 @@ test("receipt posting propagates transaction failures", async () => {
 
 test("journal reversal claims original once and posts in the same transaction", async () => {
   let claimed = false;
-  const tx = { journalEntry: { findUnique: async () => ({ id: "journal", status: "POSTED", entryNumber: "J1", kind: "MANUAL", date: new Date("2098-01-01T00:00:00.000Z"), lines: [{ accountId: "a", debit: 10, credit: 0 }, { accountId: "b", debit: 0, credit: 10 }] }), updateMany: async () => ({ count: claimed ? 0 : (claimed = true, 1) }), update: async () => ({}) } };
+  const locks: string[] = [];
+  const tx = { $queryRaw: async (query: TemplateStringsArray) => { locks.push(query.join("?")); return []; }, auditLog: { findFirst: async () => null }, journalEntry: { findUnique: async () => ({ id: "journal", status: "POSTED", entryNumber: "J1", kind: "MANUAL", date: new Date("2098-01-01T00:00:00.000Z"), lines: [{ id: "l1", accountId: "a", debit: 10, credit: 0 }, { id: "l2", accountId: "b", debit: 0, credit: 10 }] }), updateMany: async () => ({ count: claimed ? 0 : (claimed = true, 1) }), update: async () => ({}) } };
   const service = new AccountingService({ $transaction: async (fn: (db: typeof tx) => unknown) => fn(tx) } as never, {} as never, {} as never);
   service.postJournal = async (input) => { assert.equal(input.db, tx); assert.equal(input.lines[0].credit, 10); assert.equal(input.date.toISOString(), "2098-01-01T00:00:00.000Z"); return { id: "reversal" } as never; };
   await service.reverse("journal", "staff");
+  assert.match(locks[0], /Supplier.*FOR SHARE/);
+  assert.match(locks[1], /JournalEntry.*FOR UPDATE/);
   await assert.rejects(service.reverse("journal", "staff"), { status: 400 });
 });
 
@@ -223,7 +226,7 @@ test("reversed original and reversal cancel to zero in the trial balance", async
 });
 
 test("business journals cannot be reversed independently of their source records", async () => {
-  const tx = { journalEntry: { findUnique: async () => ({ status: "POSTED", kind: "RECEIPT" }) } };
+  const tx = { $queryRaw: async () => [], journalEntry: { findUnique: async () => ({ status: "POSTED", kind: "RECEIPT" }) } };
   const service = new AccountingService({ $transaction: async (fn: (db: typeof tx) => unknown) => fn(tx) } as never, {} as never, {} as never);
   await assert.rejects(service.reverse("receipt-journal", "staff"), /source module/);
 });

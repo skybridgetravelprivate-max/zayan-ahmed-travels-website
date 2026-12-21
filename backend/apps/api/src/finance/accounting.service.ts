@@ -124,6 +124,10 @@ export class AccountingService {
     const credit = lines.reduce((sum, line) => sum.plus(line.credit), new Prisma.Decimal(0));
     if (!debit.equals(credit)) throw new BadRequestException("Journal is not balanced");
     const status = params.status || "POSTED";
+    // Supplier-credit receipts hold an exclusive party lock while checking their limit.
+    // Every posting that changes that limit participates in the same row-lock protocol.
+    const suppliers = [...new Set(lines.filter(l => l.partyType === "supplier" && l.partyId).map(l => l.partyId!))].sort();
+    if (suppliers.length) await db.$queryRaw(Prisma.sql`SELECT id FROM "Supplier" WHERE id IN (${Prisma.join(suppliers)}) ORDER BY id FOR SHARE`);
     await this.assertPostingAccounts(db, lines);
     const entryNumber = await this.seq.next("jv", "ZAT-JV", db);
     const entry = await db.journalEntry.create({
@@ -164,9 +168,12 @@ export class AccountingService {
 
   async reverse(id: string, userId: string) {
     return this.prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id IN (SELECT "partyId" FROM "JournalLine" WHERE "journalId"=${id} AND "partyType"='supplier') ORDER BY id FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM "JournalEntry" WHERE id=${id} FOR UPDATE`;
     const j = await tx.journalEntry.findUnique({ where: { id }, include: { lines: true } });
     if (!j || j.status !== "POSTED") throw new BadRequestException("Only posted journals can be reversed");
     if (!["MANUAL", "OPENING", "ADJUSTMENT"].includes(j.kind)) throw new BadRequestException("Use the source module refund or cancellation workflow for business journals");
+    if (await tx.auditLog.findFirst({ where: { entity: "FinanceAction", action: "SUPPLIER_CREDIT_RECEIPT", entityId: { in: j.lines.map(l => l.id) } }, select: { id: true } })) throw new BadRequestException("This supplier credit has recorded returns; use its financial recovery workflow");
     const claimed = await tx.journalEntry.updateMany({ where: { id, status: "POSTED" }, data: { status: "REVERSED" } });
     if (claimed.count !== 1) throw new BadRequestException("Journal already reversed");
     const rev = await this.postJournal({

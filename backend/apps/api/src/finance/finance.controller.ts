@@ -22,6 +22,9 @@ import { ForeignInvoiceRefunds } from "../workflows/foreign-invoice-refunds";
 import { SupplierForeignSettlements } from "./supplier-foreign-settlements";
 import { SupplierForeignPartials } from "./supplier-foreign-partials";
 import { ForeignPartialReceipts } from "./foreign-partial-receipts";
+import { SupplierCreditReceipts } from "./supplier-credit-receipts";
+import { financialActionHistory, financialAuthority } from "./financial-action-proof";
+import { PartialInvoiceCancellations } from "../workflows/partial-invoice-cancellations";
 
 @Controller("v1/finance")
 @UseGuards(JwtAuthGuard, PermissionGuard, GlobalFinanceGuard)
@@ -38,6 +41,46 @@ export class FinanceController {
   }
 
   private get foreignSettlements() { return new ForeignSettlements(this.prisma, this.seq, this.audit, this.accounting); }
+  private get supplierCreditReceipts() { return new SupplierCreditReceipts(this.prisma, this.accounting, this.audit); }
+  private get partialCancellations() { return new PartialInvoiceCancellations(this.prisma, this.accounting, this.audit); }
+  @Get("supplier-credit-receipts")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  supplierCreditHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { financialAuthority(req.user); return financialActionHistory(this.prisma, "SUPPLIER_CREDIT_RECEIPT", query.page); }
+  @Get("partial-invoice-cancellations")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  partialCancellationHistory(@Query() query: { page?: string }, @Req() req: Request & { user: AuthUser }) { financialAuthority(req.user); return financialActionHistory(this.prisma, "CANCEL_PARTIAL_INVOICE", query.page); }
+  @Get("supplier-credit-receipts/candidates")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  supplierCreditCandidates(@Query() query: { supplierId?: string; branchId?: string; currency?: string }, @Req() req: Request & { user: AuthUser }) { return this.supplierCreditReceipts.candidates(req.user, query); }
+  @Post("supplier-credit-receipts")
+  @RequirePermission("account.post")
+  supplierCreditPost(@Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() req: Request & { user: AuthUser }) { return this.supplierCreditReceipts.post(req.user, body, key); }
+  @Get("supplier-credit-receipts/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  supplierCreditSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.supplierCreditReceipts.submission(req.user, key); }
+  @Get("supplier-credit-receipts/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  supplierCreditDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.supplierCreditReceipts.details(req.user, id); }
+  @Get("partial-invoice-cancellations/submission/:key")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  partialCancellationSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) { return this.partialCancellations.submission(req.user, key); }
+  @Get("partial-invoice-cancellations/:kind/:sourceId/preview")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  partialCancellationPreview(@Param("kind") kind: string, @Param("sourceId") id: string, @Req() req: Request & { user: AuthUser }) { return this.partialCancellations.preview(req.user, kind, id); }
+  @Post("partial-invoice-cancellations/:kind/:sourceId")
+  @RequirePermission("account.post")
+  partialCancellationPost(@Param("kind") kind: string, @Param("sourceId") id: string, @Body() body: unknown, @Headers("idempotency-key") key: string | undefined, @Req() req: Request & { user: AuthUser }) { return this.partialCancellations.post(req.user, kind, id, body, key); }
+  @Get("partial-invoice-cancellations/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("report.view")
+  partialCancellationDetails(@Param("id") id: string, @Req() req: Request & { user: AuthUser }) { return this.partialCancellations.details(req.user, id); }
   private get foreignPartialReceipts() { return new ForeignPartialReceipts(this.prisma, this.seq, this.audit, this.accounting); }
   @Get("foreign-partial-receipts/candidates")
   @Header("Cache-Control", "private, no-store")
@@ -454,7 +497,7 @@ export class FinanceController {
     const from = day(q.from ?? today.slice(0,4) + "-01-01"), until = day(q.to ?? today); until.setUTCDate(until.getUTCDate() + 1);
     if (from >= until) throw new BadRequestException("Select a valid cash-flow date range");
     const date = { gte: from, lt: until };
-    const [receipts, foreign, partial, payments, expenses, customerRefunds] = await this.prisma.$transaction([
+    const [receipts, foreign, partial, payments, expenses, customerRefunds, supplierReturns] = await this.prisma.$transaction([
       this.prisma.receipt.aggregate({ _sum: { amount: true }, where: { date } }),
       this.prisma.foreignSettlementAllocation.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
       this.prisma.foreignPartialReceipt.aggregate({ _sum: { bookedPKR: true, receivedPKR: true }, where: { receipt: { date } } }),
@@ -471,8 +514,15 @@ export class FinanceController {
           AND NOT EXISTS (SELECT 1 FROM "Payment" p WHERE p."journalId"=j.id)
           AND NOT EXISTS (SELECT 1 FROM "Expense" e WHERE e."journalId"=j.id)
       `,
+      this.prisma.$queryRaw<{ amount: string }[]>`
+        SELECT COALESCE(SUM(l.debit),0)::text AS amount
+        FROM "JournalLine" l JOIN "JournalEntry" j ON j.id=l."journalId"
+        JOIN "ChartOfAccount" a ON a.id=l."accountId"
+        WHERE a.code IN ('1100','1200') AND l.debit>0 AND j.kind='SUPPLIER_REFUND'
+          AND j.module='supplier-credit-receipt' AND j.status='POSTED' AND j.date>=${from} AND j.date<${until}
+      `,
     ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0).minus(partial._sum.bookedPKR ?? 0).plus(partial._sum.receivedPKR ?? 0);
+    const inflows = new Prisma.Decimal(receipts._sum.amount ?? 0).minus(foreign._sum.bookedPKR ?? 0).plus(foreign._sum.receivedPKR ?? 0).minus(partial._sum.bookedPKR ?? 0).plus(partial._sum.receivedPKR ?? 0).plus(supplierReturns[0]?.amount ?? 0);
     const outflows = new Prisma.Decimal(payments._sum.amount ?? 0).plus(expenses._sum.amount ?? 0).plus(customerRefunds[0]?.amount ?? 0);
     return { inflows: inflows.toFixed(2), outflows: outflows.toFixed(2), net: inflows.minus(outflows).toFixed(2) };
   }
