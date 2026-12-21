@@ -20,6 +20,8 @@ import { postTransportInvoice, transportInvoiceDetails } from "../workflows/tran
 import { ReservationService } from "../reservation/reservation.service";
 import { ReceiptOperations } from "./receipt-operations";
 import { ReportsService } from "../reports/reports.service";
+import { PdfController } from "../documents/documents.controller";
+import { DocumentPdfService } from "../documents/document-pdf.service";
 
 test("PG17 partial cancellations and real supplier returns: six families, exact FX, concurrent retry and rollback", { skip: !process.env.ZAT_SYNTHETIC_DATABASE_URL }, async t => {
   const raw = process.env.ZAT_SYNTHETIC_DATABASE_URL!, url = new URL(raw);
@@ -41,12 +43,13 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
     const pack = await postPackageVoucher(db as never, seq, audit, accounting, actor, { date: common.date, customerId: customer.id, components: [{ kind: "HOTEL", description: "Synthetic component", qty: 1, buying: "750", selling: "12500", supplierId: supplier.id, foreignPricing: quote }] }, randomUUID());
     const transport = await postTransportInvoice(db as never, seq, accounting, audit, actor, { date: common.date, branchId: branch.id, trips: [{ customerId: customer.id, supplierId: supplier.id, pickup: "Synthetic A", dropoff: "Synthetic B", tripDate: "2003-02-01", tripTime: "10:00", paxCount: 1, sellingPrice: "12500", cost: "750", foreignPricing: quote }] }, randomUUID());
     const sources: [CancellationFamily,string][] = [["invoice",general.id],["invoice",visa.id],["ticket",ticket.tickets[0].id],["hotel",stay.id],["package",pack.id],["transport",transport.id]];
+    const cancellationRecords: string[] = [], returnRecords: string[] = [];
     const cq = { customerId: customer.id, branchId: branch.id, currency: "USD" }, candidates = await receipts.candidates(cq, actor);
     assert.equal(candidates.rows.length, 6);
-    for (const row of candidates.rows) await receipts.post(actor, { ...cq, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "30", roe: "150", method: "BANK", fxAccountId: gain.id, reviewed: true }, randomUUID());
+    for (const row of candidates.rows) await receipts.post(actor, { customerId: cq.customerId, branchId: cq.branchId, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "30", roe: "150", method: "BANK", fxAccountId: gain.id, reviewed: true }, randomUUID());
     const sq = { supplierId: supplier.id, branchId: branch.id, currency: "SAR" }, payables = await payments.candidates(sq, actor);
     assert.equal(payables.rows.length, 6);
-    for (const row of payables.rows) await payments.post(actor, { ...sq, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "6", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true }, randomUUID());
+    for (const row of payables.rows) await payments.post(actor, { supplierId: sq.supplierId, branchId: sq.branchId, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "6", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true }, randomUUID());
     const counts = async () => [await db.journalEntry.count(), await db.auditLog.count(), await db.receipt.count(), await db.payment.count()];
     for (const [kind,id] of sources) await t.test(`${kind} ${id}: partial receipt refund and complete receivable waiver`, async () => {
       const preview = await cancel.preview(actor, kind, id);
@@ -60,6 +63,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       await assert.rejects(cancel.post(actor, kind, id, { ...body, date: "2002-01-01" }, randomUUID()), { status: 400 });
       const key = randomUUID(), result = await Promise.all(Array.from({ length: 4 }, () => cancel.post(actor, kind, id, body, key)));
       assert.equal(new Set(result.map(r => r.id)).size, 1); assert.equal(result[0].amountPKR, "4800.00");
+      cancellationRecords.push(result[0].id);
       assert.equal((await cancel.submission(actor, key)).id, result[0].id);
       await assert.rejects(cancel.post(actor, kind, id, { ...body, reason: "Changed request" }, key), { status: 409 });
       await assert.rejects(cancel.post(actor, kind, id, body, randomUUID()), { status: 409 });
@@ -82,6 +86,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       await assert.rejects(returns.post(actor, { ...body, nativeAmount: "999999" }, randomUUID())); assert.deepEqual(await counts(), before);
       const key = randomUUID(), values = await Promise.all(Array.from({ length: 4 }, () => returns.post(actor, body, key)));
       assert.equal(new Set(values.map(v => v.id)).size, 1); assert.equal(values[0].amountPKR, "270.00");
+      returnRecords.push(values[0].id);
       assert.equal((await returns.submission(actor, key)).id, values[0].id);
       await assert.rejects(returns.post(actor, { ...body, reason: "Changed" }, key), { status: 409 });
     };
@@ -96,7 +101,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       await postServiceVoucher(db as never, seq, accounting, audit, actor, { ...common, date: "2003-01-07", foreignPricing: quote, lines: [{ description: "Synthetic subsequent invoice", qty: 1, unitPrice: "12500", cost: "750" }] }, randomUUID(), "GENERAL");
       const available = await payments.candidates(sq, actor); assert.equal(available.rows.length, 1);
       const row = available.rows[0];
-      await payments.post(actor, { ...sq, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-07", nativeAmount: "6", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true }, randomUUID());
+      await payments.post(actor, { supplierId: sq.supplierId, branchId: sq.branchId, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-07", nativeAmount: "6", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true }, randomUUID());
       assert.equal(await partyBalance("supplier", supplier.id), "-300.00");
     });
     await t.test("unquoted PKR partial and wholly unpaid invoices cancel without invented foreign evidence or cash", async () => {
@@ -108,6 +113,20 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       const review = await cancel.preview(actor, "invoice", unpaid.id); assert.equal(review.payouts.length, 0);
       const saved = await cancel.post(actor, "invoice", unpaid.id, { reviewToken: review.reviewToken, date: "2003-01-06", reason: "Synthetic unpaid cancellation", method: "CASH", reviewed: true, supplierCreditReviewed: true, lines: [] }, randomUUID()); assert.equal(saved.amountPKR, "0.00");
       assert.equal(await partyBalance("customer", customer.id), "12500.00");
+    });
+    await t.test("saved cancellation/return PDFs verify journal proof and hide prices in excluded mode", async () => {
+      for (const [id, actual] of [[cancellationRecords[0], "4800.00"], [returnRecords[0], "270.00"]]) for (const mode of ["INCLUDED", "EXCLUDED"] as const) {
+        const output: string[] = [], doc = { fontSize: () => doc, text: (s: string) => { output.push(s); return doc; } }, pdf = new DocumentPdfService({} as never);
+        const renderer = { parseMode: pdf.parseMode.bind(pdf), customerLines: pdf.customerLines.bind(pdf), writeKV: (_doc: unknown, pairs: [string,string][]) => output.push(...pairs.flat()), pipeA4: (_res: unknown, _name: string, _mode: string, draw: (document: unknown) => void) => draw(doc) };
+        await new PdfController(db as never, renderer as never).financialAction(id, mode, {} as never, { user: actor } as never);
+        assert.equal(output.some(s => s.includes(actual)), mode === "INCLUDED");
+        assert.ok(output.every(s => !s.includes("750.00") && !s.includes("12500.00")));
+      }
+      const record = await db.auditLog.findUniqueOrThrow({ where: { id: cancellationRecords[0] } });
+      const modified = { ...(record.after as object), amountPKR: "999.00" };
+      await db.auditLog.update({ where: { id: record.id }, data: { after: modified } });
+      await assert.rejects(cancel.details(actor, record.id), { status: 409 });
+      await db.auditLog.update({ where: { id: record.id }, data: { after: record.after! } });
     });
     for (const journal of await db.journalEntry.findMany({ include: { lines: true } })) assert.equal(journal.lines.reduce((sum,l) => sum + BigInt(l.debit.toFixed(2).replace(".","")) - BigInt(l.credit.toFixed(2).replace(".","")), BigInt(0)), BigInt(0));
     assert.equal(await db.receipt.count(), 7); assert.equal(await db.payment.count(), 7);
