@@ -95,7 +95,7 @@ BEGIN
   FOR h IN SELECT * FROM "ReviewedInvoiceCancellation" c WHERE c.data->>'kind'=CASE TG_TABLE_NAME WHEN 'ServiceInvoice' THEN 'invoice' WHEN 'TicketSale' THEN 'ticket' WHEN 'HotelBooking' THEN 'hotel' WHEN 'UmrahBooking' THEN 'package' ELSE 'transport' END AND EXISTS(SELECT 1 FROM jsonb_array_elements(c.data->'units') x WHERE x->>'id'=row_data->>'id') LOOP
    IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Cancelled source cannot be deleted';END IF;
    IF h."transactionId"<>txid_current() THEN
-    FOREACH key IN ARRAY ARRAY['id','customerId','supplierId','branchId','net','cost','paid','paidAmount','balance','status','cancelledAt','sellingPrice','foreignPricing','invoiceForeignPricing','packageComponents','ticketPricing','invoiceId','deletedAt'] LOOP IF row_data->key IS DISTINCT FROM to_jsonb(NEW)->key THEN RAISE EXCEPTION 'Cancelled financial history cannot be changed';END IF;END LOOP;
+    FOREACH key IN ARRAY ARRAY['id','customerId','supplierId','branchId','net','cost','paid','paidAmount','balance','status','cancelledAt','sellingPrice','foreignPricing','invoiceForeignPricing','packageComponents','ticketPricing','invoiceId','deletedAt','fare','tax','discount','commission','currency','exchangeRate','paymentStatus','seatBookingId','groupId','entryVoucherId'] LOOP IF row_data->key IS DISTINCT FROM to_jsonb(NEW)->key THEN RAISE EXCEPTION 'Cancelled financial history cannot be changed';END IF;END LOOP;
    END IF;
   END LOOP;
  END IF;

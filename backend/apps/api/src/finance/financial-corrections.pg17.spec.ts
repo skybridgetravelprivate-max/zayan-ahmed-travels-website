@@ -51,6 +51,16 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
     assert.equal(payables.rows.length, 6);
     for (const row of payables.rows) await payments.post(actor, { supplierId: sq.supplierId, branchId: sq.branchId, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "6", roe: "80", method: "BANK", fxAccountId: loss.id, reviewed: true }, randomUUID());
     const counts = async () => [await db.journalEntry.count(), await db.auditLog.count(), await db.receipt.count(), await db.payment.count()];
+    await t.test("database rejects an unreviewed cancellation, forged plan and direct source status change", async () => {
+      const before = await counts();
+      const sale = await db.journalEntry.findFirstOrThrow({ where: { sourceId: general.id, module: "service", kind: "SALE" }, include: { lines: true } });
+      await assert.rejects(accounting.postJournal({ userId: actor.id, branchId: branch.id, date: new Date("2003-01-03"), kind: "CANCELLATION", module: "service", sourceId: general.id, memo: "Unreviewed synthetic reversal must fail", lines: sale.lines.map(l => ({ accountId: l.accountId, debit: l.credit, credit: l.debit, partyId: l.partyId ?? undefined, partyType: l.partyType ?? undefined, ...(l.foreignPricing ? { foreignPricing: l.foreignPricing } : {}) })) }));
+      await assert.rejects(db.serviceInvoice.update({ where: { id: general.id }, data: { status: "CANCELLED" } }));
+      const fake = "fac_" + "a".repeat(64);
+      await assert.rejects(db.$executeRaw`INSERT INTO "ReviewedInvoiceCancellation" (id,data) VALUES (${fake},'{"kind":"invoice","method":"CASH","units":[{}],"journals":[{}]}'::jsonb)`);
+      assert.equal((await db.$queryRaw<{ n: bigint }[]>`SELECT count(*) n FROM "ReviewedInvoiceCancellation"`)[0].n, BigInt(0));
+      assert.deepEqual(await counts(), before);
+    });
     for (const [kind,id] of sources) await t.test(`${kind} ${id}: partial receipt refund and complete receivable waiver`, async () => {
       const preview = await cancel.preview(actor, kind, id);
       assert.equal(preview.waivedPKR, "8750.00"); assert.equal(preview.collectedBookedPKR, "3750.00"); assert.equal(preview.payouts[0].nativeAmount, "30.00");
@@ -129,6 +139,9 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
       await assert.rejects(db.auditLog.update({ where: { id: record.id }, data: { after: { ...(record.after as object), amountPKR: "999.00" } } }));
       assert.equal((await cancel.details(actor, record.id)).amountPKR, "4800.00");
       await assert.rejects(db.auditLog.delete({ where: { id: record.id } }));
+      const original = await db.journalEntry.findFirstOrThrow({ where: { sourceId: general.id, kind: "SALE" }, include: { lines: true } });
+      await assert.rejects(db.journalLine.update({ where: { id: original.lines[0].id }, data: { debit: "999" } }));
+      await assert.rejects(db.serviceInvoice.update({ where: { id: general.id }, data: { status: "POSTED" } }));
     });
     await t.test("actual PKR supplier returns cannot be undone by reversing their source credit", async () => {
       const party = await db.supplier.create({ data: { name: "Synthetic independent credit" } });

@@ -42,7 +42,7 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
     add(r, "ticketSaleId", "ticket", r.ticketNumber ?? r.id, r.net, r.paidAmount, r.cost, "4200");
   } else if (kind === "hotel") {
     const r = await tx.hotelBooking.findUniqueOrThrow({ where: { id } });
-    if (r.cancelledAt || !["RESERVED", "CONFIRMED", "BOOKED", "DRAFT"].includes(r.status.toUpperCase()) || await tx.hotelStayRoom.findFirst({ where: { segment: { bookingId: id }, OR: [{ checkinAt: { not: null } }, { status: { in: ["CHECKED_IN", "CHECKED_OUT"] } }] }, select: { id: true } })) return fail();
+    if (r.cancelledAt || !["RESERVED", "CONFIRMED", "BOOKED", "DRAFT", "DEFINITE"].includes(r.status.toUpperCase()) || await tx.hotelStayRoom.findFirst({ where: { segment: { bookingId: id }, OR: [{ checkinAt: { not: null } }, { status: { in: ["CHECKED_IN", "CHECKED_OUT"] } }] }, select: { id: true } })) return fail();
     await assertHotelInvoiceQuotation(tx, r);
     add(r, "hotelBookingId", "reservation", r.bookingNumber, r.net, r.paid, r.cost, "4300");
   } else if (kind === "package") {
