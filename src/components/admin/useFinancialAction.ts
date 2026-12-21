@@ -13,7 +13,7 @@ export function useFinancialAction(endpoint: string, username: string, action: S
   async function post(url: string, body: Record<string, unknown>) {
     const key = await receiptRetryKey(localStorage, scope, body);
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(65000) });
-    if (!r.ok) { if (r.status === 400) { clearReceiptRetry(localStorage, scope); throw new Error("Validation rejected this request without posting. Review the amounts, dates and accounts."); } throw new Error("Unconfirmed. Check saved submission before any new financial action."); }
+    if (!r.ok) { let rejection: unknown; if (r.status === 409) try { rejection = await r.json(); } catch { /* Unreadable outcomes retain the original retry identity. */ } if (r.status === 400 || (r.status === 409 && (rejection as { code?: unknown } | null)?.code === "FINANCIAL_ACTION_NOT_POSTED")) { clearReceiptRetry(localStorage, scope); throw new Error("This request was not posted. Refresh the review and check the amounts, dates and accounts."); } throw new Error("Unconfirmed. Check saved submission before any new financial action."); }
     setSaved(verifiedFinancialAction(await r.json(), action)); clearReceiptRetry(localStorage, scope);
   }
   return { busy, error, saved, setSaved, run, open, recover, requireNoPending, post };

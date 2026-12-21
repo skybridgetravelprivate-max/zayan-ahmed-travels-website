@@ -39,10 +39,11 @@ export class PartialInvoiceCancellations {
     if (new Set(lines.map(l => l.id)).size !== lines.length) throw new BadRequestException("Review each collected allocation once");
     const input = { kind, sourceId, reviewToken: r.reviewToken, date: foreignSettlementDay(r.date), reason: r.reason.trim(), method: String(r.method), lines };
     const id = actionId(user, "cancel-partial-invoice", key), requestHash = financialDigest(input);
-    await this.db.$transaction(async tx => {
+    let replay = false;
+    try { await this.db.$transaction(async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 44))::text`;
       const existing = await tx.auditLog.findUnique({ where: { id } });
-      if (existing) { const prior = await readFinancialAction(tx, id); if (prior.record.userId !== user.id || prior.data.requestHash !== requestHash) throw new ConflictException("Cancellation submission changed"); return; }
+      if (existing) { replay = true; const prior = await readFinancialAction(tx, id); if (prior.record.userId !== user.id || prior.data.requestHash !== requestHash) throw new ConflictException("Cancellation submission changed"); return; }
       const source = await partialCancellationSource(tx, user, kind, sourceId), date = new Date(Math.max(Date.parse(input.date + "T00:00:00Z"), Date.parse(source.latest)));
       if (input.reviewToken !== this.review(source) || lines.length !== source.payout.length) throw new ConflictException("Invoice or receipt evidence changed; refresh the review");
       if (input.date < source.latest.slice(0,10)) throw new BadRequestException("Cancellation cannot precede its invoice or receipt history");
@@ -80,7 +81,7 @@ export class PartialInvoiceCancellations {
       else await tx.transportBooking.updateMany({ where: { invoiceId: sourceId }, data: { status: "CANCELLED" } });
       const proof = { version: 1 as const, action: "CANCEL_PARTIAL_INVOICE" as const, requestHash, branchId: source.branchId, date: date.toISOString(), reference: source.reference, amountPKR: total.toFixed(2), reason: input.reason, method: input.method, journals, evidence: { kind, sourceId, unitIds: source.units.map(u => u.id).sort(), originalJournals: source.originals.map(actionJournal), invoicePKR: source.net, collectedBookedPKR: source.paid, waivedPKR: source.waivedPKR, payouts } };
       await this.audit.log({ db: tx, id, userId: user.id, action: proof.action, entity: "FinanceAction", entityId: `${kind}:${sourceId}`, after: { ...proof, fingerprint: financialDigest(proof) } });
-    }, { maxWait: 10000, timeout: 60000 });
+    }, { maxWait: 10000, timeout: 60000 }); } catch (e) { if (!replay && e instanceof ConflictException) throw new ConflictException({ code: "FINANCIAL_ACTION_NOT_POSTED", message: "The review changed and this request was not posted. Refresh the original evidence." }); throw e; }
     return this.details(user, id);
   }
 }

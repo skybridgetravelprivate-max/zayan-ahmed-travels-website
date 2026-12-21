@@ -88,11 +88,12 @@ export class SupplierCreditReceipts {
     if (r.reviewed !== true || !["CASH", "BANK"].includes(String(r.method)) || typeof r.reason !== "string" || !r.reason.trim() || r.reason.length > 1000 || r.reason.includes("\0") || typeof r.nativeAmount !== "string" || typeof r.roe !== "string") throw new BadRequestException("Review the money actually received, supplier credit and date");
     const input = { supplierId: foreignSettlementReference(r.supplierId), branchId: foreignSettlementReference(r.branchId), lineId: foreignSettlementReference(r.lineId), reviewToken: String(r.reviewToken), nativeAmount: r.nativeAmount, roe: r.roe, method: String(r.method), fxAccountId: r.fxAccountId ? foreignSettlementReference(r.fxAccountId) : null, date: foreignSettlementDay(r.date), reason: r.reason.trim() };
     const id = actionId(user, "supplier-credit-receipt", key), requestHash = financialDigest(input);
-    await this.db.$transaction(async tx => {
+    let replay = false;
+    try { await this.db.$transaction(async tx => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 43))::text`;
       const supplier = await this.party(tx, input.supplierId, input.branchId);
       const previous = await tx.auditLog.findUnique({ where: { id } });
-      if (previous) { const saved = await readFinancialAction(tx, id); if (saved.record.userId !== user.id || saved.data.requestHash !== requestHash) throw refresh(); return; }
+      if (previous) { replay = true; const saved = await readFinancialAction(tx, id); if (saved.record.userId !== user.id || saved.data.requestHash !== requestHash) throw refresh(); return; }
       const line = await tx.journalLine.findUnique({ where: { id: input.lineId }, include: { journal: true, account: true } });
       if (!line || line.partyId !== input.supplierId || line.journal.branchId !== input.branchId) throw refresh();
       await tx.$queryRaw`SELECT id FROM "JournalEntry" WHERE id=${line.journalId} FOR SHARE`;
@@ -113,7 +114,7 @@ export class SupplierCreditReceipts {
       const journal = await this.accounting.postJournal({ db: tx, userId: user.id, branchId: input.branchId, date, kind: "SUPPLIER_REFUND", module: "supplier-credit-receipt", sourceId: id, memo: `Supplier money received: ${supplier.name}`, lines });
       const proof = { version: 1 as const, action: "SUPPLIER_CREDIT_RECEIPT" as const, requestHash, branchId: input.branchId, date: date.toISOString(), reference: journal.entryNumber, amountPKR: p.actualPKR, reason: input.reason, method: input.method, journals: [actionJournal(journal)], evidence: { supplierId: input.supplierId, lineId: line.id, previousId: prior.lastId, calculation: p } };
       await this.audit.log({ db: tx, id, userId: user.id, action: proof.action, entity: "FinanceAction", entityId: line.id, after: { ...proof, fingerprint: financialDigest(proof) } });
-    }, { maxWait: 10000, timeout: 60000 });
+    }, { maxWait: 10000, timeout: 60000 }); } catch (e) { if (!replay && (e instanceof ConflictException || e instanceof NotFoundException)) throw new ConflictException({ code: "FINANCIAL_ACTION_NOT_POSTED", message: "The review changed and this request was not posted. Refresh the original evidence." }); throw e; }
     return this.details(user, id);
   }
 }
