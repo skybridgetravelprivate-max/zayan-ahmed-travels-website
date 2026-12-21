@@ -133,7 +133,7 @@ test("PG17 partial cancellations and real supplier returns: six families, exact 
     await t.test("actual PKR supplier returns cannot be undone by reversing their source credit", async () => {
       const party = await db.supplier.create({ data: { name: "Synthetic independent credit" } });
       const ap = await db.chartOfAccount.findUniqueOrThrow({ where: { code: "2100" } }), cash = await db.chartOfAccount.findUniqueOrThrow({ where: { code: "1100" } });
-      const original = await accounting.postJournal({ userId: actor.id, branchId: branch.id, date: new Date("2003-02-01"), kind: "MANUAL", module: "accounts", lines: [{ accountId: ap.id, debit: "50", credit: "0", partyType: "supplier", partyId: party.id }, { accountId: cash.id, debit: "0", credit: "50" }] });
+      const original = await accounting.postJournal({ userId: actor.id, branchId: branch.id, date: new Date("2003-02-01"), kind: "MANUAL", module: "accounts", memo: "Synthetic independent supplier credit", lines: [{ accountId: ap.id, debit: "50", credit: "0", partyType: "supplier", partyId: party.id }, { accountId: cash.id, debit: "0", credit: "50" }] });
       const row = (await returns.candidates(actor, { supplierId: party.id, branchId: branch.id })).rows[0]; assert.ok(row);
       const value = await returns.post(actor, { supplierId: party.id, branchId: branch.id, lineId: row.lineId, reviewToken: row.reviewToken, nativeAmount: "20", roe: "1", method: "CASH", date: "2003-02-02", reason: "Synthetic PKR vendor money returned", reviewed: true }, randomUUID());
       assert.equal(value.amountPKR, "20.00");
