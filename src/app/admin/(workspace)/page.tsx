@@ -6,8 +6,8 @@ import {
   getStaffModules,
   staffRequest,
 } from "@/server/staff-api";
-import { moduleHref, moduleCapabilities } from "@/lib/staff-navigation";
-import { accountingModules, accountingQuickKeys } from "@/lib/accounting-workspace";
+import { assanNavigation, workspaceNavigationModules } from "@/lib/assan-navigation";
+import { accountingModules } from "@/lib/accounting-workspace";
 import { AccountingBalances } from "@/components/admin/AccountingBalances";
 export const metadata: Metadata = {
   title: "Staff dashboard",
@@ -70,9 +70,13 @@ export default async function StaffDashboard() {
         dateStyle: "medium",
       })
     : null;
-  const quick = modules?.filter((module) =>
-    accountingQuickKeys.includes(module.key),
-  );
+  const navigation = modules ? assanNavigation(workspaceNavigationModules(modules,user)) : [];
+  const vouchers = navigation.find(section => section.label === "Vouchers")?.items || [];
+  const quick = ["entry-voucher","cash-voucher","general-invoice","quick-invoice","ticket-invoice","hotel-invoice","visa-invoice","transport-invoice"].flatMap(id => {
+    if(id === "cash-voucher") return user.isSuperAdmin ? [{id,label:"Cash Voucher",children:[{id:"cash-add",label:"Add",href:"/admin/cash-vouchers"},{id:"cash-view",label:"View",href:"/admin/manage/journals"}]}] : [];
+    const item = vouchers.find(item => item.id === id);
+    return item ? [{id:item.id,label:["general-invoice","quick-invoice"].includes(item.id) ? item.label : item.label.replace(" Invoice", ""),children:item.children?.slice(0,2).map((child,index)=>({id:child.id,label:index ? "View" : "Add",href:child.href})) || []}] : [];
+  });
   return (
     <section>
       <header className="mb-5 flex items-center justify-between gap-3">
@@ -146,25 +150,8 @@ export default async function StaffDashboard() {
           </p>
         ) : (
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {(quick?.length ? quick : modules.slice(0, 6)).map((module) => (
-              <Link
-                prefetch={false}
-                key={module.key}
-                href={moduleHref(module.key)}
-                className="rounded-xl border border-line bg-surface p-4 hover:border-zayan-blue"
-              >
-                <span className="font-semibold text-zayan-blue">
-                  {module.title}
-                </span>
-                <span className="mt-2 block text-sm text-muted">
-                  {moduleCapabilities(
-                    module,
-                    user.permissions,
-                    user.isSuperAdmin,
-                  )}
-                </span>
-              </Link>
-            ))}
+            {quick.map(item => <article key={item.id} className="accounting-module-card"><h3>{item.label}</h3><div className="mt-3 flex flex-wrap gap-4">{item.children.map(child => <a key={child.id} className="underline" href={child.href}>{child.label}</a>)}</div></article>)}
+
           </div>
         )}
       </section>

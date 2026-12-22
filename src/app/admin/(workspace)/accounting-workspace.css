@@ -177,3 +177,5 @@
 
 .accounting-mobile-toggle { display: none; }
 @media (max-width:991px) { .accounting-desktop-toggle { display:none; } .accounting-mobile-toggle { display:inline-flex; } .accounting-sidebar[data-collapsed="true"] .accounting-logout button { color:inherit; padding-left:51.2px; } }
+
+@media (max-width:480px) { .accounting-brand,.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-brand { flex-basis:140px; font-size:16px; } .accounting-menu-toggle,.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-menu-toggle { left:143px; } .accounting-topbar { gap:8px; padding-right:8px; } .accounting-header-modules { margin-left:36px; } }
