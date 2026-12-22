@@ -68,6 +68,14 @@ BEGIN
     FOREACH v_field IN ARRAY ARRAY['id','bookingId','passengerId','supplierId','cost','sellingPrice','createdAt'] LOOP
      IF v_old->v_field IS DISTINCT FROM v_new->v_field THEN RAISE EXCEPTION 'Posted package visa commercial identity is immutable'; END IF;
     END LOOP;
+    IF v_old->>'status' IN ('SUBMITTED','PROCESSING','APPROVED','REJECTED','EXPIRED')
+     OR nullif(btrim(v_old->>'applicationNumber'),'') IS NOT NULL OR v_old->>'submittedAt' IS NOT NULL
+     OR nullif(btrim(v_old->>'visaNumber'),'') IS NOT NULL OR v_old->>'approvedAt' IS NOT NULL OR v_old->>'expiresAt' IS NOT NULL THEN
+     IF v_new->>'status' NOT IN ('SUBMITTED','PROCESSING','APPROVED','REJECTED','EXPIRED') AND v_new->>'status' IS DISTINCT FROM v_old->>'status' THEN RAISE EXCEPTION 'Package visa processing history cannot be reset'; END IF;
+     FOREACH v_field IN ARRAY ARRAY['applicationNumber','submittedAt','visaNumber','approvedAt','expiresAt'] LOOP
+      IF nullif(btrim(v_old->>v_field),'') IS NOT NULL AND v_old->v_field IS DISTINCT FROM v_new->v_field THEN RAISE EXCEPTION 'Package visa processing history cannot be erased or replaced'; END IF;
+     END LOOP;
+    END IF;
    END IF;
   END IF;
  END LOOP;

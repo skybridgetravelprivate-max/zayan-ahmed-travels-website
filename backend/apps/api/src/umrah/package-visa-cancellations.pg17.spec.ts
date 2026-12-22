@@ -89,6 +89,7 @@ test("PG17 pending package visa closure is atomic, reviewed, immutable and proce
         const before = await state(f.booking.id);
         await assert.rejects(cancellations.preview(actor, "package", f.booking.id), { status: 409 });
         await assert.rejects(refunds.preview(actor, "package", f.booking.id), { status: 409 });
+        await assert.rejects(db.umrahVisa.update({ where: { id: f.visas[0].id }, data: { status: "READY", applicationNumber: null, submittedAt: null, visaNumber: null, approvedAt: null, expiresAt: null } }), /processing history/);
         assert.deepEqual(await state(f.booking.id), before);
       }
     });
