@@ -1,4 +1,5 @@
 import { ForeignTransportRefunds } from "./foreign-transport-refunds";
+import { returnRefundedTicketSeats } from "./refunded-ticket-seat-return";
 import { postTicketVoucher, ticketVoucherSubmission } from "./ticket-vouchers";
 import { ticketGroupItinerary, saveTicketGroupItinerary, recoverTicketGroupItinerary } from "./ticket-group-itinerary";
 import { readInvoiceContext } from "../finance/invoice-context";
@@ -118,6 +119,12 @@ export class WorkflowsController {
   @RequirePermission("ticket.edit")
   async releaseGroupSeats(@Param("id") id: string, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
     return changeTicketSeatBooking(this.prisma, this.audit, req.user, id, "release", key);
+  }
+
+  @Post("ticket-seat-bookings/:id/return-refunded")
+  @RequirePermission("ticket.edit")
+  async returnRefundedGroupSeats(@Param("id") id: string, @Body() body: unknown, @Req() req: Request & { user: AuthUser }, @Headers("idempotency-key") key?: string) {
+    return returnRefundedTicketSeats(this.prisma, this.audit, req.user, id, body, key);
   }
 
   @Post("leads/:id/convert-customer")

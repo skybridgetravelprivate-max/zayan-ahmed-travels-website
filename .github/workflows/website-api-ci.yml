@@ -81,6 +81,8 @@ jobs:
           createdb --host=127.0.0.1 --port=55463 --username=zat_synthetic zat_synthetic_financial_corrections_20261221
           npm run db:migrate:deploy --prefix backend
           timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/finance/financial-corrections.pg17.spec.ts
+          timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/umrah/package-visa-cancellations.pg17.spec.ts
+          timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test backend/apps/api/src/umrah/package-operational-cancellations.pg17.spec.ts
 
       - name: Verify isolated PostgreSQL 17 CMS and legacy administration
         env:
@@ -230,3 +232,19 @@ jobs:
 
       - name: Verify backend dependency audit
         run: npm audit --prefix backend --include=dev --audit-level=moderate --legacy-peer-deps
+
+      - name: Package accepted frontend for isolated browser review
+        if: github.event_name == 'pull_request'
+        env:
+          REVIEW_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/package-browser-review.cjs
+
+      - name: Retain isolated browser review build
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crm-browser-review-${{ github.event.pull_request.head.sha }}
+          path: .next/browser-review/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1

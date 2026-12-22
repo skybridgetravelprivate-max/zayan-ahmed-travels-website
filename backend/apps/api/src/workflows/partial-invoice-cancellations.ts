@@ -14,7 +14,7 @@ export class PartialInvoiceCancellations {
   constructor(private db: PrismaService, private accounting: AccountingService, private audit: AuditService) {}
   private family(kind: string): CancellationFamily { if (!Object.hasOwn(cancellationFamilies, kind)) throw new BadRequestException("Select a supported invoice family"); return kind as CancellationFamily; }
   private review(source: Awaited<ReturnType<typeof partialCancellationSource>>) {
-    return financialDigest({ kind: source.kind, id: source.id, branchId: source.branchId, net: source.net, paid: source.paid, latest: source.latest, units: source.units.map(u => u.id).sort(), originals: source.originals.map(actionJournal).sort((a,b) => a.id.localeCompare(b.id)), payout: [...source.payout].sort((a,b) => a.id.localeCompare(b.id)) });
+    return financialDigest({ kind: source.kind, id: source.id, branchId: source.branchId, net: source.net, paid: source.paid, latest: source.latest, units: source.units.map(u => u.id).sort(), originals: source.originals.map(actionJournal).sort((a,b) => a.id.localeCompare(b.id)), payout: [...source.payout].sort((a,b) => a.id.localeCompare(b.id)), ...(source.packageVisas.length ? { packageVisas: source.packageVisas } : {}), ...(source.packageOperations.length ? { packageOperations: source.packageOperations } : {}) });
   }
   async preview(user: AuthUser, kind: string, sourceId: string) {
     financialAuthority(user);

@@ -8,5 +8,5 @@ export default async function GroupSeatsPage() {
   if (identity.status !== "authenticated") return <p role="alert">Staff session could not be verified.</p>;
   const user = identity.user;
   if (!user.isSuperAdmin && !user.permissions.includes("ticket.view")) return <p role="alert">Ticket viewing permission is required.</p>;
-  return <TicketSeatBookings username={user.username} canCreate={user.isSuperAdmin || user.permissions.includes("ticket.create")} canEdit={user.isSuperAdmin || user.permissions.includes("ticket.edit")} />;
+  return <TicketSeatBookings username={user.username} canCreate={user.isSuperAdmin || user.permissions.includes("ticket.create")} canEdit={user.isSuperAdmin || user.permissions.includes("ticket.edit")} canReturnRefunded={user.isSuperAdmin} />;
 }
