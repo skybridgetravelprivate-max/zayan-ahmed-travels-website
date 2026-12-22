@@ -18,6 +18,16 @@ function format(value) {
   if (value < 0n || value > MAX) throw new Error("Ticket adjusted amount is outside the supported range");
   return `${value / 100n}.${String(value % 100n).padStart(2, "0")}`;
 }
+// An explicit entry aid: the caller chooses the base in the target currency.
+// Persist the reviewed amount through ticketPricing; never infer a statutory rate.
+function ticketPercentageAmount(base, percentage) {
+  const amount = cents(base);
+  if (typeof percentage !== "string" || !/^\d{1,3}(?:\.\d{1,4})?$/.test(percentage)) throw new Error("Use a percentage from 0 to 100 with at most four decimal places");
+  const [whole, fraction = ""] = percentage.split(".");
+  const rate = BigInt(whole) * 10000n + BigInt(fraction.padEnd(4, "0"));
+  if (rate > 1000000n) throw new Error("Use a percentage from 0 to 100");
+  return format((amount * rate + 500000n) / 1000000n);
+}
 function ticketPricing(raw) {
   object(raw, ["baseFare", "otherTaxes", "sellingBase", "extraTaxes", "fareCharge", ...adjustments]);
   const baseFare = cents(raw.baseFare), otherTaxes = cents(raw.otherTaxes), sellingBase = cents(raw.sellingBase);
@@ -52,4 +62,4 @@ function customerTicketPricing(raw) {
   if (!value) return null;
   return { sellingBase: value.sellingBase, fareCharge: value.fareCharge, psf: value.psf, partyCommission: value.partyCommission, partyWithholding: value.partyWithholding, selling: value.selling };
 }
-module.exports = { ticketPricing, readTicketPricing, customerTicketPricing };
+module.exports = { ticketPricing, readTicketPricing, customerTicketPricing, ticketPercentageAmount };

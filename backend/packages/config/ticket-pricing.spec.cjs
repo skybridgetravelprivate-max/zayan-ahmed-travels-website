@@ -1,8 +1,26 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { ticketPricing, readTicketPricing, customerTicketPricing } = require("./ticket-pricing.cjs");
+const { ticketPricing, readTicketPricing, customerTicketPricing, ticketPercentageAmount } = require("./ticket-pricing.cjs");
 const base = { baseFare: "10000", otherTaxes: "2000", sellingBase: "15000", extraTaxes: [], fareCharge: { basis: "BASIC", amount: "0" }, buyingPsf: "0", partyCommission: "0", airlineCommission: "0", psf: "0", partyWithholding: "0", airlineWithholding: "0" };
+test("percentage entry preserves large cents, half-up ties and explicit reviewed amounts", () => {
+  for (const [amount, rate, expected] of [
+    ["10000", "2.5", "250.00"], ["0.05", "10", "0.01"],
+    ["0.04", "10", "0.00"], ["1", "0.5", "0.01"],
+    ["9999999999999999.99", "100", "9999999999999999.99"],
+    ["900719925474099.99", "2.5", "22517998136852.50"],
+    ["12345.67", "0.0001", "0.01"], ["9999999999999999.99", "0", "0.00"],
+  ]) assert.equal(ticketPercentageAmount(amount, rate), expected);
+  const value = ticketPricing({ ...base, airlineCommission: ticketPercentageAmount(base.baseFare, "2.5") });
+  assert.equal(value.buying, "11750.00");
+  assert.deepEqual(readTicketPricing(value), value);
+  // A later fare edit leaves an agreed amount intact until explicitly recalculated.
+  assert.equal(ticketPricing({ ...base, baseFare: "20000", airlineCommission: "250.00" }).airlineCommission, "250.00");
+});
+test("percentage entry rejects invalid bases, excessive scale and rates outside the explicit range", () => {
+  for (const rate of ["", "-1", "100.0001", "101", "0.00001", "1e2", " 2", "2%", 2, null]) assert.throws(() => ticketPercentageAmount("10", rate));
+  for (const amount of ["", "-1", "0.001", "10000000000000000", 10, null]) assert.throws(() => ticketPercentageAmount(amount, "10"));
+});
 test("ticket reviewed adjustments reproduce observed independent contributions", () => {
   for (const [change, buying, selling] of [
     [{ fareCharge: { basis: "BASIC", amount: "1000" } }, "12000.00", "16000.00"],
