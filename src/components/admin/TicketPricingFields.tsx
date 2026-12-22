@@ -18,9 +18,10 @@ function PercentageEntry({ value, onChange, buyingCurrency, sellingCurrency }: {
   const [target, setTarget] = useState<PercentageTarget>("airlineCommission");
   const [base, setBase] = useState("");
   const [rate, setRate] = useState("");
-  const [applied, setApplied] = useState("");
+  const [applied, setApplied] = useState<string | null>(null);
   const choice = percentageTargets.find(item => item[0] === target)!;
   const currency = choice[2] === "buying" ? buyingCurrency : sellingCurrency;
+  const currentAmount = target === "fareCharge" ? value.fareCharge.amount : value[target];
   const control = "w-full rounded border border-line bg-white px-3 py-2";
   let amount: string | undefined;
   let error = "Enter a base amount and percentage.";
@@ -28,18 +29,18 @@ function PercentageEntry({ value, onChange, buyingCurrency, sellingCurrency }: {
   function apply() {
     if (amount === undefined) return;
     onChange(target === "fareCharge" ? { ...value, fareCharge: { ...value.fareCharge, amount } } : { ...value, [target]: amount });
-    setApplied(`${choice[1]} set to ${currency} ${amount}.`);
+    setApplied(amount);
   }
   return <details className="rounded border border-line p-3"><summary>Calculate an adjustment from a percentage</summary>
     <p>Choose the agreed base in the adjustment currency. Applying copies the rounded amount into the field above, where you can edit it. Later fare changes do not recalculate it. The saved voucher records the reviewed amount.</p>
     <div className="grid gap-3 sm:grid-cols-3">
-      <label>Adjustment<select className={control} value={target} onChange={event => { setTarget(event.target.value as PercentageTarget); setBase(""); setApplied(""); }}>{percentageTargets.map(([key, label, side]) => <option key={key} value={key}>{label} ({side === "buying" ? buyingCurrency : sellingCurrency})</option>)}</select></label>
-      <label>Agreed calculation base ({currency})<input className={control} inputMode="decimal" maxLength={20} value={base} onChange={event => { setBase(event.target.value); setApplied(""); }} /></label>
-      <label>Percentage (0–100)<input className={control} inputMode="decimal" maxLength={8} value={rate} onChange={event => { setRate(event.target.value); setApplied(""); }} /></label>
+      <label>Adjustment<select className={control} value={target} onChange={event => { setTarget(event.target.value as PercentageTarget); setBase(""); setApplied(null); }}>{percentageTargets.map(([key, label, side]) => <option key={key} value={key}>{label} ({side === "buying" ? buyingCurrency : sellingCurrency})</option>)}</select></label>
+      <label>Agreed calculation base ({currency})<input className={control} inputMode="decimal" maxLength={20} value={base} onChange={event => { setBase(event.target.value); setApplied(null); }} /></label>
+      <label>Percentage (0–100)<input className={control} inputMode="decimal" maxLength={8} value={rate} onChange={event => { setRate(event.target.value); setApplied(null); }} /></label>
     </div>
     <p aria-live="polite">{amount === undefined ? error : `${currency} ${base} × ${rate}% = ${currency} ${amount}`}</p>
     <button type="button" disabled={amount === undefined} className="rounded border border-line px-3 py-2 disabled:opacity-50" onClick={apply}>Apply calculated amount</button>
-    <p role="status">{applied}</p>
+    <p role="status">{applied !== null && applied === currentAmount ? `${choice[1]} set to ${currency} ${applied}.` : ""}</p>
   </details>;
 }
 
