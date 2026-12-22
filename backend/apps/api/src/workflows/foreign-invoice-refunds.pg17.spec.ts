@@ -6,6 +6,8 @@ import {ForeignSettlements} from "../finance/foreign-settlements";import {Suppli
 import {AccountingService} from "../finance/accounting.service";import {SequenceService} from "../common/sequence.service";import {AuditService} from "../common/audit.service";
 import {postServiceVoucher} from "../finance/service-vouchers";import {postPackageVoucher} from "../umrah/package-vouchers";import {postTicketVoucher} from "./ticket-vouchers";import {ReservationService} from "../reservation/reservation.service";
 import {FinanceController} from "../finance/finance.controller";import {ReportsService} from "../reports/reports.service";import {PdfController} from "../documents/documents.controller";import type {AuthUser} from "../auth/auth.types";
+import {holdTicketSeats,changeTicketSeatBooking} from "./ticket-seat-bookings";
+import {returnRefundedTicketSeats,refundedSeatReturnInput} from "./refunded-ticket-seat-return";
 test("PG17 quoted refunds cover ticket hotel package general and visa with allocated receipts and supplier credit",{skip:!process.env.ZAT_SYNTHETIC_DATABASE_URL},async()=>{
  const url=new URL(process.env.ZAT_SYNTHETIC_DATABASE_URL!);assert.equal(url.hostname,"127.0.0.1");assert.match(url.pathname,/^\/zat_synthetic_[a-z0-9_]+$/);const db=new PrismaClient({datasourceUrl:url.toString()});
  try{
@@ -38,6 +40,57 @@ test("PG17 quoted refunds cover ticket hotel package general and visa with alloc
   const flow=await finance.cashFlow({from:"2003-01-03",to:"2003-01-03"});assert.equal(new Prisma.Decimal(flow.outflows).minus(before.outflows).toFixed(2),"72000.00");
   const customerLedger=await reports.run("foreign-customer-ledger",{from:common.date,to:"2003-01-03",currency:"USD",partyId:customer.id});assert.equal(customerLedger.rows.at(-1)?.balance,"0.00");const supplierLedger=await reports.run("foreign-supplier-ledger",{from:common.date,to:"2003-01-03",currency:"SAR",partyId:supplier.id});assert.equal(new Prisma.Decimal(String(supplierLedger.rows.at(-1)?.balance)).abs().toFixed(2),"40.00");
   assert.equal((await db.ticketSale.findUniqueOrThrow({where:{id:ticket.tickets[0].id}})).status,"REFUNDED");assert.equal((await db.hotelBooking.findUniqueOrThrow({where:{id:hotelInvoice.id}})).status,"CANCELLED");assert.equal((await db.umrahBooking.findUniqueOrThrow({where:{id:pack.id}})).status,"CANCELLED");assert.equal((await db.serviceInvoice.findUniqueOrThrow({where:{id:visa.id}})).status,"CANCELLED");
+  // Group financial refunds retain inventory until every ticket is proved refunded.
+  const group=await db.ticketGroup.create({data:{groupNumber:randomUUID(),supplierId:supplier.id,totalSeats:5,status:"OPEN"}});
+  const seat=await holdTicketSeats(db as never,seq,audit,actor,{groupId:group.id,customerId:customer.id,seats:2},randomUUID());
+  await changeTicketSeatBooking(db as never,audit,actor,seat.id,"confirm",randomUUID());
+  const passengers=await Promise.all([1,2].map(()=>db.passenger.create({data:{fullName:"Synthetic grouped refund passenger",customerId:customer.id}})));
+  const grouped=await postTicketVoucher(db as never,seq,acc,audit,actor,{date:common.date,branchId:branch.id,seatBookingId:seat.id,tickets:passengers.map(p=>({ticketNumber:randomUUID(),passengerId:p.id,customerId:customer.id,supplierId:supplier.id,cost:"750",net:"12500",foreignPricing:q}))},randomUUID());
+  const returnInput={reviewed:true,inventoryReturnReference:"Synthetic supplier inventory return"};
+  assert.throws(()=>refundedSeatReturnInput({...returnInput,reviewed:false}));
+  assert.throws(()=>refundedSeatReturnInput({...returnInput,inventoryReturnReference:"\n"}));
+  await assert.rejects(returnRefundedTicketSeats(db as never,audit,{...actor,isSuperAdmin:false,permissions:["ticket.edit"]},seat.id,returnInput,randomUUID()),{status:403});
+  const previousWriteFlag=process.env.BUSINESS_WRITES_DISABLED;
+  try{process.env.BUSINESS_WRITES_DISABLED="true";await assert.rejects(returnRefundedTicketSeats(db as never,audit,actor,seat.id,returnInput,randomUUID()),{status:503});}
+  finally{if(previousWriteFlag===undefined)delete process.env.BUSINESS_WRITES_DISABLED;else process.env.BUSINESS_WRITES_DISABLED=previousWriteFlag;}
+  await assert.rejects(returnRefundedTicketSeats(db as never,audit,actor,seat.id,returnInput,randomUUID()),{status:409});
+  await assert.rejects(db.ticketSeatBooking.update({where:{id:seat.id},data:{status:"RELEASED"}}),/verified refund evidence/);
+  const groupOpen=(await settlements.candidates(cquery,actor)).rows;
+  assert.equal(groupOpen.length,2);
+  await settlements.post(actor,{...cquery,date:"2003-01-02",roe:"125",method:"BANK",reviewed:true,lines:groupOpen.map(r=>({lineId:r.lineId,reviewToken:r.reviewToken}))},randomUUID());
+  for(const [index,ticket] of grouped.tickets.entries()){
+    const preview=await refunds.preview(actor,"ticket",ticket.id);
+    const body={date:"2003-01-03",reason:"Synthetic group ticket refund",method:"BANK",reviewed:true,supplierCreditReviewed:true,lines:preview.rows.map(r=>({allocationId:r.allocationId,reviewToken:r.reviewToken,customerFeeNative:"0.00",supplierFeeNative:"0.00",refundROE:"125"}))};
+    if(index===0){
+      const beforeJournals=await db.journalEntry.count({where:{sourceId:ticket.id}});
+      const failedRefundAudit={log:async()=>{throw new Error("Synthetic grouped refund rollback");}} as unknown as AuditService;
+      await assert.rejects(new ForeignInvoiceRefunds(db as never,seq,failedRefundAudit,acc).post(actor,"ticket",ticket.id,body,randomUUID()),/Synthetic grouped refund rollback/);
+      assert.equal(await db.invoiceForeignRefund.count({where:{ticketSaleId:ticket.id}}),0);
+      assert.equal(await db.journalEntry.count({where:{sourceId:ticket.id}}),beforeJournals);
+      assert.equal((await db.ticketSale.findUniqueOrThrow({where:{id:ticket.id}})).status,"ISSUED");
+    }
+    const key=randomUUID(),results=await Promise.all([1,2,3,4].map(()=>refunds.post(actor,"ticket",ticket.id,body,key)));
+    assert.equal(new Set(results.map(r=>r.id)).size,1);
+    assert.equal((await db.ticketGroup.findUniqueOrThrow({where:{id:group.id}})).reservedSeats,2);
+    assert.equal((await db.ticketSeatBooking.findUniqueOrThrow({where:{id:seat.id}})).status,"BOOKED");
+    if(index===0)await assert.rejects(returnRefundedTicketSeats(db as never,audit,actor,seat.id,returnInput,randomUUID()),{status:409});
+  }
+  await assert.rejects(db.ticketSeatBooking.update({where:{id:seat.id},data:{status:"RELEASED"}}),/return proof/);
+  const brokenAudit={log:async()=>{throw new Error("Synthetic seat return audit rollback");}} as unknown as AuditService;
+  await assert.rejects(returnRefundedTicketSeats(db as never,brokenAudit,actor,seat.id,returnInput,randomUUID()),/Synthetic seat return audit rollback/);
+  assert.equal((await db.ticketGroup.findUniqueOrThrow({where:{id:group.id}})).reservedSeats,2);
+  assert.equal((await db.ticketSeatBooking.findUniqueOrThrow({where:{id:seat.id}})).status,"BOOKED");
+  const returnKey=randomUUID(),returned=await Promise.all([1,2,3,4].map(()=>returnRefundedTicketSeats(db as never,audit,actor,seat.id,returnInput,returnKey)));
+  assert.ok(returned.every(r=>r.status==="RELEASED"));
+  assert.doesNotMatch(JSON.stringify(returned),/fingerprint/);
+  assert.equal((await db.ticketGroup.findUniqueOrThrow({where:{id:group.id}})).reservedSeats,0);
+  await assert.rejects(returnRefundedTicketSeats(db as never,audit,actor,seat.id,{...returnInput,inventoryReturnReference:"Changed"},returnKey),{status:409});
+  await assert.rejects(returnRefundedTicketSeats(db as never,audit,actor,seat.id,returnInput,randomUUID()),{status:409});
+  await assert.rejects(db.ticketSeatBooking.update({where:{id:seat.id},data:{status:"BOOKED"}}),/immutable/);
+  const returnProof=await db.auditLog.findFirstOrThrow({where:{action:"RETURN_REFUNDED_TICKET_SEATS",entityId:seat.id}});
+  await assert.rejects(db.auditLog.update({where:{id:returnProof.id},data:{after:{}}}),/immutable/);
+  await assert.rejects(db.auditLog.delete({where:{id:returnProof.id}}),/immutable/);
+  assert.equal(await db.invoiceForeignRefund.count({where:{ticketSaleId:{in:grouped.tickets.map(t=>t.id)}}}),2);
   // Full retained native customer fee is a valid zero-cash refund, not an outflow.
   const retained=await postServiceVoucher(db as never,seq,acc,audit,actor,{...common,foreignPricing:q,lines:[{description:"Synthetic retained fee",qty:1,cost:"750",unitPrice:"12500"}]},randomUUID(),"GENERAL");
   const open=(await settlements.candidates(cquery,actor)).rows;await settlements.post(actor,{...cquery,date:"2003-01-02",roe:"125",method:"CASH",reviewed:true,lines:open.map(r=>({lineId:r.lineId,reviewToken:r.reviewToken}))},randomUUID());

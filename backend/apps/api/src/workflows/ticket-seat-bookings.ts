@@ -25,6 +25,7 @@ export function seatBookingInput(raw: unknown) {
 const publicBooking = { _count: { select: { tickets: { where: { status: { not: "REISSUED" as const } } } } }, id: true, bookingNumber: true, groupId: true, customerId: true, branchId: true, seats: true, status: true, notes: true, flightItinerary: true, createdAt: true, updatedAt: true, group: { select: { groupNumber: true, supplierId: true, airlineId: true, sector: true, departureDate: true } }, customer: { select: { fullName: true } } } as const;
 const scope = (user: AuthUser) => ({ ...branchWhere(user), customer: customerBranchWhere(user) });
 const creationId = (user: AuthUser, key: unknown) => "tsb_" + submissionId("ticket-seats", [user.id], key).split(":")[1];
+export { publicBooking as ticketSeatPublicSelection };
 
 /** Read only: a seat allocation record is never a ticket or payment confirmation. */
 export async function ticketSeatBookingDetails(db: PrismaService, user: AuthUser, id: string) {

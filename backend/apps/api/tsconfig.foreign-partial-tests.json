@@ -8,6 +8,7 @@
   "files": [
     "src/finance/supplier-foreign-partials.pg17.spec.ts",
     "src/finance/foreign-partial-receipts.pg17.spec.ts",
+    "src/workflows/foreign-invoice-refunds.pg17.spec.ts",
     "../../../src/lib/supplier-foreign-partial.test.ts",
     "../../../src/lib/foreign-partial-receipt.test.ts"
   ],

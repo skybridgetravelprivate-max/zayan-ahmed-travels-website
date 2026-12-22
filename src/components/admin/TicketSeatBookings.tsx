@@ -18,10 +18,11 @@ async function read(response: Response) {
   return response.json();
 }
 
-export function TicketSeatBookings({ username, canCreate, canEdit }: { username: string; canCreate: boolean; canEdit: boolean }) {
+export function TicketSeatBookings({ username, canCreate, canEdit, canReturnRefunded = false }: { username: string; canCreate: boolean; canEdit: boolean; canReturnRefunded?: boolean }) {
   const scope = `ticket-seat-booking:${username}`, formRef = useRef<HTMLFormElement>(null), posting = useRef(false);
   const activeFilters = useRef<HistoryFilters>({}), historyRequest = useRef(0);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState<Booking | null>(null);
+  const [returnBooking, setReturnBooking] = useState<Booking | null>(null);
   const [rows, setRows] = useState<Booking[]>([]), [page, setPage] = useState(1), [total, setTotal] = useState(0), [availability, setAvailability] = useState<Availability | null>(null);
   const load = useCallback(async (next = 1) => {
     const request = ++historyRequest.current;
@@ -97,9 +98,38 @@ export function TicketSeatBookings({ username, canCreate, canEdit }: { username:
     } catch (e) { setError(e instanceof Error ? e.message : "Booking change was not confirmed. Reload history before retrying."); }
     finally { posting.current = false; setBusy(false); }
   }
+  async function returnRefunded(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!returnBooking || busy || posting.current || !canReturnRefunded) return;
+    const row = returnBooking, data = new FormData(event.currentTarget);
+    const payload = { reviewed: data.get("reviewed") === "yes", inventoryReturnReference: String(data.get("inventoryReturnReference") || "").trim() };
+    if (!payload.reviewed || !payload.inventoryReturnReference) { setError("Review all ticket refunds and the inventory return reference."); return; }
+    const retryScope = `refunded-seat-return:${username}:${row.id}`;
+    posting.current = true; setBusy(true); setError("");
+    try {
+      const key = await receiptRetryKey(localStorage, retryScope, payload);
+      const response = await fetch(`/api/v1/workflows/ticket-seat-bookings/${encodeURIComponent(row.id)}/return-refunded`, { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(130000) });
+      if ([400, 403, 404].includes(response.status)) clearReceiptRetry(localStorage, retryScope);
+      const result = booking(await read(response));
+      if (result.id !== row.id || result.status !== "RELEASED") throw new Error("Seat return was not confirmed; retry the original reference.");
+      clearReceiptRetry(localStorage, retryScope);
+      if (saved?.id === result.id) setSaved(result);
+      setReturnBooking(null); setAvailability(null); await load(page);
+    } catch { setError("Seat return was not confirmed. Every issued ticket must have a complete verified refund. Reload history, or retry with the original return reference."); }
+    finally { posting.current = false; setBusy(false); }
+  }
   return <section className="space-y-4">
     <header><h1>Group seat bookings</h1><p className="text-muted">Hold available seats, confirm a reservation or release its seats. Holds remain until manually released. Ticket issuance, supplier confirmation and payment are separate.</p><Link className="underline" href="/admin/manage/ticket-groups">Manage group inventory</Link></header>
     {error && <p role="alert">{error}</p>}
+    {returnBooking && canReturnRefunded && <form onSubmit={returnRefunded} className="space-y-3 rounded border border-line bg-white p-4">
+      <h2>Return refunded seats: {returnBooking.bookingNumber}</h2>
+      <p>This returns all {returnBooking.seats} seats to local inventory only after every issued ticket has a verified refund. It does not send a cancellation to the airline or move money.</p>
+      <fieldset disabled={busy} className="space-y-3">
+        <label className="grid gap-1">Inventory return reference<input name="inventoryReturnReference" maxLength={200} required className={control} /></label>
+        <label className="flex gap-2"><input name="reviewed" value="yes" type="checkbox" required />I checked every ticket refund and the supplier&apos;s returned inventory.</label>
+        <button className={control}>Return refunded seats</button>{" "}<button type="button" className={control} onClick={() => setReturnBooking(null)}>Close</button>
+      </fieldset>
+    </form>}
     {saved && <div role="status" className="rounded border border-line p-4">Saved {saved.bookingNumber}: {saved.seats} seats · {saved.status}. <button className={control} disabled={busy} onClick={() => { setSaved(null); formRef.current?.reset(); setAvailability(null); }}>New reservation</button></div>}
     {canCreate && <form ref={formRef} onSubmit={submit} className="space-y-4 rounded border border-line bg-white p-4">
       <fieldset disabled={busy || !!saved} className="grid gap-3 md:grid-cols-2">
@@ -122,7 +152,7 @@ export function TicketSeatBookings({ username, canCreate, canEdit }: { username:
       <p className="text-sm text-muted md:col-span-2">Dates filter booking creation, not flight departure. Leave both dates blank for all recorded dates; otherwise use up to 366 days.</p>
       <button className={control} disabled={busy}>Apply history filters</button>
     </form>
-    {!rows.length ? <p>No seat bookings in your permitted branches.</p> : <div className="overflow-x-auto rounded border border-line"><table className="w-full text-left text-sm"><caption className="sr-only">Group seat booking history</caption><thead><tr>{["Booking", "Group", "Customer", "Seats", "Status", "Actions"].map(label => <th className="p-3" key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr className="border-t border-line" key={row.id}><td className="p-3">{row.bookingNumber}</td><td className="p-3">{row.group.groupNumber}</td><td className="p-3">{row.customer.fullName}</td><td className="p-3">{row.seats} ({row._count?.tickets || 0} issued)</td><td className="p-3">{row.status}</td><td className="p-3"><div className="flex flex-wrap gap-2"><a className={control} href={`/api/v1/pdf/ticket-seat-booking/${encodeURIComponent(row.id)}`} target="_blank" rel="noreferrer" aria-label={`Seat record PDF ${row.bookingNumber}`}>Seat record PDF</a>{canCreate && row.status === "BOOKED" && (row._count?.tickets || 0) < row.seats && <a className={control} href={`/admin/ticket-vouchers?seatBookingId=${encodeURIComponent(row.id)}`}>Issue tickets</a>}{canEdit && row.status === "HELD" && <button className={control} disabled={busy} onClick={() => void change(row, "confirm")}>Confirm</button>}{canEdit && row.status !== "RELEASED" && <button className={control} disabled={busy || !!row._count?.tickets} onClick={() => void change(row, "release")}>Release seats</button>}</div></td></tr>)}</tbody></table></div>}
+    {!rows.length ? <p>No seat bookings in your permitted branches.</p> : <div className="overflow-x-auto rounded border border-line"><table className="w-full text-left text-sm"><caption className="sr-only">Group seat booking history</caption><thead><tr>{["Booking", "Group", "Customer", "Seats", "Status", "Actions"].map(label => <th className="p-3" key={label}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr className="border-t border-line" key={row.id}><td className="p-3">{row.bookingNumber}</td><td className="p-3">{row.group.groupNumber}</td><td className="p-3">{row.customer.fullName}</td><td className="p-3">{row.seats} ({row._count?.tickets || 0} issued)</td><td className="p-3">{row.status}</td><td className="p-3"><div className="flex flex-wrap gap-2"><a className={control} href={`/api/v1/pdf/ticket-seat-booking/${encodeURIComponent(row.id)}`} target="_blank" rel="noreferrer" aria-label={`Seat record PDF ${row.bookingNumber}`}>Seat record PDF</a>{canCreate && row.status === "BOOKED" && (row._count?.tickets || 0) < row.seats && <a className={control} href={`/admin/ticket-vouchers?seatBookingId=${encodeURIComponent(row.id)}`}>Issue tickets</a>}{canEdit && row.status === "HELD" && <button className={control} disabled={busy} onClick={() => void change(row, "confirm")}>Confirm</button>}{canEdit && row.status !== "RELEASED" && <button className={control} disabled={busy || !!row._count?.tickets} onClick={() => void change(row, "release")}>Release seats</button>}{canReturnRefunded && row.status === "BOOKED" && !!row._count?.tickets && <button className={control} disabled={busy} onClick={() => { setReturnBooking(row); setError(""); }}>Return refunded seats</button>}</div></td></tr>)}</tbody></table></div>}
     <nav aria-label="Booking pages" className="flex flex-wrap items-center gap-3"><button className={control} disabled={busy || page === 1} onClick={() => void load(page - 1).catch(() => setError("History is unavailable."))}>Previous</button><span>Page {page} · {total} bookings</span><button className={control} disabled={busy || page * 25 >= total} onClick={() => void load(page + 1).catch(() => setError("History is unavailable."))}>Next</button></nav>
   </section>;
 }

@@ -12,6 +12,7 @@ import {storedPackageFinancials} from "../umrah/stored-package-voucher";
 import {assertHotelInvoiceQuotation} from "../reservation/hotel-invoice-quotation";
 import {readVisaLineQuotations} from "../finance/visa-line-quotations";
 import {assertPeopleLinksInBranch} from "../auth/record-scope";
+import {lockTicketRefundGroup,assertTicketRefundGroup} from "./group-ticket-refund";
 
 export const refundSources={ticket:{field:"ticketSaleId",table:"TicketSale",modules:["ticket","tickets"],revenue:"4200"},hotel:{field:"hotelBookingId",table:"HotelBooking",modules:["hotel","reservation"],revenue:"4300"},package:{field:"bookingId",table:"UmrahBooking",modules:["umrah"],revenue:"4100"},invoice:{field:"serviceInvoiceId",table:"ServiceInvoice",modules:["service","visa"],revenue:"4600"}} as const;
 export type RefundSource=keyof typeof refundSources;
@@ -20,11 +21,12 @@ const fail=():never=>{throw new ConflictException("Review the complete original 
 /** Reconstruct commercial units, then consume exact original AR/AP quote multisets. */
 export async function foreignInvoiceRefundSource(tx:Prisma.TransactionClient,receipts:ReceiptOperations,user:AuthUser,kind:RefundSource,id:string){
  const definition=refundSources[kind];if(!definition)throw new NotFoundException("Refund invoice family unavailable");
+ const lockedGroup=kind==="ticket"?await lockTicketRefundGroup(tx,id):null;
  await tx.$queryRaw(Prisma.sql`SELECT id FROM ${Prisma.raw(`"${definition.table}"`)} WHERE id=${id} FOR UPDATE`);
  let customerId:string|null=null,branchId:string|null=null,reference="",active=false,revenue:string=definition.revenue;
  const components:{original:ForeignPricingSnapshot;supplierId:string|null}[]=[];
  const add=(q:ForeignPricingSnapshot|null|undefined,supplierId:string|null)=>{if(!q||q.selling.currency==="PKR"||new Prisma.Decimal(q.selling.amount).lte(0)||new Prisma.Decimal(q.selling.baseAmount).lte(0))return fail();components.push({original:q,supplierId});};
- if(kind==="ticket"){const r=await tx.ticketSale.findUniqueOrThrow({where:{id}});customerId=r.customerId;branchId=r.branchId;reference=r.ticketNumber||r.id;active=["BOOKED","ISSUED"].includes(r.status);add(readForeignPricing(r.foreignPricing),r.supplierId);if(r.seatBookingId)return fail();}
+ if(kind==="ticket"){const r=await tx.ticketSale.findUniqueOrThrow({where:{id}});customerId=r.customerId;branchId=r.branchId;reference=r.ticketNumber||r.id;active=["BOOKED","ISSUED"].includes(r.status);add(readForeignPricing(r.foreignPricing),r.supplierId);await assertTicketRefundGroup(tx,r,lockedGroup);}
  else if(kind==="hotel"){const r=await tx.hotelBooking.findUniqueOrThrow({where:{id}}),q=await assertHotelInvoiceQuotation(tx,r);customerId=r.customerId;branchId=r.branchId;reference=r.bookingNumber;active=!r.cancelledAt&&r.status!=="CANCELLED";if(!q)return fail();for(const row of q.rows)add(row.nightlyPricing?.quotation,row.supplierId);}
  else if(kind==="package"){const r=await tx.umrahBooking.findUniqueOrThrow({where:{id}}),q=storedPackageFinancials(r.packageComponents);customerId=r.customerId;branchId=r.branchId;reference=r.bookingNumber;active=r.status!=="CANCELLED";if(!q||r.groupId||await tx.packageComponentLink.findFirst({where:{bookingId:id},select:{id:true}}))return fail();for(const c of q.components)for(let i=0;i<c.qty;i++)add(c.foreignPricing,c.supplierId??null);}
  else {const r=await tx.serviceInvoice.findUniqueOrThrow({where:{id},include:{lines:true}});customerId=r.customerId;branchId=r.branchId;reference=r.invoiceNumber;active=r.status==="POSTED";if(r.kind==="VISA"){revenue="4500";const qs=readVisaLineQuotations(r);for(const l of r.lines){if(l.visaApplicationId)return fail();add(qs.get(l.id),r.supplierId);}}else add(readForeignPricing(r.foreignPricing),r.supplierId);}
