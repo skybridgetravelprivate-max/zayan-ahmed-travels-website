@@ -1,7 +1,7 @@
 -- No historical rows are rewritten. Existing unissued-seat release is unchanged.
 CREATE FUNCTION validate_refunded_ticket_seat_return() RETURNS trigger
 LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
-DECLARE s "TicketSeatBooking"%ROWTYPE; t record; expected jsonb; proof_count integer; seat_id text;
+DECLARE s "TicketSeatBooking"%ROWTYPE; v_refund record; expected jsonb; proof_count integer; seat_id text;
 BEGIN
  IF TG_TABLE_NAME='TicketSeatBooking' THEN
    IF NEW.status<>'RELEASED' OR OLD.status='RELEASED' THEN RETURN NULL; END IF;
@@ -11,14 +11,17 @@ BEGIN
  IF TG_TABLE_NAME='TicketSeatBooking' AND NOT EXISTS(SELECT 1 FROM "TicketSale" WHERE "seatBookingId"=s.id) THEN RETURN NULL; END IF;
  IF s.status<>'RELEASED' OR NOT EXISTS(SELECT 1 FROM "TicketSale" WHERE "seatBookingId"=s.id) THEN RAISE EXCEPTION 'Reviewed seat return requires a released allocated reservation'; END IF;
  IF EXISTS(SELECT 1 FROM "TicketSale" t LEFT JOIN "InvoiceForeignRefund" r ON r."ticketSaleId"=t.id
-   WHERE t."seatBookingId"=s.id AND (t.status<>'REFUNDED' OR r.id IS NULL OR t."groupId" IS DISTINCT FROM s."groupId" OR t."customerId" IS DISTINCT FROM s."customerId" OR t."branchId" IS DISTINCT FROM s."branchId")) THEN
+   LEFT JOIN "ReviewedInvoiceCancellation" c ON c.data->>'kind'='ticket' AND c.data->>'sourceId'=t.id
+   WHERE t."seatBookingId"=s.id AND (NOT ((t.status='REFUNDED' AND r.id IS NOT NULL AND c.id IS NULL) OR (t.status='CANCELLED' AND c.id IS NOT NULL AND r.id IS NULL)) OR t."groupId" IS DISTINCT FROM s."groupId" OR t."customerId" IS DISTINCT FROM s."customerId" OR t."branchId" IS DISTINCT FROM s."branchId")) THEN
    RAISE EXCEPTION 'Every allocated ticket requires verified refund evidence before seat return';
  END IF;
- SELECT jsonb_agg(jsonb_build_object('ticketId',t.id,'refundId',r.id) ORDER BY t.id) INTO expected
- FROM "TicketSale" t JOIN "InvoiceForeignRefund" r ON r."ticketSaleId"=t.id WHERE t."seatBookingId"=s.id;
+ SELECT jsonb_agg(CASE WHEN r.id IS NOT NULL THEN jsonb_build_object('ticketId',t.id,'refundId',r.id) ELSE jsonb_build_object('ticketId',t.id,'cancellationId',c.id) END ORDER BY t.id) INTO expected
+ FROM "TicketSale" t LEFT JOIN "InvoiceForeignRefund" r ON r."ticketSaleId"=t.id
+ LEFT JOIN "ReviewedInvoiceCancellation" c ON c.data->>'kind'='ticket' AND c.data->>'sourceId'=t.id WHERE t."seatBookingId"=s.id;
  IF jsonb_array_length(expected)>s.seats OR s.seats NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'Invalid returned seat quantity'; END IF;
- FOR t IN SELECT r.id FROM "InvoiceForeignRefund" r JOIN "TicketSale" t ON t.id=r."ticketSaleId" WHERE t."seatBookingId"=s.id LOOP
-   PERFORM validate_invoice_foreign_refund(t.id);
+ FOR v_refund IN SELECT r.id,'REFUND' kind FROM "InvoiceForeignRefund" r JOIN "TicketSale" t ON t.id=r."ticketSaleId" WHERE t."seatBookingId"=s.id
+   UNION ALL SELECT c.id,'CANCELLATION' FROM "ReviewedInvoiceCancellation" c JOIN "TicketSale" t ON c.data->>'kind'='ticket' AND c.data->>'sourceId'=t.id WHERE t."seatBookingId"=s.id LOOP
+   IF v_refund.kind='REFUND' THEN PERFORM validate_invoice_foreign_refund(v_refund.id); ELSE PERFORM validate_reviewed_cancellation(v_refund.id,true); END IF;
  END LOOP;
  SELECT count(*) INTO proof_count FROM "AuditLog" a JOIN "TicketGroup" g ON g.id=s."groupId"
  WHERE a.action='RETURN_REFUNDED_TICKET_SEATS' AND a.entity='TicketSeatBooking' AND a."entityId"=s.id

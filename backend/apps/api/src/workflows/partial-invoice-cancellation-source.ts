@@ -15,6 +15,7 @@ import { storedPackageFinancials } from "../umrah/stored-package-voucher";
 import { transportInvoiceDetails } from "./transport-invoices";
 import { validateTransportOriginals } from "./transport-cancellation-proof";
 import { supplierForeignSource } from "../finance/supplier-foreign-source";
+import { lockTicketRefundGroup, assertTicketRefundGroup } from "./group-ticket-refund";
 
 export const cancellationFamilies = { invoice: { table: "ServiceInvoice", field: "serviceInvoiceId" }, ticket: { table: "TicketSale", field: "ticketSaleId" }, hotel: { table: "HotelBooking", field: "hotelBookingId" }, package: { table: "UmrahBooking", field: "bookingId" }, transport: { table: "TransportInvoice", field: "transportBookingId" } } as const;
 export type CancellationFamily = keyof typeof cancellationFamilies;
@@ -25,6 +26,7 @@ export type CancellationPayout = { id: string; customerId: string; sourceId: str
 /** Validate saved source totals and immutable journal/receipt evidence before constructing any offsets. */
 export async function partialCancellationSource(tx: Prisma.TransactionClient, user: AuthUser, kind: CancellationFamily, id: string) {
   const family = cancellationFamilies[kind]; if (!family) throw new NotFoundException("Cancellation invoice family unavailable");
+  const lockedGroup = kind === "ticket" ? await lockTicketRefundGroup(tx, id) : null;
   await tx.$queryRaw(Prisma.sql`SELECT id FROM ${Prisma.raw(`"${family.table}"`)} WHERE id=${id} FOR UPDATE`);
   const units: Unit[] = [];
   let reference = "", branchId = "";
@@ -38,7 +40,8 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
     if (await tx.serviceInvoiceLine.findFirst({ where: { invoiceId: id, visaApplicationId: { not: null } }, select: { id: true } })) return fail();
   } else if (kind === "ticket") {
     const r = await tx.ticketSale.findUniqueOrThrow({ where: { id }, include: { refunds: true } });
-    if (!["BOOKED", "ISSUED"].includes(r.status) || r.seatBookingId || r.refunds.length) return fail();
+    if (!["BOOKED", "ISSUED"].includes(r.status) || r.refunds.length) return fail();
+    await assertTicketRefundGroup(tx, r, lockedGroup);
     add(r, "ticketSaleId", "ticket", r.ticketNumber ?? r.id, r.net, r.paidAmount, r.cost, "4200");
   } else if (kind === "hotel") {
     const r = await tx.hotelBooking.findUniqueOrThrow({ where: { id } });

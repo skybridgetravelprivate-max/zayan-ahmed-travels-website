@@ -122,12 +122,12 @@ export function TicketSeatBookings({ username, canCreate, canEdit, canReturnRefu
     <header><h1>Group seat bookings</h1><p className="text-muted">Hold available seats, confirm a reservation or release its seats. Holds remain until manually released. Ticket issuance, supplier confirmation and payment are separate.</p><Link className="underline" href="/admin/manage/ticket-groups">Manage group inventory</Link></header>
     {error && <p role="alert">{error}</p>}
     {returnBooking && canReturnRefunded && <form onSubmit={returnRefunded} className="space-y-3 rounded border border-line bg-white p-4">
-      <h2>Return refunded seats: {returnBooking.bookingNumber}</h2>
-      <p>This returns all {returnBooking.seats} seats to local inventory only after every issued ticket has a verified refund. It does not send a cancellation to the airline or move money.</p>
+      <h2>Return group seats: {returnBooking.bookingNumber}</h2>
+      <p>This returns all {returnBooking.seats} seats to local inventory only after every issued ticket has a verified refund or cancellation. It does not send a cancellation to the airline or move money.</p>
       <fieldset disabled={busy} className="space-y-3">
         <label className="grid gap-1">Inventory return reference<input name="inventoryReturnReference" maxLength={200} required className={control} /></label>
-        <label className="flex gap-2"><input name="reviewed" value="yes" type="checkbox" required />I checked every ticket refund and the supplier&apos;s returned inventory.</label>
-        <button className={control}>Return refunded seats</button>{" "}<button type="button" className={control} onClick={() => setReturnBooking(null)}>Close</button>
+        <label className="flex gap-2"><input name="reviewed" value="yes" type="checkbox" required />I checked every ticket refund or cancellation and the supplier&apos;s returned inventory.</label>
+        <button className={control}>Return group seats</button>{" "}<button type="button" className={control} onClick={() => setReturnBooking(null)}>Close</button>
       </fieldset>
     </form>}
     {saved && <div role="status" className="rounded border border-line p-4">Saved {saved.bookingNumber}: {saved.seats} seats · {saved.status}. <button className={control} disabled={busy} onClick={() => { setSaved(null); formRef.current?.reset(); setAvailability(null); }}>New reservation</button></div>}

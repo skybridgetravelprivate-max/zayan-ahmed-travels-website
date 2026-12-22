@@ -7,6 +7,7 @@ import { assertPeopleLinksInBranch, requirePermission } from "../auth/record-sco
 import { submissionId } from "../common/submission-id";
 import { readInvoiceForeignRefund } from "./foreign-invoice-refunds";
 import { ticketSeatPublicSelection } from "./ticket-seat-bookings";
+import { readFinancialAction } from "../finance/financial-action-proof";
 
 export function refundedSeatReturnInput(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(k => !["reviewed", "inventoryReturnReference"].includes(k))) throw new BadRequestException("Review the completed refunds and inventory return reference");
@@ -44,9 +45,18 @@ export async function returnRefundedTicketSeats(db: PrismaService, audit: AuditS
     if (creation?.action !== "HOLD_TICKET_SEATS" || created?.fingerprint !== seat.fingerprint) throw new ConflictException("Reservation creation proof needs review");
     await tx.$queryRaw`SELECT id FROM "TicketSale" WHERE "seatBookingId"=${id} ORDER BY id FOR UPDATE`;
     const tickets = await tx.ticketSale.findMany({ where: { seatBookingId: id }, orderBy: { id: "asc" }, take: 1001 });
-    if (!tickets.length || tickets.length > seat.seats || tickets.length > 1000 || tickets.some(t => t.status !== "REFUNDED" || t.customerId !== seat.customerId || t.branchId !== seat.branchId || t.groupId !== group.id)) throw new ConflictException("Every issued ticket needs a complete reviewed refund before seats can return");
+    if (!tickets.length || tickets.length > seat.seats || tickets.length > 1000 || tickets.some(t => !["REFUNDED", "CANCELLED"].includes(t.status) || t.customerId !== seat.customerId || t.branchId !== seat.branchId || t.groupId !== group.id)) throw new ConflictException("Every issued ticket needs a complete reviewed refund or cancellation before seats can return");
     const refunds = [];
     for (const ticket of tickets) {
+      if (ticket.status === "CANCELLED") {
+        const plans = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "ReviewedInvoiceCancellation" WHERE data->>'kind'='ticket' AND data->>'sourceId'=${ticket.id} LIMIT 2`;
+        if (plans.length !== 1) throw new ConflictException("Ticket cancellation proof is missing");
+        const { data } = await readFinancialAction(tx, plans[0].id);
+        if (data.action !== "CANCEL_PARTIAL_INVOICE" || data.branchId !== seat.branchId || data.evidence.kind !== "ticket" || data.evidence.sourceId !== ticket.id) throw new ConflictException("Ticket cancellation proof differs from this allocation");
+        await tx.$queryRaw`SELECT validate_reviewed_cancellation(${plans[0].id},true)::text`;
+        refunds.push({ ticketId: ticket.id, cancellationId: plans[0].id });
+        continue;
+      }
       const record = await tx.invoiceForeignRefund.findUnique({ where: { ticketSaleId: ticket.id }, select: { id: true } });
       if (!record) throw new ConflictException("Ticket refund proof is missing");
       const verified = await readInvoiceForeignRefund(tx, record.id);
