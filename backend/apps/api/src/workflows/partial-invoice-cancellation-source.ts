@@ -13,6 +13,7 @@ import { readForeignLinePricing, type ForeignLineSnapshot } from "../../../../pa
 import { assertHotelInvoiceQuotation } from "../reservation/hotel-invoice-quotation";
 import { storedPackageFinancials } from "../umrah/stored-package-voucher";
 import { pendingPackageVisaReversal, type PackageVisaReversalEvidence } from "../umrah/package-reversal-eligibility";
+import { pendingPackageOperationalReversal, type PackageOperationalEvidence } from "../umrah/package-operational-reversal";
 import { transportInvoiceDetails } from "./transport-invoices";
 import { validateTransportOriginals } from "./transport-cancellation-proof";
 import { supplierForeignSource } from "../finance/supplier-foreign-source";
@@ -32,6 +33,7 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
   const units: Unit[] = [];
   let reference = "", branchId = "";
   let packageVisas: PackageVisaReversalEvidence[] = [];
+  let packageOperations: PackageOperationalEvidence[] = [];
   const add = (row: { id: string; customerId: string | null; branchId: string | null }, field: Unit["field"], module: string, ref: string, net: Prisma.Decimal, paid: Prisma.Decimal, cost: Prisma.Decimal, revenue: string) => {
     if (!row.customerId || !row.branchId || net.lte(0) || paid.lt(0) || paid.gt(net) || cost.lt(0)) return fail();
     units.push({ id: row.id, field, module, reference: ref, customerId: row.customerId, branchId: row.branchId, net, paid, cost, revenue });
@@ -52,8 +54,9 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
     add(r, "hotelBookingId", "reservation", r.bookingNumber, r.net, r.paid, r.cost, "4300");
   } else if (kind === "package") {
     const r = await tx.umrahBooking.findUniqueOrThrow({ where: { id } }), stored = storedPackageFinancials(r.packageComponents);
-    if (r.status === "CANCELLED" || r.groupId || !stored || !stored.net.eq(r.net) || !stored.cost.eq(r.cost) || await tx.packageComponentLink.findFirst({ where: { bookingId: id }, select: { id: true } })) return fail();
+    if (r.status === "CANCELLED" || r.groupId || !stored || !stored.net.eq(r.net) || !stored.cost.eq(r.cost)) return fail();
     packageVisas = await pendingPackageVisaReversal(tx, id);
+    packageOperations = await pendingPackageOperationalReversal(tx, id);
     add(r, "bookingId", "umrah", r.bookingNumber, r.net, r.paid, r.cost, "4100");
   } else {
     const parent = await tx.transportInvoice.findUniqueOrThrow({ where: { id } });
@@ -149,5 +152,5 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
     await tx.$queryRaw(Prisma.sql`SELECT id FROM "Supplier" WHERE id IN (${Prisma.join(supplierIds)}) ORDER BY id FOR UPDATE`);
     if (await tx.supplier.count({ where: { id: { in: supplierIds }, status: "ACTIVE", deletedAt: null } }) !== supplierIds.length) return fail();
   }
-  return { kind, id, branchId, reference, units, originals, payout, packageVisas, net: net.toFixed(2), paid: paid.toFixed(2), waivedPKR: net.minus(paid).toFixed(2), latest: latest.toISOString() };
+  return { kind, id, branchId, reference, units, originals, payout, packageVisas, packageOperations, net: net.toFixed(2), paid: paid.toFixed(2), waivedPKR: net.minus(paid).toFixed(2), latest: latest.toISOString() };
 }
