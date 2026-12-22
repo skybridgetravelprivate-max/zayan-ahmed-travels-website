@@ -124,7 +124,7 @@ test("PG17 pending package visa closure is atomic, reviewed, immutable and proce
           assert.equal((await refunds.recover(actor, "package", f.booking.id, key)).id, results[0].id);
         } else {
           const rows = (await partials.candidates(query, actor)).rows; assert.equal(rows.length, 2);
-          for (const row of rows) await partials.post(actor, { ...query, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "30", roe: "125", method: "BANK", reviewed: true }, randomUUID());
+          for (const row of rows) await partials.post(actor, { customerId: f.customer.id, branchId: branch.id, lineId: row.lineId, reviewToken: row.reviewToken, date: "2003-01-02", nativeAmount: "30", roe: "125", method: "BANK", reviewed: true }, randomUUID());
           const result = await cancellations.post(actor, "package", f.booking.id, await cancellation(f.booking.id), randomUUID());
           assert.equal(result.amountPKR, "7500.00"); assert.equal(result.evidence.waivedPKR, "17500.00");
         }
