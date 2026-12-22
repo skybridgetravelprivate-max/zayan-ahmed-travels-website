@@ -7,10 +7,6 @@ export async function lockTicketRefundGroup(tx: Prisma.TransactionClient, id: st
   if (!ticket?.seatBookingId) return null;
   const seat = await tx.ticketSeatBooking.findUnique({ where: { id: ticket.seatBookingId }, select: { groupId: true } });
   if (!seat || seat.groupId !== ticket.groupId) throw new ConflictException("Ticket allocation needs reconciliation");
-  if (ticket.customerId) {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"customer:" + ticket.customerId},1))::text`;
-    await tx.$queryRaw`SELECT id FROM "Customer" WHERE id=${ticket.customerId} FOR SHARE`;
-  }
   await tx.$queryRaw`SELECT id FROM "TicketGroup" WHERE id=${seat.groupId} FOR UPDATE`;
   return { seatBookingId: ticket.seatBookingId, groupId: seat.groupId, customerId: ticket.customerId };
 }
