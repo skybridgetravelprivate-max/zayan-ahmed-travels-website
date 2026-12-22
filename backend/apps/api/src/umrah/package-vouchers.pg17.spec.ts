@@ -1,4 +1,6 @@
 import { ResourcesService } from "../resources/resources.service";
+import { foreignInvoiceRefundSource } from "../workflows/foreign-invoice-refund-source";
+import { partialCancellationSource } from "../workflows/partial-invoice-cancellation-source";
 import { readInvoiceContext } from "../finance/invoice-context";
 import "reflect-metadata";
 import test from "node:test";
@@ -83,12 +85,22 @@ test("PG17 package atomic retry, multi-supplier cost and scoped recovery", { ski
     assert.equal(await db.umrahBookingPassenger.count({ where: { bookingId: linked[0].id, passengerId: passenger.id } }), 1);
     assert.equal(await db.journalEntry.count({ where: { sourceId: linked[0].id } }), 2);
     assert.equal(await db.journalEntry.count({ where: { sourceId: records[0].id } }), 0);
+    const receipts = new ReceiptOperations(db as never, seq, audit, accounting);
+    const assertVisaReversalBlocked = async () => {
+      const before = { booking: await db.umrahBooking.findUniqueOrThrow({ where: { id: linked[0].id } }), visa: await db.umrahVisa.findUniqueOrThrow({ where: { id: records[0].id } }), journals: await db.journalEntry.count() };
+      const rejection = { status: 409, message: "Linked package visa history requires a reviewed operational reversal before financial cancellation" };
+      await assert.rejects(db.$transaction(tx => partialCancellationSource(tx, user, "package", linked[0].id)), rejection);
+      await assert.rejects(db.$transaction(tx => foreignInvoiceRefundSource(tx, receipts, user, "package", linked[0].id)), rejection);
+      assert.deepEqual({ booking: await db.umrahBooking.findUniqueOrThrow({ where: { id: linked[0].id } }), visa: await db.umrahVisa.findUniqueOrThrow({ where: { id: records[0].id } }), journals: await db.journalEntry.count() }, before);
+    };
+    await assertVisaReversalBlocked();
     const resource = new ResourcesService(db as never, seq, audit), admin = { ...user, isSuperAdmin: true };
     await assert.rejects(resource.update("umrah-visas", records[0].id, admin, { bookingId: row.id }), { status: 403 });
     await assert.rejects(resource.update("umrah-visas", records[0].id, admin, { passengerId: "other-passenger" }), { status: 403 });
     await assert.rejects(resource.remove("umrah-visas", records[0].id, admin), { status: 403 });
     await resource.update("umrah-visas", records[0].id, admin, { status: "PROCESSING" });
     assert.equal((await db.umrahVisa.findUniqueOrThrow({ where: { id: records[0].id } })).status, "PROCESSING");
+    await assertVisaReversalBlocked();
     assert.equal(await db.journalEntry.count({ where: { sourceId: linked[0].id } }), 2);
     const counts = { bookings: await db.umrahBooking.count(), visas: await db.umrahVisa.count(), members: await db.umrahBookingPassenger.count(), journals: await db.journalEntry.count() };
     await assert.rejects(postPackageVoucher(db as never, seq, fail as never, accounting, user, linkedBody, randomUUID()), /Synthetic package audit failure/);

@@ -12,6 +12,7 @@ import { readForeignSettlement } from "../finance/foreign-settlement-proof";
 import { readForeignLinePricing, type ForeignLineSnapshot } from "../../../../packages/config/foreign-pricing.cjs";
 import { assertHotelInvoiceQuotation } from "../reservation/hotel-invoice-quotation";
 import { storedPackageFinancials } from "../umrah/stored-package-voucher";
+import { assertPackageReversalHasNoVisaHistory } from "../umrah/package-reversal-eligibility";
 import { transportInvoiceDetails } from "./transport-invoices";
 import { validateTransportOriginals } from "./transport-cancellation-proof";
 import { supplierForeignSource } from "../finance/supplier-foreign-source";
@@ -51,6 +52,7 @@ export async function partialCancellationSource(tx: Prisma.TransactionClient, us
   } else if (kind === "package") {
     const r = await tx.umrahBooking.findUniqueOrThrow({ where: { id } }), stored = storedPackageFinancials(r.packageComponents);
     if (r.status === "CANCELLED" || r.groupId || !stored || !stored.net.eq(r.net) || !stored.cost.eq(r.cost) || await tx.packageComponentLink.findFirst({ where: { bookingId: id }, select: { id: true } })) return fail();
+    await assertPackageReversalHasNoVisaHistory(tx, id);
     add(r, "bookingId", "umrah", r.bookingNumber, r.net, r.paid, r.cost, "4100");
   } else {
     const parent = await tx.transportInvoice.findUniqueOrThrow({ where: { id } });
