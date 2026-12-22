@@ -9,6 +9,9 @@ BEGIN
  ELSE seat_id:=NEW."entityId"; END IF;
  SELECT * INTO STRICT s FROM "TicketSeatBooking" WHERE id=seat_id;
  IF TG_TABLE_NAME='TicketSeatBooking' AND NOT EXISTS(SELECT 1 FROM "TicketSale" WHERE "seatBookingId"=s.id) THEN RETURN NULL; END IF;
+ IF TG_TABLE_NAME='TicketSeatBooking' THEN
+   IF OLD.status<>'BOOKED' THEN RAISE EXCEPTION 'Issued seat return requires an active confirmed allocation'; END IF;
+ END IF;
  IF s.status<>'RELEASED' OR NOT EXISTS(SELECT 1 FROM "TicketSale" WHERE "seatBookingId"=s.id) THEN RAISE EXCEPTION 'Reviewed seat return requires a released allocated reservation'; END IF;
  IF EXISTS(SELECT 1 FROM "TicketSale" t LEFT JOIN "InvoiceForeignRefund" r ON r."ticketSaleId"=t.id
    LEFT JOIN "ReviewedInvoiceCancellation" c ON c.data->>'kind'='ticket' AND c.data->>'sourceId'=t.id
@@ -45,6 +48,9 @@ DECLARE k text;
 BEGIN
  IF TG_TABLE_NAME='AuditLog' THEN
    IF OLD.action='RETURN_REFUNDED_TICKET_SEATS' THEN RAISE EXCEPTION 'Reviewed seat return evidence is immutable'; END IF;
+   IF TG_OP='UPDATE' THEN
+     IF NEW.action='RETURN_REFUNDED_TICKET_SEATS' THEN RAISE EXCEPTION 'Reviewed seat return evidence cannot replace another audit record'; END IF;
+   END IF;
  ELSE
    IF EXISTS(SELECT 1 FROM "AuditLog" WHERE action='RETURN_REFUNDED_TICKET_SEATS' AND entity='TicketSeatBooking' AND "entityId"=OLD.id) THEN
      IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Returned allocation history is immutable'; END IF;

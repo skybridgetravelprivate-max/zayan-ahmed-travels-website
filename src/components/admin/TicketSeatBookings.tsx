@@ -115,13 +115,13 @@ export function TicketSeatBookings({ username, canCreate, canEdit, canReturnRefu
       clearReceiptRetry(localStorage, retryScope);
       if (saved?.id === result.id) setSaved(result);
       setReturnBooking(null); setAvailability(null); await load(page);
-    } catch { setError("Seat return was not confirmed. Every issued ticket must have a complete verified refund. Reload history, or retry with the original return reference."); }
+    } catch { setError("Seat return was not confirmed. Every issued ticket must have a verified refund or cancellation. Reload history, or retry with the original return reference."); }
     finally { posting.current = false; setBusy(false); }
   }
   return <section className="space-y-4">
     <header><h1>Group seat bookings</h1><p className="text-muted">Hold available seats, confirm a reservation or release its seats. Holds remain until manually released. Ticket issuance, supplier confirmation and payment are separate.</p><Link className="underline" href="/admin/manage/ticket-groups">Manage group inventory</Link></header>
     {error && <p role="alert">{error}</p>}
-    {returnBooking && canReturnRefunded && <form onSubmit={returnRefunded} className="space-y-3 rounded border border-line bg-white p-4">
+    {returnBooking && canReturnRefunded && <form key={returnBooking.id} onSubmit={returnRefunded} className="space-y-3 rounded border border-line bg-white p-4">
       <h2>Return group seats: {returnBooking.bookingNumber}</h2>
       <p>This returns all {returnBooking.seats} seats to local inventory only after every issued ticket has a verified refund or cancellation. It does not send a cancellation to the airline or move money.</p>
       <fieldset disabled={busy} className="space-y-3">

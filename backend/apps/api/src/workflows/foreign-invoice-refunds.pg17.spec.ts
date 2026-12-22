@@ -106,7 +106,9 @@ test("PG17 quoted refunds cover ticket hotel package general and visa with alloc
   const pkrSeat=await holdTicketSeats(db as never,seq,audit,actor,{groupId:pkrGroup.id,customerId:customer.id,seats:2},randomUUID());
   await changeTicketSeatBooking(db as never,audit,actor,pkrSeat.id,"confirm",randomUUID());
   const pkrTickets=await postTicketVoucher(db as never,seq,acc,audit,actor,{date:common.date,branchId:branch.id,seatBookingId:pkrSeat.id,tickets:passengers.map(p=>({ticketNumber:randomUUID(),passengerId:p.id,customerId:customer.id,supplierId:supplier.id,cost:"50",net:"100"}))},randomUUID());
-  await new ReceiptOperations(db as never,seq,audit,acc).create({customerId:customer.id,branchId:branch.id,ticketSaleId:pkrTickets.tickets[1].id,amount:"25",method:"CASH"},actor,randomUUID());
+  const ordinaryReceipts=new ReceiptOperations(db as never,seq,audit,acc);
+  const pkrReceipt=await ordinaryReceipts.create({customerId:customer.id,branchId:branch.id,ticketSaleId:pkrTickets.tickets[1].id,amount:"25",method:"CASH"},actor,randomUUID());
+  await ordinaryReceipts.review(pkrReceipt.id,true,actor);
   const cancel=new PartialInvoiceCancellations(db as never,acc,audit);
   for(const [index,ticket] of pkrTickets.tickets.entries()){
     const review=await cancel.preview(actor,"ticket",ticket.id);
@@ -134,11 +136,28 @@ test("PG17 quoted refunds cover ticket hotel package general and visa with alloc
   await partialPayments.post(actor,{supplierId:supplier.id,branchId:branch.id,lineId:partialSupplierRows[0].lineId,reviewToken:partialSupplierRows[0].reviewToken,date:"2003-01-02",nativeAmount:"6",roe:"80",method:"BANK",fxAccountId:loss.id,reviewed:true},randomUUID());
   const partialReview=await cancel.preview(actor,"ticket",partialTicket.id);
   assert.equal(partialReview.waivedPKR,"6250.00");
-  const partialCancellation=await cancel.post(actor,"ticket",partialTicket.id,{reviewToken:partialReview.reviewToken,date:"2003-01-03",reason:"Synthetic foreign group partial cancellation",method:"BANK",reviewed:true,supplierCreditReviewed:true,lines:partialReview.payouts.map(p=>({id:p.id,roe:"140",fxAccountId:loss.id}))},randomUUID());
-  assert.equal(partialCancellation.amountPKR,"7000.00");
+  const remainder=(await partialReceipts.candidates(cquery,actor)).rows[0];
+  const cancellationBody={reviewToken:partialReview.reviewToken,date:"2003-01-03",reason:"Synthetic foreign group partial cancellation",method:"BANK",reviewed:true,supplierCreditReviewed:true,lines:partialReview.payouts.map(p=>({id:p.id,roe:"140",fxAccountId:loss.id}))};
+  const financialRace=await Promise.allSettled([
+    cancel.post(actor,"ticket",partialTicket.id,cancellationBody,randomUUID()),
+    partialReceipts.post(actor,{customerId:customer.id,branchId:branch.id,lineId:remainder.lineId,reviewToken:remainder.reviewToken,date:"2003-01-02",nativeAmount:"50",roe:"150",method:"BANK",fxAccountId:gain.id,reviewed:true},randomUUID()),
+  ]);
+  assert.equal(financialRace.filter(r=>r.status==="fulfilled").length,1);
+  if(financialRace[0].status==="fulfilled"){
+    assert.equal(financialRace[0].value.amountPKR,"7000.00");
+  }else{
+    const refreshed=await cancel.preview(actor,"ticket",partialTicket.id);
+    assert.equal(refreshed.waivedPKR,"0.00");
+    const completed=await cancel.post(actor,"ticket",partialTicket.id,{...cancellationBody,reviewToken:refreshed.reviewToken,lines:refreshed.payouts.map(p=>({id:p.id,roe:"140",fxAccountId:loss.id}))},randomUUID());
+    assert.equal(completed.amountPKR,"14000.00");
+  }
   assert.equal((await db.ticketGroup.findUniqueOrThrow({where:{id:partialGroup.id}})).reservedSeats,1);
   await returnRefundedTicketSeats(db as never,audit,actor,partialSeat.id,returnInput,randomUUID());
   assert.equal((await db.ticketGroup.findUniqueOrThrow({where:{id:partialGroup.id}})).reservedSeats,0);
+  const recoveredNominal=await reports.run("foreign-customer-ledger",{from:common.date,to:"2003-01-03",currency:"USD",partyId:customer.id});
+  assert.equal(recoveredNominal.rows.at(-1)?.balance,"0.00");
+  const recoverableNominal=await reports.run("foreign-supplier-ledger",{from:common.date,to:"2003-01-03",currency:"SAR",partyId:supplier.id});
+  assert.equal(new Prisma.Decimal(String(recoverableNominal.rows.at(-1)?.balance)).abs().toFixed(2),"46.00");
   // Full retained native customer fee is a valid zero-cash refund, not an outflow.
   const retained=await postServiceVoucher(db as never,seq,acc,audit,actor,{...common,foreignPricing:q,lines:[{description:"Synthetic retained fee",qty:1,cost:"750",unitPrice:"12500"}]},randomUUID(),"GENERAL");
   const open=(await settlements.candidates(cquery,actor)).rows;await settlements.post(actor,{...cquery,date:"2003-01-02",roe:"125",method:"CASH",reviewed:true,lines:open.map(r=>({lineId:r.lineId,reviewToken:r.reviewToken}))},randomUUID());
