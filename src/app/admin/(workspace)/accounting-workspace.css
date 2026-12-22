@@ -97,3 +97,83 @@
   .accounting-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .accounting-content { padding: 16px; }
 }
+
+/* Authenticated reference sidebar: 260px rail, 70px header, 14.5px Inter. */
+.accounting-workspace { grid-template-columns: 260px minmax(0,1fr); }
+.accounting-brand { flex: 0 0 260px; padding: 0; gap: 9px; font-size: 20px; }
+.accounting-brand-words { line-height: 1.05; font-style: italic; }
+.accounting-brand-words strong { display: block; }
+.accounting-header-modules { display: flex; align-items: center; gap: 9px; margin-left: 55px; color: var(--crm-muted); font-size: 13px; }
+.accounting-header-modules + .accounting-theme-toggle { margin-left: auto; }
+.accounting-user-name { margin-left: 0; padding-right: 24px; }
+.accounting-menu-toggle { position: fixed; top: 15px; left: 275px; z-index: 60; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; color: #59666b; border-radius: 4px; }
+.accounting-menu-toggle:hover { background: var(--crm-canvas); }
+.accounting-menu-backdrop { display: none; }
+.accounting-sidebar { position: sticky; top: 70px; width: 260px; min-height: calc(100vh - 70px); max-height: calc(100vh - 70px); overflow-y: auto; background: var(--crm-surface); color: #27303f; scrollbar-width: thin; scrollbar-color: #c9cccf transparent; }
+.accounting-profile { box-sizing: border-box; min-height: 206px; padding: 20px 16px 28px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0; background: linear-gradient(135deg,transparent 48%,rgb(255 255 255 / 4%) 48%,rgb(255 255 255 / 4%) 76%,transparent 76%),linear-gradient(35deg,transparent 33%,rgb(255 255 255 / 5%) 33%,rgb(255 255 255 / 5%) 58%,transparent 58%),#8db274; }
+.accounting-avatar { flex-shrink: 0; width: 60px; height: 60px; border: 5px solid white; outline: 3px solid #34c89a; border-radius: 50%; color: white; background: #2185e8; padding: 4px; }
+.accounting-avatar svg { width: 100%; height: 100%; }
+.accounting-profile .accounting-profile-name { margin: 17px 0 0; font-size: 16px; font-weight: 500; line-height: 19.2px; text-transform: capitalize; }
+.accounting-profile .accounting-profile-role { margin: 9px 0 0; font-size: 13px; font-weight: 400; color: rgb(255 255 255 / 85%); }
+.accounting-sidebar #staff-primary-navigation { padding: 0 0 30px; }
+.accounting-menu-section { margin: 0; padding: 0; border: 0; }
+.accounting-menu-section > ul,.accounting-sub-menu { margin: 0; padding: 0; list-style: none; }
+.accounting-menu-title { margin: 0; padding: 12px 20px; font-size: 11px; line-height: 16.5px; font-weight: 600; letter-spacing: .55px; text-transform: uppercase; }
+.accounting-sidebar nav .accounting-menu-title a { font: inherit; padding: 0; color: inherit; }
+.accounting-menu-title-umrah { color: #c45250; }
+.accounting-sidebar nav .accounting-menu-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; margin: 0; padding: 10px 19.2px; border: 0; border-radius: 3px; background: transparent; text-align: left; color: inherit; font-size: 14.5px; line-height: 21.75px; font-weight: 400; }
+.accounting-nav-icon { display: block; flex: 0 0 20px; width: 20px; height: 20px; }
+.accounting-menu-label { min-width: 0; flex: 1; }
+.accounting-menu-chevron { flex-shrink: 0; width: 12px; height: 12px; margin-left: auto; }
+.accounting-menu-summary[aria-expanded="true"] .accounting-menu-chevron { transform: rotate(90deg); }
+.accounting-sidebar nav .accounting-menu-link:hover,.accounting-sidebar nav .accounting-menu-link[aria-current="page"],.accounting-sidebar nav .accounting-menu-summary[aria-expanded="true"] { background: #d9dcda; color: #4e7138; }
+.accounting-sub-menu[hidden] { display: none; }
+.accounting-sidebar nav .accounting-sub-menu a { position: relative; display: block; padding: 6.4px 24px 6.4px 44.8px; font-size: 14px; line-height: 21px; font-weight: 400; color: inherit; }
+.accounting-sub-menu a::before { position: absolute; left: 35px; content: "•"; font-size: 10px; }
+.accounting-sidebar nav .accounting-sub-menu a:hover,.accounting-sidebar nav .accounting-sub-menu a[aria-current="page"] { background: #eff3eb; color: #4e7138; }
+.accounting-logout { position: relative; }
+.accounting-logout > .accounting-nav-icon { position: absolute; top: 11px; left: 19.2px; pointer-events: none; }
+.accounting-sidebar nav .accounting-logout button { padding-left: 51.2px; }
+.accounting-navigation-error { padding: 12px 20px; font-size: 13px; }
+.accounting-sidebar :focus-visible,.accounting-menu-toggle:focus-visible { outline: 2px solid var(--crm-focus); outline-offset: -2px; }
+.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) { grid-template-columns: 70px minmax(0,1fr); }
+.accounting-sidebar[data-collapsed="true"] { width: 70px; }
+.accounting-sidebar[data-collapsed="true"] :is(.accounting-profile,.accounting-menu-title,.accounting-menu-label,.accounting-menu-chevron,.accounting-sub-menu) { display: none; }
+.accounting-sidebar[data-collapsed="true"] .accounting-menu-link { justify-content: center; padding-left: 0; padding-right: 0; }
+.accounting-sidebar[data-collapsed="true"] .accounting-logout button { color: transparent; }
+.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-brand { flex-basis: 70px; }
+.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-brand-words { display: none; }
+.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-menu-toggle { left: 85px; }
+.accounting-module-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); gap: 12px; margin-top: 14px; }
+.accounting-module-card { border: 1px solid var(--crm-border); border-radius: 4px; padding: 16px; background: var(--crm-surface); }
+.accounting-module-card > h3,.accounting-module-card > a { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.accounting-module-card ul { margin-top: 10px; padding-left: 30px; list-style: disc; }
+.accounting-module-card li { margin-top: 6px; }
+#invoice-history,#new-user { scroll-margin-top: 95px; }
+.accounting-workspace[data-workspace-theme="dark"] .accounting-sidebar { color: var(--crm-primary); }
+.accounting-workspace[data-workspace-theme="dark"] .accounting-profile { background-color: #45663b; }
+.accounting-workspace[data-workspace-theme="dark"] .accounting-sidebar :is(.accounting-menu-link:hover,.accounting-menu-link[aria-current="page"],.accounting-menu-summary[aria-expanded="true"],.accounting-sub-menu a:hover,.accounting-sub-menu a[aria-current="page"]) { background: #354c45; color: #c1e4a0; }
+.accounting-workspace[data-workspace-theme="dark"] .accounting-menu-title-umrah { color: #fda4af; }
+@media (max-width:991px) {
+ .accounting-workspace,.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) { grid-template-columns: minmax(0,1fr); }
+ .accounting-sidebar,.accounting-sidebar[data-collapsed="true"] { position: fixed; z-index: 50; top: 70px; bottom: 0; left: 0; width: 260px; max-height: calc(100dvh - 70px); visibility: hidden; transform: translateX(-100%); }
+ .accounting-sidebar[data-mobile-open="true"] { visibility: visible; transform: translateX(0); }
+ .accounting-sidebar[data-collapsed="true"] :is(.accounting-profile,.accounting-menu-title,.accounting-menu-label,.accounting-menu-chevron) { display: revert; }
+ .accounting-sidebar[data-collapsed="true"] .accounting-profile { display: flex; }
+ .accounting-sidebar[data-collapsed="true"] .accounting-menu-link { justify-content: initial; padding: 10px 19.2px; }
+ .accounting-sidebar[data-collapsed="true"] .accounting-sub-menu:not([hidden]) { display: block; }
+ .accounting-menu-backdrop { display: block; position: fixed; z-index: 45; inset: 70px 0 0; background: rgb(15 23 42 / 35%); }
+ .accounting-brand,.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-brand { flex-basis: 180px; font-size: 18px; }
+ .accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-brand-words { display: block; }
+ .accounting-menu-toggle,.accounting-workspace:has(.accounting-sidebar[data-collapsed="true"]) .accounting-menu-toggle { left: 183px; }
+ .accounting-header-modules { margin-left: 34px; }
+ .accounting-header-modules span,.accounting-user-name { display: none; }
+ .accounting-topbar { gap: 12px; padding-right: 12px; }
+ .accounting-theme-toggle { padding: 7px; font-size: 12px; }
+ .accounting-profile { min-height: 206px; }
+ .accounting-content { padding: 16px; }
+}
+@media print { .accounting-menu-toggle,.accounting-sidebar,.accounting-menu-backdrop,.accounting-topbar { display: none; } .accounting-workspace { display: block; padding-top: 0; } }
+
+.accounting-mobile-toggle { display: none; }
+@media (max-width:991px) { .accounting-desktop-toggle { display:none; } .accounting-mobile-toggle { display:inline-flex; } .accounting-sidebar[data-collapsed="true"] .accounting-logout button { color:inherit; padding-left:51.2px; } }

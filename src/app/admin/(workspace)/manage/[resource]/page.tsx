@@ -50,14 +50,16 @@ export default async function ResourcePage({
     typeof selected === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(selected)
       ? selected
       : undefined;
+  const initialCreate = !initialId && ["consultants", "bank-accounts"].includes(resource) && query.action === "create";
   const issueTicket = resource === "tickets" && !initialId && query.action === "issue";
   return (
     <ManagementWorkspace
-      key={`${resource}-${initialId || ""}-${initialLeadId || ""}-${issueTicket}`}
+      key={`${resource}-${initialId || ""}-${initialLeadId || ""}-${issueTicket}-${initialCreate}`}
       resource={resource}
       staffUsername={identity.user.username}
       initialId={initialId}
       issueTicket={issueTicket}
+      initialCreate={initialCreate}
       initialLeadId={initialLeadId}
       canAssign={
         identity.user.isSuperAdmin ||

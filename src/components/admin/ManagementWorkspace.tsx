@@ -2,12 +2,15 @@
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import { canonicalMoney } from "@/lib/staff-management";
 import { accountingModules } from "@/lib/accounting-workspace";
+import { assanNavigation, additionalNavigation, workspaceNavigationModules } from "@/lib/assan-navigation";
+import { AccountingNavIcon } from "./AccountingNavIcon";
+import { StaffLogoutButton } from "./StaffSessionForm";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RecordSummary, RecordResults } from "./RecordSummary";
 import { CrmRelatedWork } from "./CrmRelatedWork";
-import { moduleCapabilities, moduleHref } from "@/lib/staff-navigation";
+
 import {
   bookingDocumentUrl,
   bookingFieldSection,
@@ -108,66 +111,20 @@ export function ManagementHub({
 }) {
   const { modules, error } = useCatalog();
   const [query, setQuery] = useState("");
-  const filtered = modules && accountingModules(modules).filter((m) =>
-    `${m.title} ${m.group}`.toLowerCase().includes(query.toLowerCase()),
-  );
-  return (
-    <section>
-      <h1 className="text-3xl font-bold text-zayan-blue">Accounts workspace</h1>
-      <p className="mt-2 text-muted">
-        Open a module to search records and use the actions permitted for your
-        staff account.
-      </p>
-      <label className="mt-5 block max-w-lg font-medium">
-        Find a module
-        <input
-          type="search"
-          className={control}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      {error && (
-        <p role="alert" className="mt-5">
-          {error}{" "}
-          <Link className="underline" href="/admin/login">
-            Staff sign in
-          </Link>
-        </p>
-      )}
-      {!modules && !error && (
-        <p role="status" className="mt-5">
-          Loading your modules…
-        </p>
-      )}
-      {Array.from(new Set(filtered?.map((m) => m.group))).map((group) => (
-        <section key={group} className="mt-7">
-          <h2 className="text-xl font-semibold text-zayan-blue">{group}</h2>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {filtered
-              ?.filter((m) => m.group === group)
-              .map((m) => (
-                <Link
-                  className="rounded-xl border border-line bg-surface p-4 hover:border-zayan-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-zayan-blue"
-                  href={moduleHref(m.key)}
-                  key={m.key}
-                >
-                  <span className="block font-semibold">{m.title}</span>
-                  <span className="mt-1 block text-sm text-muted">
-                    {moduleCapabilities(m, permissions, isSuperAdmin)}
-                  </span>
-                </Link>
-              ))}
-          </div>
-        </section>
-      ))}
-      {modules && !filtered?.length && (
-        <p role="status" className="mt-5">
-          No authorized modules match.
-        </p>
-      )}
-    </section>
-  );
+  const links = modules ? workspaceNavigationModules(modules,{permissions,isSuperAdmin}) : [];
+  const term = query.trim().toLowerCase();
+  const sections = assanNavigation(links).map(section => ({ ...section, items: section.items.filter(item => !term || [section.label,item.label,...(item.children?.map(child => child.label) || [])].join(" ").toLowerCase().includes(term)) })).filter(section => section.items.length);
+  const tools = term ? additionalNavigation(links).filter(item => item.label.toLowerCase().includes(term)) : [];
+  return <section>
+    <h1 className="text-3xl font-bold text-zayan-blue">Accounts workspace</h1>
+    <p className="mt-2 text-muted">Open your authorized accounts, vouchers, reports and settings.</p>
+    <label className="mt-5 block max-w-lg font-medium">Find a module<input type="search" className={control} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search all modules and financial tools"/></label>
+    {error && <p role="alert" className="mt-5">{error} <a href="/admin/login" className="underline">Staff sign in</a></p>}
+    {!modules && !error && <p role="status" className="mt-5">Loading your modules…</p>}
+    {modules && sections.map(section => <section key={section.label} className="mt-7" aria-label={section.label}><h2 className="text-xl font-semibold text-zayan-blue">{section.label}</h2><div className="accounting-module-grid">{section.items.map(item => <article key={item.id} className="accounting-module-card">{item.children ? <><h3><AccountingNavIcon name={item.icon}/>{item.label}</h3><ul>{item.children.map(child => <li key={child.id}><a className="underline" href={child.href}>{child.label}</a></li>)}</ul></> : item.id === "logout" ? <StaffLogoutButton label="Logout"/> : <a href={item.href}><AccountingNavIcon name={item.icon}/>{item.label}</a>}</article>)}</div></section>)}
+    {modules && tools.length > 0 && <section className="mt-7" aria-label="Additional search results"><h2 className="text-xl font-semibold">Additional search results</h2><div className="accounting-module-grid">{tools.map(item => <a key={item.id} className="accounting-module-card underline" href={item.href}>{item.label}</a>)}</div></section>}
+    {modules && !sections.length && !tools.length && <p role="status" className="mt-5">No authorized modules match.</p>}
+  </section>;
 }
 
 export function ReferenceInput({
@@ -660,6 +617,7 @@ export function ManagementWorkspace({
   initialId,
   initialLeadId,
   issueTicket,
+  initialCreate = false,
 }: {
   resource: string;
   staffUsername: string;
@@ -669,6 +627,7 @@ export function ManagementWorkspace({
   initialId?: string;
   initialLeadId?: string;
   issueTicket?: boolean;
+  initialCreate?: boolean;
 }) {
   const { modules, error: catalogError } = useCatalog();
   const contract = modules?.find((m) => m.key === resource);
@@ -715,10 +674,10 @@ export function ManagementWorkspace({
       ? initialLeadId
       : undefined;
   const [row, setRow] = useState<ManagementRow | null>(() =>
-    linkedLead ? { id: "", version: null, leadId: linkedLead } : null,
+    linkedLead ? { id: "", version: null, leadId: linkedLead } : initialCreate ? { id: "", version: null } : null,
   );
-  const [editing, setEditing] = useState(Boolean(linkedLead));
-  const [creating, setCreating] = useState(Boolean(linkedLead));
+  const [editing, setEditing] = useState(Boolean(linkedLead || initialCreate));
+  const [creating, setCreating] = useState(Boolean(linkedLead || initialCreate));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -747,7 +706,7 @@ export function ManagementWorkspace({
   } | null>(null);
   const workflowPending = useRef(false);
   const [accessOpen, setAccessOpen] = useState(false);
-  const [staffCreate, setStaffCreate] = useState(false);
+  const [staffCreate, setStaffCreate] = useState(resource === "users" && isSuperAdmin && searchParams.get("action") === "new-user");
   useEffect(() => {
     if (!contract) return;
     let active = true;
@@ -1108,7 +1067,7 @@ export function ManagementWorkspace({
       </section>
     );
   if (!contract) return <p role="status">Loading workspace…</p>;
-  if (linkedLead && !contract.canCreate)
+  if ((linkedLead || initialCreate) && !contract.canCreate)
     return (
       <p role="alert">
         You do not have permission to create linked work in this module.
@@ -1243,7 +1202,7 @@ export function ManagementWorkspace({
         </button>
       )}
       {resource === "users" && isSuperAdmin && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div id="new-user" className="mt-4 flex flex-wrap gap-2">
           <button
             className={button}
             disabled={busy}
