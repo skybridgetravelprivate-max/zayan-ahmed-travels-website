@@ -66,6 +66,7 @@ jobs:
 
       - name: Verify public presentation and durable receipt UI helpers
         run: |
+          node --test src/lib/bsp-statement.test.mjs
           npm run test:website-presentation
           node --import ./backend/node_modules/tsx/dist/loader.mjs --test scripts/security-headers.spec.ts
           npm run test:receipt-retry
@@ -180,7 +181,7 @@ jobs:
         run: |
           createdb --host=127.0.0.1 --port=55463 --username=zat_synthetic zat_synthetic_party_reports_20261221
           npm run db:migrate:deploy --prefix backend
-          timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test --test-concurrency=1 backend/apps/api/src/reports/party-reports.pg17.spec.ts backend/apps/api/src/reports/customer-invoices.pg17.spec.ts
+          timeout 180s node backend/node_modules/tsx/dist/cli.mjs --tsconfig backend/apps/api/tsconfig.json --test --test-concurrency=1 backend/apps/api/src/reports/party-reports.pg17.spec.ts backend/apps/api/src/reports/customer-invoices.pg17.spec.ts backend/apps/api/src/reports/bsp-comparison.pg17.spec.ts
 
       - name: Verify remaining agency, recovery and quotation workflows
         env:
