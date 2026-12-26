@@ -312,6 +312,32 @@ test(
           await assert.rejects(service.list(web, "cms-pages", {}));
         },
       );
+      await t.test("sidebar issued and refunded ticket lists filter before pagination and retain branch/customer scope", async () => {
+        const prefix = "SIDEBAR-" + randomUUID();
+        const foreignCustomer = await db.customer.create({data:{customerNumber:randomUUID(),fullName:"Synthetic hidden ticket customer",branchId:b.id}});
+        await db.ticketSale.createMany({data:[
+          ...Array.from({length:22},(_,i)=>({ticketNumber:prefix+"-I-"+i,customerId:customer.id,branchId:a.id,status:"ISSUED" as const})),
+          ...Array.from({length:2},(_,i)=>({ticketNumber:prefix+"-R-"+i,customerId:customer.id,branchId:a.id,status:"REFUNDED" as const})),
+          {ticketNumber:prefix+"-booked",customerId:customer.id,branchId:a.id,status:"BOOKED"},
+          {ticketNumber:prefix+"-foreign-branch",customerId:foreignCustomer.id,branchId:b.id,status:"ISSUED"},
+          {ticketNumber:prefix+"-foreign-customer",customerId:foreignCustomer.id,branchId:a.id,status:"REFUNDED"},
+        ]});
+        const ticketStaff = {...actor,permissions:["ticket.view"]};
+        const before = {journals:await db.journalEntry.count(),receipts:await db.receipt.count(),tickets:await db.ticketSale.count()};
+        const issued = await service.issuedTicketInvoices(ticketStaff,{status:"ISSUED",reference:prefix});
+        assert.equal(issued.total,22);assert.equal(issued.data.length,20);
+        assert.ok(issued.data.every(row=>row.status==="ISSUED" && row.customer?.fullName===customer.fullName));
+        const second = await service.issuedTicketInvoices(ticketStaff,{status:"ISSUED",reference:prefix,page:"2"});
+        assert.equal(second.total,22);assert.equal(second.data.length,2);
+        assert.equal(new Set([...issued.data,...second.data].map(row=>row.id)).size,22);
+        const refunded = await service.issuedTicketInvoices(ticketStaff,{status:"REFUNDED",reference:prefix});
+        assert.equal(refunded.total,2);assert.ok(refunded.data.every(row=>row.status==="REFUNDED" && row.customer?.fullName===customer.fullName));
+        assert.equal((await service.issuedTicketInvoices(admin,{status:"ISSUED",reference:prefix})).total,23);
+        await assert.rejects(service.issuedTicketInvoices(actor,{status:"ISSUED",reference:prefix}),{status:403});
+        await assert.rejects(service.issuedTicketInvoices(ticketStaff,{status:"BOOKED"}),{status:400});
+        await assert.rejects(service.issuedTicketInvoices(ticketStaff,{status:["ISSUED"]}),{status:400});
+        assert.deepEqual({journals:await db.journalEntry.count(),receipts:await db.receipt.count(),tickets:await db.ticketSale.count()},before);
+      });
     } finally {
       await db.$disconnect();
     }
