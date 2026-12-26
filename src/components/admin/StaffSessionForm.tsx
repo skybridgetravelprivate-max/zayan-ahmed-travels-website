@@ -42,7 +42,7 @@ export function StaffLoginForm({ portal = "staff", label = "Staff" }: { portal?:
   </form>;
 }
 
-export function StaffLogoutButton({ destination = "/admin/login" }: { destination?: "/admin/login" | "/agent/login" }) {
+export function StaffLogoutButton({ destination = "/admin/login", label = "Sign out", className = "rounded-xl border border-line px-4 py-2 text-sm font-semibold disabled:opacity-60" }: { destination?: "/admin/login" | "/agent/login"; label?: string; className?: string }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   async function logout() {
@@ -53,5 +53,5 @@ export function StaffLogoutButton({ destination = "/admin/login" }: { destinatio
       window.location.assign(destination);
     } catch { setFailed(true); setPending(false); }
   }
-  return <div><button onClick={logout} disabled={pending} className="rounded-xl border border-line px-4 py-2 text-sm font-semibold disabled:opacity-60">{pending ? "Signing out…" : "Sign out"}</button>{failed && <p role="alert">Sign out failed. Please try again.</p>}</div>;
+  return <div><button type="button" onClick={logout} disabled={pending} className={className}>{pending ? "Signing out…" : label}</button>{failed && <p role="alert">Sign out failed. Please try again.</p>}</div>;
 }
