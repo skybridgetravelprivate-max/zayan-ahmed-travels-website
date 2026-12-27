@@ -25,7 +25,7 @@ async function ready() {
     await region.getByLabel("Received amount (PKR)", { exact: true }).fill("0.11");
     assert.equal(await region.getByRole("button", { name: "Record invoice receipt", exact: true }).isEnabled(), false);
     await region.getByLabel("Received amount (PKR)", { exact: true }).fill("0.02");
-    await region.getByLabel("Method", { exact: true }).selectOption("CASH");
+    await region.getByLabel("Receipt method", { exact: true }).selectOption("CASH");
     await region.getByRole("checkbox").check();
     await region.getByText("Remaining after this receipt (PKR): 0.08", { exact: true }).waitFor();
     await region.getByRole("button", { name: "Record invoice receipt", exact: true }).click();
