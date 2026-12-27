@@ -7,6 +7,7 @@ import { hotelRoomGuestPayload } from "@/lib/hotel-guests";
 import { ReferenceInput } from "./ManagementWorkspace";
 import { InvoiceContextFields } from "./InvoiceContextFields";
 import { SavedInvoiceReferences } from "./SavedInvoiceReferences";
+import { InvoiceReceivings } from "./InvoiceReceivings";
 import { invoiceContextPayload } from "@/lib/invoice-context";
 import { canonicalMoney } from "@/lib/staff-management";
 import { moneyCents, formatMoneyCents } from "@/lib/accounting-money";
@@ -101,6 +102,7 @@ function HotelForm({ username, fresh }: { username: string; fresh: () => void })
     {!saved && <button type="button" className={button} disabled={busy || blocked} onClick={() => void recover()}>Check saved submission</button>}
     {saved && <div className="space-y-3 rounded border border-line bg-white p-4"><p role="status">Hotel invoice {saved.bookingNumber} confirmed.</p><Link className="mr-4 underline" href={`/admin/manage/hotel-bookings?record=${encodeURIComponent(saved.id)}`}>Review saved hotel invoice</Link><button type="button" className={button} onClick={fresh}>Start another invoice</button></div>}
     {saved && saved.quotations.map(row => <details key={row.index}><summary>Original hotel {row.index + 1}: {row.nights} nights, {row.rooms} rooms</summary>{(["buying", "selling"] as const).map(side => <p key={side}>{side}: {row.pricing.nightly[side].currency} {row.pricing.nightly[side].amount} per room/night; total {row.pricing.quotation[side].amount} × ROE {row.pricing.quotation[side].roe} = PKR {row.pricing.quotation[side].baseAmount}</p>)}</details>)}
+    {saved && <InvoiceReceivings key={saved.id} source="hotelBookingId" sourceId={saved.id} reference={saved.bookingNumber} username={username} />}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={"HOTEL"} sourceId={saved.id} />}<fieldset disabled={busy || !!saved || blocked} className="space-y-4"><legend className="sr-only">Hotel invoice details</legend>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"><label>Entry date (UTC)<input name="date" type="date" className={control} required /></label><ReferenceInput field={reference("customerId", "Customer", "customers", true)} value="" disabled={busy || !!saved} /><ReferenceInput field={reference("branchId", "Branch (default if blank)", "branches")} value="" disabled={busy || !!saved} /></div>
       {rows.map((row, i) => <fieldset key={row.id} className="grid gap-3 rounded border border-line bg-white p-4 sm:grid-cols-2 xl:grid-cols-3"><legend>Hotel {i + 1}</legend>

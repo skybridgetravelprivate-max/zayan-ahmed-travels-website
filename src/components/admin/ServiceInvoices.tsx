@@ -3,7 +3,7 @@
 import { QuotationCurrencyFields } from "./QuotationCurrencyFields";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
+import { InvoiceReceivings } from "./InvoiceReceivings";
 import { useSearchParams } from "next/navigation";
 import { foreignPricing, readForeignPricing, type ForeignPriceSide, type ForeignPricingInput, type ForeignPricingSnapshot } from "../../../backend/packages/config/foreign-pricing.cjs";
 import { ReferenceInput } from "./ManagementWorkspace";
@@ -148,6 +148,7 @@ function ServiceInvoiceForm({ username, onNew, kind }: { username: string; onNew
     {error && <p role="alert">{error}</p>}
     <button type="button" className={button} disabled={busy || !!saved} onClick={() => void confirmSaved()}>Check saved submission</button>
     {saved && <div><p role="status">Invoice confirmed: {saved}.</p><button type="button" className={button} onClick={onNew}>Start another invoice</button></div>}
+    {saved && savedId && <InvoiceReceivings key={savedId} source="serviceInvoiceId" sourceId={savedId} reference={saved} username={username} onSaved={() => void load(history?.page || 1)} />}
     {quotesInvoice && <details open><summary>Saved quotations for {quotesInvoice}</summary>{!savedQuotes.length && <p>No passenger quotation currency was recorded.</p>}{savedQuotes.map(({ index, name, quote }) => <p key={index}>{name}: buying {quote.buying.currency} {quote.buying.amount} × {quote.buying.roe} = PKR {quote.buying.baseAmount}; selling {quote.selling.currency} {quote.selling.amount} × {quote.selling.roe} = PKR {quote.selling.baseAmount}.</p>)}</details>}
     <form onSubmit={submit}><InvoiceContextFields disabled={busy || !!saved} />{saved && <SavedInvoiceReferences kind={kind} sourceId={savedId} />}<fieldset className="space-y-4" disabled={busy || !!saved}><legend className="sr-only">Invoice details</legend>
       <div className="grid gap-3 sm:grid-cols-3"><label>Date (UTC)<input className={control} name="date" type="date" required /></label><ReferenceInput field={{ name: "branchId", label: "Branch (default if blank)", type: "String", reference: "branches", required: false, nullable: true }} value="" disabled={busy || !!saved} /><ReferenceInput field={{ name: "customerId", label: "Billing customer", type: "String", reference: "customers", required: true, nullable: false }} value="" disabled={busy || !!saved} /><ReferenceInput field={{ name: "supplierId", label: "Supplier account", type: "String", reference: "suppliers", required: buy > BigInt(0), nullable: true }} value="" disabled={busy || !!saved} /></div>
@@ -160,40 +161,6 @@ function ServiceInvoiceForm({ username, onNew, kind }: { username: string; onNew
       <label className="flex gap-2"><input type="checkbox" name="review" value="yes" required />I reviewed the customer, supplier, quantities and final amounts and authorize posting this invoice.</label><button className={button} disabled={!valid}>Post invoice</button>
     </fieldset></form>
     <section id="invoice-history" className="space-y-3"><h2>Invoice history</h2>{historyError && <p role="alert">{historyError}</p>}<button className={button} type="button" onClick={() => void load(history?.page || 1)}>Reload invoices</button>{history && <><p>{history.total} invoices · Page {history.page}</p><div className="relative overflow-x-auto rounded border border-line bg-white"><table className="w-full text-left text-sm"><caption className="sr-only">Service invoice history</caption><thead><tr>{["Invoice", "Date", "Customer", "Supplier", "Status", "Buying", "Customer total", "Paid", "Action"].map(title => <th key={title} className="p-3">{title}</th>)}</tr></thead><tbody>{history.rows.map(row => <tr key={row.id}>{[row.invoiceNumber, row.date.slice(0,10), row.customer?.fullName || "—", row.supplier?.name || "Not recorded", row.status, canonicalMoney(row.cost), canonicalMoney(row.net), canonicalMoney(row.paid)].map((text, i) => <td key={i} className="border-t border-line p-3">{text}</td>)}<td className="border-t border-line p-3">{row.foreignPricing && <details><summary>Saved currencies / ROE</summary><p>Buying {row.foreignPricing.buying.currency} {row.foreignPricing.buying.amount} × {row.foreignPricing.buying.roe} = PKR {row.foreignPricing.buying.baseAmount}</p><p>Selling {row.foreignPricing.selling.currency} {row.foreignPricing.selling.amount} × {row.foreignPricing.selling.roe} = PKR {row.foreignPricing.selling.baseAmount}</p></details>}{visa && <button type="button" className={button} disabled={busy} onClick={() => void reviewQuotations(row.id)}>Review saved quotations</button>}<a className="mr-3 underline" href={`/api/v1/pdf/service-invoice/${encodeURIComponent(row.id)}?mode=INCLUDED`} target="_blank" rel="noreferrer">Invoice PDF</a><button type="button" className={button} disabled={row.status !== "POSTED" || !row.customer || cents(row.net) <= cents(row.paid)} onClick={() => setReceiptInvoice(row)}>Record receipt for {row.invoiceNumber}</button></td></tr>)}</tbody></table></div><nav aria-label="Invoice pagination" className="flex gap-3"><button className={button} disabled={history.page <= 1} onClick={() => void load(history.page - 1)}>Previous</button><button className={button} disabled={history.page * 50 >= history.total} onClick={() => void load(history.page + 1)}>Next</button></nav></>}</section>
-    {receiptInvoice && <ServiceInvoiceReceipt key={receiptInvoice.id} invoice={receiptInvoice} username={username} onSaved={() => void load(history?.page || 1)} onClose={() => setReceiptInvoice(null)} />}
+    {receiptInvoice && <InvoiceReceivings key={receiptInvoice.id} source="serviceInvoiceId" sourceId={receiptInvoice.id} reference={receiptInvoice.invoiceNumber} username={username} onSaved={() => void load(history?.page || 1)} onClose={() => setReceiptInvoice(null)} />}
   </section>;
-}
-
-function ServiceInvoiceReceipt({ invoice, username, onSaved, onClose }: { invoice: Summary; username: string; onSaved: () => void; onClose: () => void }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState("");
-  const posting = useRef(false);
-  async function recover() {
-    setBusy(true); setError("");
-    try {
-      const key = savedReceiptRetryKey(localStorage, username);
-      if (!key) throw new Error("No pending receipt is saved in this browser.");
-      const response = await fetch(`/api/v1/finance/receipts/submission/${encodeURIComponent(key)}`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20000) });
-      if (!response.ok) throw new Error("Receipt is not confirmed. Preserve and retry its original details.");
-      const value = await response.json();
-      if (typeof value.receiptNo !== "string") throw new Error("Receipt confirmation is unavailable.");
-      setSaved(value.receiptNo); clearReceiptRetry(localStorage, username); onSaved();
-    } catch (e) { setError(e instanceof Error ? e.message : "Receipt recovery is unavailable."); } finally { setBusy(false); }
-  }
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (posting.current || busy || saved) return;
-    const form = new FormData(event.currentTarget);
-    if (form.get("review") !== "yes") return;
-    posting.current = true; setBusy(true); setError("");
-    try {
-      const payload = { serviceInvoiceId: invoice.id, amount: canonicalMoney(String(form.get("amount"))), method: String(form.get("method")), notes: String(form.get("notes") || "") };
-      const key = await receiptRetryKey(localStorage, username, payload);
-      const response = await fetch("/api/v1/finance/receipts", { method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000) });
-      if (!response.ok) throw new Error("Receipt was not confirmed. Check saved submission and receipt review history before retrying its original details.");
-      const value = await response.json();
-      if (typeof value.receiptNo !== "string") throw new Error("Receipt confirmation is unavailable. Check saved submission.");
-      setSaved(value.receiptNo); clearReceiptRetry(localStorage, username); onSaved();
-    } catch (e) { setError(e instanceof Error ? e.message : "Receipt was not confirmed."); } finally { posting.current = false; setBusy(false); }
-  }
-  return <section aria-label="Invoice receipt" className="space-y-3 rounded border border-line bg-white p-4"><h2>Receipt for {invoice.invoiceNumber}</h2><p>Last loaded outstanding amount: {formatted(cents(invoice.net) - cents(invoice.paid))} PKR. Saved receipts must be reviewed before another payment for the same customer.</p>{error && <p role="alert">{error}</p>}{saved && <div><p role="status">Saved receipt found: {saved}. Review its details and invoice allocation in receipt history.</p><Link className="underline" href={`/admin/manage/receipts?q=${encodeURIComponent(saved)}`}>Review saved receipt</Link></div>}<button type="button" className={button} disabled={busy || !!saved} onClick={() => void recover()}>Check saved receipt submission</button><form onSubmit={submit}><fieldset className="grid gap-3 sm:grid-cols-2" disabled={busy || !!saved}><legend className="sr-only">Receipt details</legend><label>Amount<input className={control} name="amount" inputMode="decimal" required /></label><label>Method<select className={control} name="method" required><option value="">Select method</option><option value="CASH">Cash</option><option value="BANK">Bank</option></select></label><label>Notes<input className={control} name="notes" maxLength={4000} /></label><label className="flex gap-2"><input type="checkbox" name="review" value="yes" required />I reviewed the invoice, received amount and method and authorize this receipt.</label><button className={button}>Record invoice receipt</button></fieldset></form><button type="button" className={button} disabled={busy} onClick={onClose}>Close receipt form</button></section>;
 }

@@ -336,7 +336,14 @@ export class FinanceController {
   async receiptSubmission(@Param("key") key: string, @Req() req: Request & { user: AuthUser }) {
     const receipt = await this.prisma.receipt.findUnique({ where: { id: this.receiptId(req.user.id, key) } });
     if (!receipt) throw new NotFoundException("Receipt is not confirmed. Retry the original submission.");
-    return { id: receipt.id, receiptNo: receipt.receiptNo, amount: receipt.amount, method: receipt.method };
+    return { id: receipt.id, receiptNo: receipt.receiptNo, amount: receipt.amount, method: receipt.method, bookingId: receipt.bookingId, ticketSaleId: receipt.ticketSaleId, hotelBookingId: receipt.hotelBookingId, transportBookingId: receipt.transportBookingId, starBookingId: receipt.starBookingId, serviceInvoiceId: receipt.serviceInvoiceId };
+  }
+
+  @Get("receipt-sources/:source/:id")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.post")
+  receiptSource(@Param("source") source: string, @Param("id") id: string, @Req() req: Request & { user: AuthUser }) {
+    return this.receiptOperations.sourceSummary(req.user, source, id);
   }
 
   @Post("receipts/:id/review")

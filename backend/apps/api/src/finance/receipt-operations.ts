@@ -255,6 +255,19 @@ export class ReceiptOperations {
     return this.prisma.$transaction(tx => this.createInTransaction(tx, body, user, key), { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
+  /** Read current source totals in one transaction; creation rechecks them under its own lock. */
+  async sourceSummary(user: AuthUser, field: string, id: string) {
+    financeAuthority(user);
+    if (!RECEIPT_SOURCES.includes(field as ReceiptSource) || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new BadRequestException("Invalid receipt source");
+    return this.prisma.$transaction(async tx => {
+      const row = await this.source(tx, field as ReceiptSource, id);
+      const allocated = await tx.receipt.aggregate({ where: { [field]: id }, _sum: { amount: true } });
+      const outstanding = row.net.minus(row.paid);
+      const reconciled = row.paid.equals(allocated._sum.amount ?? 0);
+      return { source: field, sourceId: id, currency: "PKR", total: row.net.toFixed(2), paid: row.paid.toFixed(2), outstanding: outstanding.toFixed(2), canReceive: !row.closed && reconciled && outstanding.greaterThan(0) && !!row.customerId };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, timeout: 10000 });
+  }
+
   private async createInTransaction(tx: Prisma.TransactionClient, body: ReceiptInput, user: AuthUser, key?: string, fingerprint?: string, batchId?: string, foreign?: { date: Date; quotations: ForeignLineSnapshot[] }) {
     const amount = paymentAmount(body.amount);
     paymentMethod(body.method);
