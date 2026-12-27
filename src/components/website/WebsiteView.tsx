@@ -19,7 +19,9 @@ export function WebsiteSections({
     <>
       {sections
         .filter((s) => s.visible)
-        .map((s) => (
+        .map((s) => s.promotion ? (
+          <PromotionalBanner key={s.id} section={s} />
+        ) : (
           <section
             id={s.id}
             key={s.id}
@@ -115,6 +117,39 @@ export function WebsiteSections({
           </section>
         ))}
     </>
+  );
+}
+function PromotionalBanner({ section: s }: { section: WebsiteSection }) {
+  const p = s.promotion!;
+  const c = s.cards[0];
+  const colours = {
+    navy: { backgroundColor: "#0B3D6E", color: "#FFFFFF" },
+    orange: { backgroundColor: "#E86A17", color: "#152536" },
+    white: { backgroundColor: "#FFFFFF", color: "#0B3D6E" },
+    sky: { backgroundColor: "#EAF4FC", color: "#0B3D6E" },
+  } as const;
+  const padding = { compact: "1.25rem", comfortable: "2rem", generous: "3rem" };
+  return (
+    <section id={s.id} aria-label={s.title} className="my-8 overflow-hidden rounded-2xl border border-line"
+      style={{ ...colours[p.background], padding: padding[p.spacing], textAlign: p.alignment }}>
+      {p.badge && <p className="mb-3 text-sm font-bold uppercase tracking-wide">{p.badge}</p>}
+      <h2 className="break-words text-2xl font-bold sm:text-3xl">{s.title}</h2>
+      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">{s.description}</p>
+      <div className={`mt-6 grid min-w-0 items-center gap-6 ${c.image ? "md:grid-cols-2" : ""}`}>
+        {c.image && <Image unoptimized src={c.image} alt={c.imageAlt} width={900} height={600}
+          className="aspect-[3/2] h-auto w-full rounded-xl object-cover" loading="lazy" />}
+        <div className="min-w-0">
+          <h3 className="break-words text-xl font-bold">{c.title}</h3>
+          <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">{c.text}</p>
+          {p.price && <p className="mt-5 break-words text-2xl font-bold">{p.currency} {p.price}</p>}
+          {p.priceNote && <p className="mt-2 whitespace-pre-wrap break-words text-sm">{p.priceNote}</p>}
+          <Link prefetch={false} href={c.href}
+            className="mt-5 inline-flex min-h-11 max-w-full items-center justify-center rounded-lg border-2 border-current bg-white px-5 py-3 text-sm font-bold text-[#0B3D6E] underline underline-offset-4">
+            {c.label} →
+          </Link>
+        </div>
+      </div>
+    </section>
   );
 }
 export function WebsiteHero({

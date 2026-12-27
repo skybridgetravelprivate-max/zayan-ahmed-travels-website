@@ -2,6 +2,7 @@ export {
   parseContent,
   mediaIds,
   categories,
+  moveWebsiteSection,
 } from "../../backend/packages/config/website-content.cjs";
 export type {
   WebsiteContent,

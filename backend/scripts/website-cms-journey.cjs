@@ -155,13 +155,17 @@ async function main() {
         "zat-quote-pg17-validation/browser-tools/node_modules/playwright-core",
       );
     const { chromium } = require(playwrightPath);
-    browser = await chromium.launch({ channel: "chrome", headless: true });
+    browser = await chromium.launch({ ...(process.env.CI === "true" ? {} : { channel: "chrome" }), headless: true });
     const context = await browser.newContext({
       viewport: { width: 1440, height: 1000 },
     });
+    await context.route("**/*", route => {
+      const url = new URL(route.request().url());
+      return ["127.0.0.1", "localhost"].includes(url.hostname) ? route.continue() : route.abort();
+    });
     const page = await context.newPage();
     await page.goto(origin);
-    await page.getByRole("heading", { level: 1, name: /Umrah made/ }).waitFor();
+    await page.getByRole("heading", { level: 1, name: /Umrah made|Flights, Visa & Umrah/ }).waitFor();
     await page.screenshot({
       path: path.join(output, "fullstack-home-desktop-2026-10-28.png"),
       fullPage: true,
@@ -310,12 +314,29 @@ async function main() {
     await page
       .getByLabel("Page / SEO title", { exact: true })
       .fill("Synthetic draft: unpublished");
+    await page.getByRole("button", { name: "Add Umrah promotional banner", exact: true }).click();
+    let bannerFields = page.getByRole("group", { name: "Section 6", exact: true });
+    await bannerFields.getByLabel("Package price (optional)", { exact: true }).fill("250000.01");
+    await bannerFields.getByLabel("Banner colour", { exact: true }).selectOption("orange");
+    await bannerFields.getByLabel("Banner alignment", { exact: true }).selectOption("center");
+    await page.getByRole("button", { name: "Drag Plan your Umrah journey", exact: true })
+      .dragTo(page.getByRole("group", { name: "Section 1", exact: true }));
+    bannerFields = page.getByRole("group", { name: "Section 1", exact: true });
+    assert.equal(await bannerFields.getByLabel("Section ID", { exact: true }).inputValue(), "umrah-promotion");
+    const previewFrame = page.frameLocator('iframe[title="Website design preview"]');
+    await previewFrame.getByText("PKR 250000.01", { exact: true }).waitFor();
+    for (const [device, width] of [["Mobile", 390], ["Tablet", 768], ["Desktop", 1280]]) {
+      await page.getByRole("button", { name: device, exact: true }).click();
+      assert.equal(await page.locator('iframe[title="Website design preview"]').getAttribute("width"), String(width));
+      assert.equal(await previewFrame.locator("html").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    }
+    checks.push("Umrah banner form, exact promotional price, colour, alignment, native drag-to-first and 390/768/1280 iframe viewport previews");
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Draft saved" }).waitFor();
     const publicPage = await anonymous.newPage();
     await publicPage.goto(origin);
     await publicPage
-      .getByRole("heading", { level: 1, name: /Umrah made/ })
+      .getByRole("heading", { level: 1, name: /Umrah made|Flights, Visa & Umrah/ })
       .waitFor();
     assert.equal(
       (
@@ -361,12 +382,21 @@ async function main() {
     checks.push(
       "actual CMS form: draft stays private, authenticated saved preview, explicit review/publish updates public page without deployment",
     );
+    const publicBanner = publicPage.getByRole("region", { name: "Plan your Umrah journey", exact: true });
+    await publicBanner.getByText("PKR 250000.01", { exact: true }).waitFor();
+    const firstBannerVersion = (await db.cmsPage.findUniqueOrThrow({ where: { slug: "home" } })).publishedVersion;
+    await publicBanner.getByRole("link", { name: "Request an Umrah quotation", exact: false }).click();
+    await publicPage.waitForURL("**/get-free-quote?service=umrah");
+    assert.equal(await publicPage.getByRole("tab", { name: "Umrah", exact: true }).getAttribute("aria-selected"), "true");
+    const inquiryPage = publicPage;
+    const publicHome = await anonymous.newPage();
+    await publicHome.goto(origin);
     await page
       .getByLabel("Page / SEO title", { exact: true })
       .fill("Synthetic second private title");
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Draft saved" }).waitFor();
-    await publicPage.reload();
+    await publicHome.reload();
     {
       const publicState = await anonymous.request.get(
         origin + "/api/public/website/pages/home",
@@ -375,11 +405,11 @@ async function main() {
         JSON.stringify({
           stage: "public-reload",
           status: publicState.status(),
-          headings: await publicPage.locator("h1").allTextContents(),
+          headings: await publicHome.locator("h1").allTextContents(),
         }),
       );
     }
-    await publicPage
+    await publicHome
       .getByRole("heading", { level: 1, name: "Synthetic draft: unpublished" })
       .waitFor();
     const editorContext = await browser.newContext();
@@ -410,6 +440,12 @@ async function main() {
     checks.push(
       "new draft preserves current published body, editor cannot publish, stale HTTP save rejects 409",
     );
+    await page.getByRole("listitem").filter({ hasText: `v${firstBannerVersion} ·` }).getByRole("button", { name: "Restore as draft", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Revision restored as a draft" }).waitFor();
+    assert.equal((await db.cmsPage.findUniqueOrThrow({ where: { slug: "home" } })).reviewState, "DRAFT");
+    assert.equal(await page.getByLabel("Page / SEO title", { exact: true }).inputValue(), "Synthetic draft: unpublished");
+    assert.equal((await db.cmsPage.findUniqueOrThrow({ where: { slug: "home" } })).draft.sections[0].promotion.price, "250000.01");
+    checks.push("published banner revision restored through the real UI as a private draft; publication still requires review");
     await page.screenshot({
       path: path.join(output, "fullstack-cms-editor-2026-10-28.png"),
       fullPage: false,
@@ -419,43 +455,42 @@ async function main() {
       .getByRole("status")
       .filter({ hasText: "Page unpublish completed" })
       .waitFor();
-    await publicPage.reload();
-    await publicPage
-      .getByRole("heading", { level: 1, name: /Umrah made/ })
+    await publicHome.reload();
+    await publicHome
+      .getByRole("heading", { level: 1, name: /Umrah made|Flights, Visa & Umrah/ })
       .waitFor();
     const snapshot = await db.cmsPage.findUniqueOrThrow({
       where: { slug: "home" },
     });
     assert.equal(snapshot.status, "DRAFT");
-    await publicPage.getByLabel("From", { exact: true }).fill("Islamabad");
-    await publicPage.getByLabel("To", { exact: true }).fill("Jeddah");
-    await publicPage
-      .getByLabel("Departure", { exact: true })
-      .fill("2026-11-10");
-    await publicPage
+    await inquiryPage.getByLabel("Destination", { exact: true }).fill("Makkah");
+    await inquiryPage
+      .getByLabel("Travel date", { exact: true })
+      .fill(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
+    await inquiryPage
       .getByRole("button", { name: "Prepare inquiry", exact: false })
       .click();
-    await publicPage
+    await inquiryPage
       .getByLabel("Name", { exact: true })
       .fill("Synthetic preference tester");
-    await publicPage.getByLabel("To", { exact: true }).fill("Madinah");
-    await publicPage
+    await inquiryPage.getByLabel("Destination", { exact: true }).fill("Madinah");
+    await inquiryPage
       .getByRole("button", { name: "Prepare inquiry", exact: false })
       .click();
     assert.equal(
-      await publicPage.getByLabel("Name", { exact: true }).inputValue(),
+      await inquiryPage.getByLabel("Name", { exact: true }).inputValue(),
       "Synthetic preference tester",
     );
     const inquiryEmail = `inquiry-${tag}@example.test`;
-    await publicPage.getByLabel("Email", { exact: true }).fill(inquiryEmail);
-    await publicPage.getByLabel("Phone", { exact: true }).fill("03120000000");
-    await publicPage
+    await inquiryPage.getByLabel("Email", { exact: true }).fill(inquiryEmail);
+    await inquiryPage.getByLabel("Phone", { exact: true }).fill("03120000000");
+    await inquiryPage
       .locator('textarea[name="message"]')
       .fill("Synthetic inquiry only. No booking or payment requested.");
-    await publicPage
+    await inquiryPage
       .getByRole("button", { name: "Send travel inquiry", exact: true })
       .click();
-    await publicPage
+    await inquiryPage
       .getByRole("status")
       .filter({ hasText: "Your message was received" })
       .waitFor();
@@ -463,10 +498,12 @@ async function main() {
       where: { email: inquiryEmail },
     });
     assert.ok(lead.notes.includes("Madinah"));
-    assert.ok(!lead.notes.includes("Jeddah"));
+    assert.ok(!lead.notes.includes("Makkah"));
+    assert.ok(lead.notes.includes("Umrah"));
+    assert.equal(await db.lead.count({ where: { email: inquiryEmail } }), 1);
     assert.equal(lead.source, "WEBSITE");
     checks.push(
-      "actual inquiry panel preserves contact fields when preferences change and creates one CRM website lead with the latest itinerary; no message delivery or booking claimed",
+      "published banner CTA selects Umrah; inquiry preserves contacts, creates exactly one local CRM lead with the latest itinerary; no message delivery or booking claimed",
     );
     if(process.env.ZAT_AXE_SCRIPT){
       const findings=[];
