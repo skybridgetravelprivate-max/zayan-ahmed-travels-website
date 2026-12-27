@@ -1,4 +1,5 @@
 import { financialSummary } from "./financial-summary";
+import { referenceOverview, dashboardLookup } from "./reference-overview";
 import { dailyOperations } from "./daily-operations";
 import { ForbiddenException, Controller, Get, Query, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
@@ -14,6 +15,19 @@ import { AuthUser, can } from "../auth/auth.types";
 @UseGuards(JwtAuthGuard, PermissionGuard)
 export class DashboardController {
   constructor(private prisma: PrismaService) {}
+
+  @Get("reference-overview")
+  @RequirePermission("dashboard.view")
+  overview(@Req() req: Request & { user: AuthUser }) {
+    if (!req.user.isSuperAdmin) throw new ForbiddenException("Global financial overview requires Super Admin access");
+    return this.prisma.$transaction(tx => referenceOverview(tx as PrismaService), { isolationLevel: "RepeatableRead" });
+  }
+
+  @Get("lookup")
+  @RequirePermission("dashboard.view")
+  lookup(@Query() q: { kind?: string; q?: string }, @Req() req: Request & { user: AuthUser }) {
+    return dashboardLookup(this.prisma, req.user, q);
+  }
 
   @Get("operations")
   @RequirePermission("dashboard.view")

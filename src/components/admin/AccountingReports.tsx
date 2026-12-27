@@ -2,7 +2,7 @@
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import { quotationCurrencies } from "../../../backend/packages/config/foreign-pricing.cjs";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ticketGds } from "../../../backend/packages/config/ticket-route-details.cjs";
 import { ReferenceInput } from "./ManagementWorkspace";
 
@@ -21,7 +21,7 @@ async function read(path: string) {
   return response.json();
 }
 
-export function AccountingReports({ initialReport = "" }: { initialReport?: string }) {
+export function AccountingReports({ initialReport = "", initialAccountId = "" }: { initialReport?: string; initialAccountId?: string }) {
   const [catalog, setCatalog] = useState<Report[]>([]);
   const [selected, setSelected] = useState("");
   const [from, setFrom] = useState("");
@@ -31,6 +31,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const requestVersion = useRef(0);
+  const openedAccount = useRef(false);
 
   function clearReport() {
     requestVersion.current++;
@@ -46,7 +47,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     return () => { active = false; };
   }, [initialReport]);
 
-  async function run(key: string, query: string, page = 1) {
+  const run = useCallback(async (key: string, query: string, page = 1) => {
     const version = ++requestVersion.current;
     setLoading(true); setError(""); setResult(null); setApplied(null);
     try {
@@ -56,7 +57,13 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
       setResult(data); setApplied({ key, query });
     } catch (e) { if (version === requestVersion.current) setError(e instanceof Error ? e.message : "The report could not be loaded."); }
     finally { if (version === requestVersion.current) setLoading(false); }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (initialReport !== "account-ledger" || !initialAccountId || openedAccount.current || !catalog.some(report => report.key === initialReport)) return;
+    openedAccount.current = true;
+    void run(initialReport, new URLSearchParams({ accountId: initialAccountId }).toString());
+  }, [catalog, initialReport, initialAccountId, run]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,7 +111,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     <header><h1>Reports</h1><p className="text-muted">Posted accounting and service reports across all branches. Super Admin access only.</p></header>
     <form onSubmit={submit} onChange={clearReport} onInvalidCapture={clearReport} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
-      {(selected.endsWith("account-ledger") || selected === "foreign-valuation") && <ReferenceInput field={{ name: "accountId", label: selected === "foreign-valuation" ? "Monetary account (asset or liability)" : "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {(selected.endsWith("account-ledger") || selected === "foreign-valuation") && <ReferenceInput field={{ name: "accountId", label: selected === "foreign-valuation" ? "Monetary account (asset or liability)" : "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value={initialAccountId} disabled={loading} />}
       {selected.startsWith("foreign-") && <label>Currency<select name="currency" className={control} required>{quotationCurrencies.filter(code => code !== "PKR").map(code => <option key={code} value={code}>{code}</option>)}</select></label>}
       {selected === "foreign-valuation" && <><label className="grid gap-1">Closing ROE<input name="closingRoe" className={control} type="text" inputMode="decimal" maxLength={18} pattern="[0-9]{1,9}(\.[0-9]{1,8})?" required /></label><label className="grid gap-1">Conversion<select name="conversion" className={control} required><option value="MULTIPLY">Foreign amount × ROE = PKR</option><option value="DIVIDE">Foreign amount ÷ ROE = PKR</option></select></label></>}
       {stayFilters(selected) && <><ReferenceInput key={`${selected}-hotel`} field={{ name: "hotelId", label: "Hotel (all if blank)", reference: "hotels", type: "String", required: false, nullable: true }} value="" disabled={loading} /><ReferenceInput key={`${selected}-customer`} field={{ name: "customerId", label: "Billing customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} /></>}

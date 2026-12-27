@@ -8,7 +8,8 @@ import {
 } from "@/server/staff-api";
 import { assanNavigation, workspaceNavigationModules } from "@/lib/assan-navigation";
 import { accountingModules } from "@/lib/accounting-workspace";
-import { AccountingBalances } from "@/components/admin/AccountingBalances";
+import { AccountingDashboard } from "@/components/admin/AccountingDashboard";
+import { AccountingNavIcon } from "@/components/admin/AccountingNavIcon";
 export const metadata: Metadata = {
   title: "Staff dashboard",
   robots: { index: false, follow: false },
@@ -79,12 +80,12 @@ export default async function StaffDashboard() {
   });
   return (
     <section>
-      <header className="mb-5 flex items-center justify-between gap-3">
+      <header className="sr-only">
         <h1 className="uppercase">Overview</h1>
         <p className="text-sm text-muted">Zayan Ahmed Travels / Accounts</p>
       </header>
-      {canViewSummary && (
-        <section aria-labelledby="operational-summary" className="mt-6">
+      <AccountingDashboard isSuperAdmin={user.isSuperAdmin} activity={canViewSummary ? (
+        <section aria-labelledby="operational-summary" className="accounting-activity">
           <h2
             id="operational-summary"
             className="text-xl font-semibold text-zayan-blue"
@@ -93,17 +94,18 @@ export default async function StaffDashboard() {
           </h2>
           {summary ? (
             <>
-              <p className="mt-2 text-sm text-muted">
-                {summary.scope} · Company date: {date!.format(new Date(summary.generatedAt))} ({summary.timeZone}). Scheduled service records, not financial statements.
+              <p className="accounting-basis">
+                Scheduled records · {summary.scope} · {date!.format(new Date(summary.generatedAt))} ({summary.timeZone}).
               </p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="accounting-activity-grid">
                 {summary.metrics
                   .filter((metric) => metric.value !== null && metric.key !== "leads")
                   .map((metric) => (
                     <article
                       key={metric.key}
-                      className="rounded-xl border border-line bg-surface p-4"
+                      className="accounting-activity-tile"
                     >
+                      <AccountingNavIcon name={metric.key === "flights" ? "ticket" : metric.key === "transport" ? "transport" : "logout"}/>
                       <h3 className="text-crm-label font-semibold text-zayan-blue">
                         {metric.label}
                       </h3>
@@ -112,7 +114,7 @@ export default async function StaffDashboard() {
                           ? metric.value
                           : "Unavailable"}
                       </p>
-                      <p className="mt-2 text-crm-meta text-crm-muted">{metric.basis}</p>
+                      <p className="sr-only">{metric.basis}</p>
                     </article>
                   ))}
               </div>
@@ -127,8 +129,8 @@ export default async function StaffDashboard() {
             </p>
           )}
         </section>
-      )}
-      <section aria-labelledby="quick-work" className="mt-6">
+) : null} quick={
+<section aria-labelledby="quick-work" className="accounting-quick-actions">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="quick-work" className="text-xl font-semibold text-zayan-blue">
             Quick actions
@@ -149,13 +151,14 @@ export default async function StaffDashboard() {
             No modules are assigned to this account. Contact your administrator.
           </p>
         ) : (
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {quick.map(item => <article key={item.id} className="accounting-module-card"><h3>{item.label}</h3><div className="mt-3 flex flex-wrap gap-4">{item.children.map(child => <a key={child.id} className="underline" href={child.href}>{child.label}</a>)}</div></article>)}
+          <div className="accounting-quick-grid">
+            {quick.map(item => <article key={item.id} className="accounting-quick-action"><h3>{item.label}</h3><div className="mt-3 flex flex-wrap gap-4">{item.children.map(child => <a key={child.id} className="underline" href={child.href}>{child.label}</a>)}</div></article>)}
 
           </div>
         )}
       </section>
-      {user.isSuperAdmin && <AccountingBalances />}
+} />
+
       <footer className="mt-8 flex flex-wrap items-center gap-4 border-t border-line pt-5 text-sm text-muted">
         <span>Signed in as {user.username}</span>
         <Link href="/" className="min-h-11 py-3 underline">

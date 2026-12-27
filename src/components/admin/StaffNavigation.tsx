@@ -48,7 +48,8 @@ export function StaffBreadcrumbs({ modules }: { modules: NavigationModule[] }) {
   const selectedSection = sections.find(section => section.items.some(item => item.children ? item.children.some(child => !!child.href && navigationActive(child.href,pathname,query)) : !!item.href && navigationActive(item.href,pathname,query)));
   const selected = selectedSection?.items.find(item => item.children ? item.children.some(child => !!child.href && navigationActive(child.href,pathname,query)) : !!item.href && navigationActive(item.href,pathname,query));
   const selectedModule = modules.find(item => pathname === moduleHref(item.key) || pathname.startsWith(moduleHref(item.key) + "/"));
-  return <nav aria-label="Breadcrumb" className="mb-5 text-sm text-muted"><ol className="flex flex-wrap items-center gap-2"><li><a href="/admin" className="underline">Workspace</a></li><li aria-hidden="true">/</li>{selectedSection && pathname !== "/admin" && <><li>{selectedSection.label}</li><li aria-hidden="true">/</li></>}<li aria-current="page">{pathname === "/admin" ? "Dashboard" : selected?.label || selectedModule?.title || (pathname === "/admin/manage" ? "All modules" : "Workspace")}</li></ol></nav>;
+  const title = pathname === "/admin" ? "Overview" : selected?.label || selectedModule?.title || (pathname === "/admin/manage" ? "All modules" : "Workspace");
+  return <nav aria-label="Breadcrumb" className="accounting-page-banner"><p className="accounting-page-title">{title}</p><ol className="flex flex-wrap items-center gap-2"><li><a href="/admin">Zayan Ahmed Travels</a></li><li aria-hidden="true">›</li>{selectedSection && pathname !== "/admin" && <><li>{selectedSection.label}</li><li aria-hidden="true">›</li></>}<li aria-current="page">{title}</li></ol></nav>;
 }
 
 function MenuGlyph() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>; }
