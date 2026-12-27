@@ -9,6 +9,7 @@ import {
 import { assanNavigation, workspaceNavigationModules } from "@/lib/assan-navigation";
 import { accountingModules } from "@/lib/accounting-workspace";
 import { AccountingDashboard } from "@/components/admin/AccountingDashboard";
+import { AccountingNavIcon } from "@/components/admin/AccountingNavIcon";
 export const metadata: Metadata = {
   title: "Staff dashboard",
   robots: { index: false, follow: false },
@@ -93,8 +94,8 @@ export default async function StaffDashboard() {
           </h2>
           {summary ? (
             <>
-              <p className="mt-2 text-sm text-muted">
-                {summary.scope} · Company date: {date!.format(new Date(summary.generatedAt))} ({summary.timeZone}). Scheduled service records, not financial statements.
+              <p className="accounting-basis">
+                Scheduled records · {summary.scope} · {date!.format(new Date(summary.generatedAt))} ({summary.timeZone}).
               </p>
               <div className="accounting-activity-grid">
                 {summary.metrics
@@ -104,6 +105,7 @@ export default async function StaffDashboard() {
                       key={metric.key}
                       className="accounting-activity-tile"
                     >
+                      <AccountingNavIcon name={metric.key === "flights" ? "ticket" : metric.key === "transport" ? "transport" : "logout"}/>
                       <h3 className="text-crm-label font-semibold text-zayan-blue">
                         {metric.label}
                       </h3>

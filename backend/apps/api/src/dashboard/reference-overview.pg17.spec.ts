@@ -35,6 +35,7 @@ test("PG17 reference dashboard preserves posted totals, company day, lookup type
     assert.equal(overview.postedSalesByService.ticket, "0.07"); assert.equal(overview.postedSalesByService.others, "0.21");
     assert.equal(Object.values(overview.postedSalesByService).reduce((n, value) => n + Math.round(Number(value) * 100), 0), 68);
     assert.equal(overview.previews.activity.length, 5);
+    assert.ok(overview.previews.activity.every(row => Number(row.debit) > 0 && row.debit === row.credit), "activity previews must retain the complete balanced journal totals");
     assert.equal(overview.previews.flights.length, 1); assert.ok(overview.previews.flights[0].href.endsWith(ticket.id));
     assert.equal(overview.previews.checkIns.length, 1); assert.ok(overview.previews.checkIns[0].href.endsWith(booking.id)); assert.equal(overview.previews.checkOuts.length, 1);
     const admin = { id: "synthetic-dashboard", isSuperAdmin: true } as AuthUser;

@@ -240,3 +240,13 @@
 .accounting-dashboard { position:relative; margin-top:-68px; }
 @media(max-width:767px){.accounting-page-banner{min-height:165px;}}
 @media print{.accounting-dashboard{margin-top:0;}}
+.accounting-dashboard-top:has(>.accounting-overview-card:only-child) { grid-template-columns:minmax(0,1fr); }
+.accounting-activity-tile::before { display:none; }
+.accounting-activity-tile>.accounting-nav-icon { width:26px; height:26px; margin:0 auto 12px; color:#525ce5; }
+.accounting-activity-tile:first-child>.accounting-nav-icon { transform:scaleX(-1); }
+.accounting-activity-tile:nth-child(2)>.accounting-nav-icon { color:#159b70; }
+.accounting-activity-tile:nth-child(3)>.accounting-nav-icon { color:#63a8dd; }
+.accounting-activity-tile:nth-child(4)>.accounting-nav-icon { color:#b47b13; }
+.accounting-cash-card p { max-width:100%; overflow-wrap:anywhere; text-align:center; }
+.accounting-workspace[data-workspace-theme='dark'] .accounting-quick-action a:not(:first-child) { color:#d5ddff; border-color:#8f9ad6; }
+.accounting-workspace[data-workspace-theme='dark'] .accounting-preview-link { color:#b8bfff; }

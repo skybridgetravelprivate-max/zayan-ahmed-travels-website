@@ -13,9 +13,11 @@ export async function referenceOverview(db: PrismaService, now = new Date()) {
     db.chartOfAccount.findMany({ where: { type: "REVENUE" }, select: { id: true, code: true } }),
     db.journalLine.groupBy({ by: ["accountId"], where: { account: { type: "REVENUE" }, journal: { ...posted, date: period } }, _sum: { debit: true, credit: true } }),
     db.journalLine.aggregate({ where: { account: { code: "1100" }, journal: { ...posted, date: period } }, _sum: { debit: true, credit: true } }),
-    db.journalEntry.findMany({ where: { ...posted, date: period }, select: { id: true, entryNumber: true, date: true, lines: { select: { debit: true, credit: true } } }, orderBy: [{ date: "desc" }, { id: "desc" }], take: 5 }),
+    db.journalEntry.findMany({ where: { ...posted, date: period }, select: { id: true, entryNumber: true, date: true }, orderBy: [{ date: "desc" }, { id: "desc" }], take: 5 }),
   ]);
   const byId = new Map(accounts.map(a => [a.id, a.code]));
+  const activitySums = activity.length ? await db.journalLine.groupBy({ by: ["journalId"], where: { journalId: { in: activity.map(j => j.id) } }, _sum: { debit: true, credit: true } }) : [];
+  const activityTotals = new Map(activitySums.map(row => [row.journalId, row._sum]));
   const keys: Record<string, string> = { "4100": "packages", "4200": "ticket", "4300": "hotel", "4400": "transport", "4500": "visa", "4600": "others" };
   const subtotals: Record<string, Prisma.Decimal> = Object.fromEntries(["hotel", "visa", "transport", "ticket", "packages", "others"].map(key => [key, new Prisma.Decimal(0)]));
   for (const sale of sales) { const key = keys[byId.get(sale.accountId) || ""] || "others"; subtotals[key] = subtotals[key].plus(sale._sum.credit ?? 0).minus(sale._sum.debit ?? 0); }
@@ -30,7 +32,7 @@ export async function referenceOverview(db: PrismaService, now = new Date()) {
     previewBasis: "Up to five rows per list. Journals use today's company-calendar posted entries including reversals. Scheduled services cover today and the next six UTC dates; cancelled bookings are excluded.",
     previewFromUTC: from.toISOString().slice(0, 10), previewToUTC: new Date(to.getTime() - 1).toISOString().slice(0, 10),
     previews: {
-      activity: activity.map(j => ({ reference: j.entryNumber, date: j.date.toISOString(), debit: j.lines.reduce((n, l) => n.plus(l.debit), new Prisma.Decimal(0)).toFixed(2), credit: j.lines.reduce((n, l) => n.plus(l.credit), new Prisma.Decimal(0)).toFixed(2), href: `/admin/manage/journals?record=${encodeURIComponent(j.id)}` })),
+      activity: activity.map(j => ({ reference: j.entryNumber, date: j.date.toISOString(), debit: new Prisma.Decimal(activityTotals.get(j.id)?.debit ?? 0).toFixed(2), credit: new Prisma.Decimal(activityTotals.get(j.id)?.credit ?? 0).toFixed(2), href: `/admin/manage/journals?record=${encodeURIComponent(j.id)}` })),
       flights: flights.map(t => ({ reference: t.ticketNumber || "Unnumbered ticket", date: t.departureAt!.toISOString(), travel: t.sector || "Not recorded", href: `/admin/manage/tickets?record=${encodeURIComponent(t.id)}` })),
       checkIns: checkIns.map(b => ({ reference: b.bookingNumber, date: b.checkIn.toISOString(), hotel: b.hotel.name, pax: "Not recorded", href: `/admin/manage/hotel-bookings?record=${encodeURIComponent(b.id)}` })),
       checkOuts: checkOuts.map(b => ({ reference: b.bookingNumber, date: b.checkOut.toISOString(), hotel: b.hotel.name, pax: "Not recorded", href: `/admin/manage/hotel-bookings?record=${encodeURIComponent(b.id)}` })),
