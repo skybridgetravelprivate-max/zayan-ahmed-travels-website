@@ -23,7 +23,7 @@ const server = http.createServer(async (req, res) => {
       if (!/(?:^|;\s*)access_token=synthetic_(?:admin|staff)(?:;|$)/.test(req.headers.cookie || "")) { json(res, 401, {}); return; }
       const staff = /(?:^|;\s*)access_token=synthetic_staff(?:;|$)/.test(req.headers.cookie || "");
       if (url.pathname === "/api/auth/me") { json(res, 200, { username: staff ? "synthetic-staff" : "synthetic-receivings", fullName: "Synthetic Operator", roleNames: [staff ? "Staff" : "Super Admin"], isSuperAdmin: !staff, permissions: staff ? ["account.view"] : [] }); return; }
-      if (url.pathname === "/api/v1/management/modules") { json(res, 200, staff ? [{key:"customers",title:"Customers",group:"Accounts",canCreate:false}] : []); return; }
+      if (url.pathname === "/api/v1/management/modules") { json(res, 200, staff ? [{key:"customers",title:"Customers",group:"Accounts",canCreate:false}] : [{key:"journals",title:"Journals",group:"Accounts",canCreate:true}]); return; }
       if (staff && /^\/api\/v1\/(?:finance|reports)\//.test(url.pathname)) { json(res,403,{});return; }
       if (url.pathname === "/api/v1/finance/account-directory") {
         readQueries.push({kind:"directory",method:req.method,query:Object.fromEntries(url.searchParams)});

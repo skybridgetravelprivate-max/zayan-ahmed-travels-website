@@ -74,9 +74,9 @@ export default async function StaffDashboard() {
   const navigation = modules ? assanNavigation(workspaceNavigationModules(modules,user)) : [];
   const vouchers = navigation.find(section => section.label === "Vouchers")?.items || [];
   const quick = ["entry-voucher","cash-voucher","general-invoice","quick-invoice","ticket-invoice","hotel-invoice","visa-invoice","transport-invoice"].flatMap(id => {
-    if(id === "cash-voucher") return user.isSuperAdmin ? [{id,label:"Cash Voucher",children:[{id:"cash-add",label:"Add",href:"/admin/cash-vouchers"},{id:"cash-view",label:"View",href:"/admin/manage/journals"}]}] : [];
+    if(id === "cash-voucher") return user.isSuperAdmin ? [{id,label:"Cash Voucher",children:[{id:"cash-add",label:"Add",href:"/admin/cash-vouchers"},{id:"cash-view",label:"View",href:"/admin/voucher-history?type=CASH"}]}] : [];
     const item = vouchers.find(item => item.id === id);
-    return item ? [{id:item.id,label:["general-invoice","quick-invoice"].includes(item.id) ? item.label : item.label.replace(" Invoice", ""),children:item.children?.slice(0,2).map((child,index)=>({id:child.id,label:index ? "View" : "Add",href:child.href})) || []}] : [];
+    return item ? [{id:item.id,label:["general-invoice","quick-invoice"].includes(item.id) ? item.label : item.label.replace(" Invoice", ""),children:item.children?.slice(0,2).map((child,index)=>({id:child.id,label:index ? "View" : "Add",href:index && item.id === "entry-voucher" && user.isSuperAdmin ? "/admin/voucher-history?type=JOURNAL" : child.href})) || []}] : [];
   });
   return (
     <section>
