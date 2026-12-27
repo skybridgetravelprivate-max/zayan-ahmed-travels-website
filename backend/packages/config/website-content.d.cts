@@ -13,6 +13,15 @@ export type WebsiteSection = {
   visible: boolean;
   layout: "cards" | "banner" | "testimonials";
   cards: WebsiteCard[];
+  promotion?: {
+    badge: string;
+    price: string;
+    currency: "PKR" | "SAR" | "USD";
+    priceNote: string;
+    background: "navy" | "orange" | "white" | "sky";
+    spacing: "compact" | "comfortable" | "generous";
+    alignment: "left" | "center" | "right";
+  };
 };
 export type WebsiteSettings = {
   companyName: string;
@@ -48,3 +57,5 @@ export type WebsiteContent = {
 export function parseContent(value: unknown): WebsiteContent;
 export function mediaIds(value: WebsiteContent): string[];
 export const categories: string[];
+export function moveWebsiteSection(sections: WebsiteSection[], fromId: string, toId: string): WebsiteSection[];
+export function websiteImageUrl(src: string, privatePreview?: boolean): string;

@@ -2,10 +2,13 @@
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { WebsiteSections } from "@/components/website/WebsiteView";
+import { WebsitePreviewFrame } from "./WebsitePreviewFrame";
 import {
   categories,
   parseContent,
+  moveWebsiteSection,
   type WebsiteContent,
   type WebsiteSection,
 } from "@/lib/website-content";
@@ -105,6 +108,7 @@ export function WebsiteWorkspace({
   const [dirty, setDirty] = useState(false);
   const [historyEnd, setHistoryEnd] = useState(false);
   const pending = useRef(false);
+  const dragging = useRef<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const refresh = async () => {
     setPages(await request(`${api}/pages`));
@@ -213,11 +217,33 @@ export function WebsiteWorkspace({
     });
   }
   function move(index: number, delta: number) {
-    const sections = [...content.sections];
     const next = index + delta;
-    if (next < 0 || next >= sections.length) return;
-    [sections[index], sections[next]] = [sections[next], sections[index]];
-    edit({ ...content, sections });
+    if (next < 0 || next >= content.sections.length) return;
+    edit({ ...content, sections: moveWebsiteSection(content.sections, content.sections[index].id, content.sections[next].id) });
+  }
+  function addPromotion() {
+    if (content.sections.length >= 16) return;
+    const ids = new Set(content.sections.map(s => s.id));
+    let id = "umrah-promotion";
+    for (let n = 2; ids.has(id); n++) id = `umrah-promotion-${n}`;
+    edit({ ...content, sections: [...content.sections, {
+      id, title: "Plan your Umrah journey", description: "Tell us your dates and preferences for a written quotation.",
+      visible: true, layout: "banner",
+      promotion: { badge: "Umrah planning", price: "", currency: "PKR", priceNote: "Confirm dates, availability and inclusions with our travel desk.", background: "navy", spacing: "comfortable", alignment: "left" },
+      cards: [{ title: "Your journey, our responsibility", text: "", image: "", imageAlt: "", href: "/get-free-quote?service=umrah", label: "Request an Umrah quotation" }],
+    }] });
+  }
+  function beginDrag(e: DragEvent, id: string) {
+    if (!canEdit || busy) { e.preventDefault(); return; }
+    dragging.current = id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", id);
+  }
+  function dropSection(e: DragEvent, id: string) {
+    if (!dragging.current || !canEdit || busy) return;
+    e.preventDefault();
+    edit({ ...content, sections: moveWebsiteSection(content.sections, dragging.current, id) });
+    dragging.current = null;
   }
   function create() {
     if (dirty && !window.confirm("Discard unsaved edits and start a new page?"))
@@ -526,13 +552,34 @@ export function WebsiteWorkspace({
               <h3 className="text-lg font-bold text-zayan-blue">
                 Sections in display order
               </h3>
+              {slug === "home" && <button type="button" className={button}
+                disabled={content.sections.length >= 16} onClick={addPromotion}>Add Umrah promotional banner</button>}
+              <p className="text-sm text-muted">Drag a section handle onto another section to reposition it, or use Move up / Move down.</p>
+              <ol aria-label="Section order" className="grid gap-2 rounded-xl border border-line p-3">
+                {content.sections.map((s, i) => <li key={i}>
+                  <button type="button" className={`${button} w-full cursor-grab text-left`}
+                    draggable={!busy && canEdit} aria-label={`Reorder ${s.title}`}
+                    onDragStart={e => beginDrag(e, s.id)}
+                    onDragOver={e => { if (dragging.current) e.preventDefault(); }}
+                    onDrop={e => dropSection(e, s.id)}
+                    onDragEnd={() => { dragging.current = null; }}>
+                    ↕ {i + 1}. {s.title}{!s.visible ? " (hidden)" : ""}
+                  </button>
+                </li>)}
+              </ol>
               {content.sections.map((s, i) => (
                 <fieldset
                   key={i}
                   className="space-y-4 rounded-xl border border-line bg-sky-50/50 p-4"
+                  onDragOver={(e) => { if (dragging.current) e.preventDefault(); }}
+                  onDrop={e => dropSection(e, s.id)}
                 >
                   <legend className="px-2 font-bold">Section {i + 1}</legend>
                   <div className="flex flex-wrap gap-2">
+                    <button type="button" className={button} draggable={!busy && canEdit}
+                      aria-label={`Drag ${s.title}`}
+                      onDragStart={e => beginDrag(e, s.id)}
+                      onDragEnd={() => { dragging.current = null; }}>Drag section ↕</button>
                     <button
                       type="button"
                       className={button}
@@ -590,6 +637,7 @@ export function WebsiteWorkspace({
                     <select
                       className={control}
                       value={s.layout}
+                      disabled={!!s.promotion}
                       onChange={(e) =>
                         section(i, {
                           layout: e.target.value as WebsiteSection["layout"],
@@ -601,6 +649,37 @@ export function WebsiteWorkspace({
                       <option value="testimonials">Testimonials</option>
                     </select>
                   </label>
+                  {s.promotion && <div className="grid gap-4 sm:grid-cols-2">
+                    <Text label="Promotional text" value={s.promotion.badge}
+                      onChange={v => section(i, { promotion: { ...s.promotion!, badge: v } })} />
+                    <label className="block text-sm font-semibold">Package price (optional)
+                      <input className={control} inputMode="decimal" value={s.promotion.price}
+                        pattern="(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?" maxLength={15}
+                        onChange={e => section(i, { promotion: { ...s.promotion!, price: e.target.value } })} />
+                    </label>
+                    <label className="block text-sm font-semibold">Promotional currency
+                      <select aria-label="Promotional currency" className={control} value={s.promotion.currency} onChange={e => section(i, { promotion: { ...s.promotion!, currency: e.target.value as NonNullable<WebsiteSection["promotion"]>["currency"] } })}>
+                        {["PKR", "SAR", "USD"].map(c => <option key={c}>{c}</option>)}
+                      </select>
+                    </label>
+                    <Text label="Price conditions" value={s.promotion.priceNote}
+                      onChange={v => section(i, { promotion: { ...s.promotion!, priceNote: v } })} />
+                    <label className="block text-sm font-semibold">Banner colour
+                      <select aria-label="Banner colour" className={control} value={s.promotion.background} onChange={e => section(i, { promotion: { ...s.promotion!, background: e.target.value as NonNullable<WebsiteSection["promotion"]>["background"] } })}>
+                        <option value="navy">Brand navy #0B3D6E</option><option value="orange">Brand orange #E86A17</option><option value="white">White</option><option value="sky">Light blue</option>
+                      </select>
+                    </label>
+                    <label className="block text-sm font-semibold">Banner spacing
+                      <select aria-label="Banner spacing" className={control} value={s.promotion.spacing} onChange={e => section(i, { promotion: { ...s.promotion!, spacing: e.target.value as NonNullable<WebsiteSection["promotion"]>["spacing"] } })}>
+                        <option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="generous">Generous</option>
+                      </select>
+                    </label>
+                    <label className="block text-sm font-semibold">Banner alignment
+                      <select aria-label="Banner alignment" className={control} value={s.promotion.alignment} onChange={e => section(i, { promotion: { ...s.promotion!, alignment: e.target.value as NonNullable<WebsiteSection["promotion"]>["alignment"] } })}>
+                        <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option>
+                      </select>
+                    </label>
+                  </div>}
                   {s.cards.map((c, j) => (
                     <div
                       key={j}
@@ -700,6 +779,7 @@ export function WebsiteWorkspace({
                       <button
                         type="button"
                         className={button}
+                        disabled={!!s.promotion}
                         onClick={() =>
                           section(i, {
                             cards: s.cards.filter((_, k) => k !== j),
@@ -713,7 +793,7 @@ export function WebsiteWorkspace({
                   <button
                     type="button"
                     className={button}
-                    disabled={s.cards.length >= 12}
+                    disabled={!!s.promotion || s.cards.length >= 12}
                     onClick={() =>
                       section(i, {
                         cards: [
@@ -764,6 +844,9 @@ export function WebsiteWorkspace({
               </div>
             </fieldset>
           </form>
+          {content.sections.some(s => s.promotion && s.visible) && <WebsitePreviewFrame>
+            <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion)} />
+          </WebsitePreviewFrame>}
           <div className="flex flex-wrap gap-3">
             {selected && (
               <>

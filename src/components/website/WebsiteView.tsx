@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { WebsiteContent, WebsiteSection } from "@/lib/website-content";
+import { websiteImageUrl } from "@/lib/website-content";
 import { TravelIllustration } from "@/components/home/TravelIllustration";
 import { SearchCard } from "@/components/home/SearchCard";
 import { TravelIcon } from "@/components/ui/TravelIcon";
@@ -10,16 +11,20 @@ export function WebsiteSections({
   sections,
   packageContent,
   testimonialContent,
+  privatePreview = false,
 }: {
   sections: WebsiteSection[];
   packageContent?: ReactNode;
   testimonialContent?: ReactNode;
+  privatePreview?: boolean;
 }) {
   return (
     <>
       {sections
         .filter((s) => s.visible)
-        .map((s) => (
+        .map((s) => s.promotion ? (
+          <PromotionalBanner key={s.id} section={s} privatePreview={privatePreview} />
+        ) : (
           <section
             id={s.id}
             key={s.id}
@@ -56,7 +61,7 @@ export function WebsiteSections({
                       <div className="aspect-[16/10] overflow-hidden bg-sky-50">
                         <Image
                           unoptimized
-                          src={c.image}
+                          src={websiteImageUrl(c.image, privatePreview)}
                           alt={c.imageAlt}
                           width={640}
                           height={400}
@@ -117,14 +122,49 @@ export function WebsiteSections({
     </>
   );
 }
+function PromotionalBanner({ section: s, privatePreview }: { section: WebsiteSection; privatePreview: boolean }) {
+  const p = s.promotion!;
+  const c = s.cards[0];
+  const colours = {
+    navy: { backgroundColor: "#0B3D6E", color: "#FFFFFF" },
+    orange: { backgroundColor: "#E86A17", color: "#152536" },
+    white: { backgroundColor: "#FFFFFF", color: "#0B3D6E" },
+    sky: { backgroundColor: "#EAF4FC", color: "#0B3D6E" },
+  } as const;
+  const padding = { compact: "1.25rem", comfortable: "2rem", generous: "3rem" };
+  return (
+    <section id={s.id} aria-label={s.title} className="my-8 overflow-hidden rounded-2xl border border-line"
+      style={{ ...colours[p.background], padding: padding[p.spacing], textAlign: p.alignment }}>
+      {p.badge && <p className="mb-3 text-sm font-bold uppercase tracking-wide">{p.badge}</p>}
+      <h2 className="break-words text-2xl font-bold sm:text-3xl">{s.title}</h2>
+      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">{s.description}</p>
+      <div className={`mt-6 grid min-w-0 items-center gap-6 ${c.image ? "md:grid-cols-2" : ""}`}>
+        {c.image && <Image unoptimized src={websiteImageUrl(c.image, privatePreview)} alt={c.imageAlt} width={900} height={600}
+          className="aspect-[3/2] h-auto w-full rounded-xl object-cover" loading="lazy" />}
+        <div className="min-w-0">
+          <h3 className="break-words text-xl font-bold">{c.title}</h3>
+          <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">{c.text}</p>
+          {p.price && <p className="mt-5 break-words text-2xl font-bold">{p.currency} {p.price}</p>}
+          {p.priceNote && <p className="mt-2 whitespace-pre-wrap break-words text-sm">{p.priceNote}</p>}
+          <Link prefetch={false} href={c.href}
+            className="mt-5 inline-flex min-h-11 max-w-full items-center justify-center rounded-lg border-2 border-current bg-white px-5 py-3 text-sm font-bold text-[#0B3D6E] underline underline-offset-4">
+            {c.label} →
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
 export function WebsiteHero({
   content: c,
   home = false,
   settings,
+  privatePreview = false,
 }: {
   content: WebsiteContent;
   home?: boolean;
   settings?: WebsiteSettings;
+  privatePreview?: boolean;
 }) {
   return (
     <section className={`website-hero ${home ? "website-hero-home" : ""}`}>
@@ -168,7 +208,7 @@ export function WebsiteHero({
           <div className="overflow-hidden rounded-[2rem] shadow-xl">
             <Image
               unoptimized
-              src={c.image}
+              src={websiteImageUrl(c.image, privatePreview)}
               alt={c.imageAlt}
               width={900}
               height={600}
@@ -191,16 +231,18 @@ export function WebsiteView({
   packageContent,
   testimonialContent,
   settings,
+  privatePreview = false,
 }: {
   content: WebsiteContent;
   home?: boolean;
   packageContent?: ReactNode;
   testimonialContent?: ReactNode;
   settings?: WebsiteSettings;
+  privatePreview?: boolean;
 }) {
   return (
     <>
-      <WebsiteHero content={content} home={home} settings={settings} />
+      <WebsiteHero content={content} home={home} settings={settings} privatePreview={privatePreview} />
       {home && (
         <div className="travel-container">
           <ul className="travel-proof-strip">
@@ -233,6 +275,7 @@ export function WebsiteView({
           sections={content.sections}
           packageContent={packageContent}
           testimonialContent={testimonialContent}
+          privatePreview={privatePreview}
         />
       </div>
     </>

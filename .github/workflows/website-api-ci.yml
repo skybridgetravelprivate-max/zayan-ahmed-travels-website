@@ -67,6 +67,7 @@ jobs:
       - name: Verify public presentation and durable receipt UI helpers
         run: |
           node --test src/lib/bsp-statement.test.mjs
+          node --test backend/packages/config/website-promotion.spec.cjs
           npm run test:website-presentation
           node --import ./backend/node_modules/tsx/dist/loader.mjs --test scripts/security-headers.spec.ts
           npm run test:receipt-retry
@@ -259,6 +260,17 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/zat-browser-ci" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.66.1
           node "$RUNNER_TEMP/zat-browser-ci/node_modules/playwright/cli.js" install --with-deps chromium
           ZAT_CI_PLAYWRIGHT_MODULE="$RUNNER_TEMP/zat-browser-ci/node_modules/playwright" node scripts/receivings-browser-acceptance.cjs
+
+      - name: Verify visual CMS banner and inquiry through isolated PostgreSQL and Chromium
+        if: github.event_name == 'pull_request'
+        env:
+          PGPASSWORD: synthetic_ci_only
+          DATABASE_URL: postgresql://zat_synthetic:synthetic_ci_only@127.0.0.1:55463/zat_synthetic_fullstack_browser_20261028
+          ZAT_SYNTHETIC_DATABASE_URL: postgresql://zat_synthetic:synthetic_ci_only@127.0.0.1:55463/zat_synthetic_fullstack_browser_20261028
+        run: |
+          createdb --host=127.0.0.1 --port=55463 --username=zat_synthetic zat_synthetic_fullstack_browser_20261028
+          npm run db:migrate:deploy --prefix backend
+          ZAT_PLAYWRIGHT_MODULE="$RUNNER_TEMP/zat-browser-ci/node_modules/playwright" timeout 180s node backend/scripts/website-cms-journey.cjs
 
       - name: Retain isolated browser review build
         if: github.event_name == 'pull_request'

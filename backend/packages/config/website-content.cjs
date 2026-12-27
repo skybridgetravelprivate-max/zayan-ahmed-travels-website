@@ -61,6 +61,34 @@ function image(value) {
     throw new Error("Choose an image from the website media library");
   return s;
 }
+function parsePromotion(value) {
+  const p = object(value, ["badge", "price", "currency", "priceNote", "background", "spacing", "alignment"]);
+  if (!/^(?:|(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?)$/.test(p.price) ||
+      typeof p.price !== "string" ||
+      !["PKR", "SAR", "USD"].includes(p.currency) ||
+      !["navy", "orange", "white", "sky"].includes(p.background) ||
+      !["compact", "comfortable", "generous"].includes(p.spacing) ||
+      !["left", "center", "right"].includes(p.alignment))
+    throw new Error("Invalid promotional banner settings");
+  return {
+    badge: text(p.badge, 80), price: p.price, currency: p.currency,
+    priceNote: text(p.priceNote, 160), background: p.background,
+    spacing: p.spacing, alignment: p.alignment,
+  };
+}
+function moveWebsiteSection(sections, fromId, toId) {
+  const from = sections.findIndex(s => s.id === fromId);
+  const to = sections.findIndex(s => s.id === toId);
+  if (from < 0 || to < 0 || from === to) return sections;
+  const next = [...sections];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+function websiteImageUrl(src, privatePreview = false) {
+  const match = /^\/api\/public\/website\/media\/([A-Za-z0-9_-]{1,80})$/.exec(src);
+  return privatePreview && match ? `/api/v1/website/media/${match[1]}/preview` : src;
+}
 function parseContent(value) {
   const c = object(value, [
     "schemaVersion",
@@ -92,14 +120,14 @@ function parseContent(value) {
     actionLabel: text(c.actionLabel, 60),
     actionHref: href(c.actionHref),
     sections: list(c.sections, 16).map((s) => {
-      object(s, ["id", "title", "description", "visible", "layout", "cards"]);
+      object(s, ["id", "title", "description", "visible", "layout", "cards", "promotion"]);
       if (
         !/^[a-z][a-z0-9-]{0,45}$/.test(s.id) ||
         typeof s.visible !== "boolean" ||
         !["cards", "banner", "testimonials"].includes(s.layout)
       )
         throw new Error("Invalid section");
-      return {
+      const section = {
         id: s.id,
         title: text(s.title, 120, true),
         description: text(s.description, 600),
@@ -122,6 +150,13 @@ function parseContent(value) {
           return item;
         }),
       };
+      if (s.promotion !== undefined) {
+        if (s.layout !== "banner" || section.cards.length !== 1 ||
+            !section.cards[0].href || !section.cards[0].label)
+          throw new Error("A promotional banner requires one card and an inquiry link");
+        section.promotion = parsePromotion(s.promotion);
+      }
+      return section;
     }),
   };
   if (
@@ -210,4 +245,4 @@ function mediaIds(content) {
     ),
   ];
 }
-module.exports = { parseContent, mediaIds, categories };
+module.exports = { parseContent, mediaIds, categories, moveWebsiteSection, websiteImageUrl };

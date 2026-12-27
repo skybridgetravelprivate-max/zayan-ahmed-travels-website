@@ -33,7 +33,7 @@ export default async function Preview({
           <Footer settings={content.settings} />
         </>
       ) : (
-        <WebsiteView content={content} home={slug === "home"} />
+          <WebsiteView content={content} home={slug === "home"} privatePreview />
       )}
     </>
   );

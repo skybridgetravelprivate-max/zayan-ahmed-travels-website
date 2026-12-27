@@ -248,6 +248,34 @@ test(
           ); // rendered as React text, never innerHTML
         },
       );
+      await t.test("promotional banner uses existing draft, publication and revision rollback without financial writes", async () => {
+        const before = { journals: await db.journalEntry.count(), leads: await db.lead.count() };
+        const banner = {
+          id: "synthetic-promotion", title: "Synthetic Umrah promotion", description: "No real package advertised", visible: true, layout: "banner" as const,
+          promotion: { badge: "Synthetic", price: "250000.01", currency: "PKR" as const, priceNote: "Synthetic only", background: "navy" as const, spacing: "compact" as const, alignment: "center" as const },
+          cards: [{ title: "Synthetic package", text: "No booking", image: "", imageAlt: "", href: "/get-free-quote?service=umrah", label: "Request quotation" }],
+        };
+        const content = { ...draft("Synthetic banner page"), sections: [banner] };
+        const promoSlug = `promo-${randomUUID()}`;
+        let promo = await cms.save(editor, promoSlug, { version: 0, content });
+        await assert.rejects(cms.publicPage(promoSlug), { status: 404 });
+        promo = await cms.transition(editor, promoSlug, "review", { version: promo.version });
+        await assert.rejects(cms.transition(editor, promoSlug, "publish", { version: promo.version }), { status: 403 });
+        promo = await cms.transition(actor, promoSlug, "publish", { version: promo.version });
+        const publishedVersion = promo.version;
+        assert.equal((await cms.publicPage(promoSlug)).content.sections[0].promotion?.price, "250000.01");
+        const edited = structuredClone(content); edited.sections[0].promotion.price = "300000.02";
+        promo = await cms.save(editor, promoSlug, { version: promo.version, content: edited });
+        assert.equal((await cms.publicPage(promoSlug)).content.sections[0].promotion?.price, "250000.01");
+        promo = await cms.transition(editor, promoSlug, "rollback", { version: promo.version, revision: publishedVersion });
+        assert.equal(promo.reviewState, "DRAFT");
+        assert.equal((promo.draft as unknown as WebsiteContent).sections[0].promotion?.price, "250000.01");
+        await assert.rejects(cms.transition(actor, promoSlug, "publish", { version: promo.version }), { status: 409 });
+        const bad = structuredClone(content); bad.sections[0].cards[0].image = "/api/public/website/media/not-registered"; bad.sections[0].cards[0].imageAlt = "Unavailable image";
+        await assert.rejects(cms.save(editor, promoSlug, { version: promo.version, content: bad }), { status: 400 });
+        assert.equal(await db.journalEntry.count(), before.journals);
+        assert.equal(await db.lead.count(), before.leads);
+      });
       Object.assign(process.env, {
         NODE_ENV: "test",
         DOCUMENT_UPLOADS_ENABLED: "true",
@@ -298,6 +326,10 @@ test(
             publicApi.media(image.id, { setHeader() {} } as never),
             { status: 404 },
           );
+          let previewBytes: Buffer | undefined;
+          await media.preview(image.id, req, { setHeader() {}, send(value: Buffer) { previewBytes = value; } } as never);
+          assert.deepEqual(previewBytes, b);
+          await assert.rejects(media.preview(image.id, { user: stranger } as never, { setHeader() {} } as never), { status: 403 });
           const privateDoc = await db.storedDocument.create({
             data: {
               fileName: "private.jpg",
@@ -355,6 +387,25 @@ test(
           );
           await assert.rejects(media.remove(image.id, req), { status: 400 });
           await assert.rejects(documents.delete(doc.id, req), { status: 400 });
+        },
+      );
+      await t.test(
+        "a banner-only media reference uses the existing publication gate",
+        async () => {
+          row = await cms.save(actor, slug, {
+            version: row.version,
+            content: { ...draft("Synthetic banner artwork"), sections: [{
+              id: "approved-banner", title: "Synthetic artwork", description: "Approved image", visible: true, layout: "banner",
+              promotion: { badge: "Synthetic", price: "", currency: "PKR", priceNote: "", background: "sky", spacing: "compact", alignment: "left" },
+              cards: [{ title: "Synthetic", text: "", image: `/api/public/website/media/${image.id}`, imageAlt: "Synthetic navy rectangle", href: "/get-free-quote?service=umrah", label: "Request quotation" }],
+            }] },
+          });
+          row = await cms.transition(actor, slug, "review", { version: row.version });
+          row = await cms.transition(actor, slug, "publish", { version: row.version });
+          assert.equal((await cms.publicPage(slug)).content.image, "");
+          let sent = false;
+          await publicApi.media(image.id, { setHeader() {}, send() { sent = true; } } as never);
+          assert.equal(sent, true);
         },
       );
       await t.test(
