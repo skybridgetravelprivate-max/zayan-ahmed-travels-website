@@ -2,7 +2,7 @@
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { WebsiteSections } from "@/components/website/WebsiteView";
 import { WebsitePreviewFrame } from "./WebsitePreviewFrame";
 import {
@@ -232,6 +232,18 @@ export function WebsiteWorkspace({
       promotion: { badge: "Umrah planning", price: "", currency: "PKR", priceNote: "Confirm dates, availability and inclusions with our travel desk.", background: "navy", spacing: "comfortable", alignment: "left" },
       cards: [{ title: "Your journey, our responsibility", text: "", image: "", imageAlt: "", href: "/get-free-quote?service=umrah", label: "Request an Umrah quotation" }],
     }] });
+  }
+  function beginDrag(e: DragEvent, id: string) {
+    if (!canEdit || busy) { e.preventDefault(); return; }
+    dragging.current = id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", id);
+  }
+  function dropSection(e: DragEvent, id: string) {
+    if (!dragging.current || !canEdit || busy) return;
+    e.preventDefault();
+    edit({ ...content, sections: moveWebsiteSection(content.sections, dragging.current, id) });
+    dragging.current = null;
   }
   function create() {
     if (dirty && !window.confirm("Discard unsaved edits and start a new page?"))
@@ -543,27 +555,31 @@ export function WebsiteWorkspace({
               {slug === "home" && <button type="button" className={button}
                 disabled={content.sections.length >= 16} onClick={addPromotion}>Add Umrah promotional banner</button>}
               <p className="text-sm text-muted">Drag a section handle onto another section to reposition it, or use Move up / Move down.</p>
+              <ol aria-label="Section order" className="grid gap-2 rounded-xl border border-line p-3">
+                {content.sections.map((s, i) => <li key={i}>
+                  <button type="button" className={`${button} w-full cursor-grab text-left`}
+                    draggable={!busy && canEdit} aria-label={`Reorder ${s.title}`}
+                    onDragStart={e => beginDrag(e, s.id)}
+                    onDragOver={e => { if (dragging.current) e.preventDefault(); }}
+                    onDrop={e => dropSection(e, s.id)}
+                    onDragEnd={() => { dragging.current = null; }}>
+                    ↕ {i + 1}. {s.title}{!s.visible ? " (hidden)" : ""}
+                  </button>
+                </li>)}
+              </ol>
               {content.sections.map((s, i) => (
                 <fieldset
                   key={i}
                   className="space-y-4 rounded-xl border border-line bg-sky-50/50 p-4"
                   onDragOver={(e) => { if (dragging.current) e.preventDefault(); }}
-                  onDrop={(e) => {
-                    if (!dragging.current || !canEdit || busy) return;
-                    e.preventDefault();
-                    edit({ ...content, sections: moveWebsiteSection(content.sections, dragging.current, s.id) });
-                    dragging.current = null;
-                  }}
+                  onDrop={e => dropSection(e, s.id)}
                 >
                   <legend className="px-2 font-bold">Section {i + 1}</legend>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className={button} draggable={!busy && canEdit}
                       aria-label={`Drag ${s.title}`}
-                      onDragStart={(e) => {
-                        dragging.current = s.id;
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", s.id);
-                      }} onDragEnd={() => { dragging.current = null; }}>Drag section ↕</button>
+                      onDragStart={e => beginDrag(e, s.id)}
+                      onDragEnd={() => { dragging.current = null; }}>Drag section ↕</button>
                     <button
                       type="button"
                       className={button}

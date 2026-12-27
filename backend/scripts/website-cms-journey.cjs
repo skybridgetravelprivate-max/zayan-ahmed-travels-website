@@ -319,8 +319,10 @@ async function main() {
     await bannerFields.getByLabel("Package price (optional)", { exact: true }).fill("250000.01");
     await bannerFields.getByLabel("Banner colour", { exact: true }).selectOption("orange");
     await bannerFields.getByLabel("Banner alignment", { exact: true }).selectOption("center");
-    await page.getByRole("button", { name: "Drag Plan your Umrah journey", exact: true })
-      .dragTo(page.getByRole("group", { name: "Section 1", exact: true }));
+    const sectionOrder = page.getByRole("list", { name: "Section order", exact: true });
+    await sectionOrder.getByRole("button", { name: "Reorder Plan your Umrah journey", exact: true })
+      .dragTo(sectionOrder.getByRole("button").first());
+    await page.waitForFunction(() => document.querySelector('[aria-label="Section order"] button')?.getAttribute("aria-label") === "Reorder Plan your Umrah journey");
     bannerFields = page.getByRole("group", { name: "Section 1", exact: true });
     assert.equal(await bannerFields.getByLabel("Section ID", { exact: true }).inputValue(), "umrah-promotion");
     const previewFrame = page.frameLocator('iframe[title="Website design preview"]');
