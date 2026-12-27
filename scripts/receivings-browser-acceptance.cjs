@@ -80,8 +80,9 @@ async function ready() {
     await page.getByText("No matching voucher submissions",{exact:true}).waitFor();
     const entryMenu=page.getByRole("button",{name:"Entry Voucher",exact:true});
     if(await entryMenu.getAttribute("aria-expanded")!=="true") await entryMenu.click();
-    assert.equal(await page.getByRole("link",{name:"View All JV",exact:true}).getAttribute("href"),"/admin/voucher-history?type=JOURNAL");
-    assert.equal(await page.getByRole("link",{name:"View All CV",exact:true}).getAttribute("href"),"/admin/voucher-history?type=CASH");
+    await page.locator("#navigation-entry-voucher").waitFor({state:"visible"});
+    assert.equal(await page.locator("#navigation-entry-voucher").getByRole("link",{name:/View All JV$/}).getAttribute("href"),"/admin/voucher-history?type=JOURNAL");
+    assert.equal(await page.locator("#navigation-entry-voucher").getByRole("link",{name:/View All CV$/}).getAttribute("href"),"/admin/voucher-history?type=CASH");
     await page.setViewportSize({width:320,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
     const staffContext=await browser.newContext();
