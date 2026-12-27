@@ -83,6 +83,15 @@ async function ready() {
     await page.locator("#navigation-entry-voucher").waitFor({state:"visible"});
     assert.equal(await page.locator("#navigation-entry-voucher").getByRole("link",{name:/View All JV$/}).getAttribute("href"),"/admin/voucher-history?type=JOURNAL");
     assert.equal(await page.locator("#navigation-entry-voucher").getByRole("link",{name:/View All CV$/}).getAttribute("href"),"/admin/voucher-history?type=CASH");
+    await page.goto("http://127.0.0.1:3083/admin");
+    const quick=page.locator(".accounting-quick-action");
+    const journalQuick=quick.filter({has:page.getByRole("heading",{name:"Entry Voucher",exact:true})});
+    const cashQuick=quick.filter({has:page.getByRole("heading",{name:"Cash Voucher",exact:true})});
+    assert.equal(await journalQuick.getByRole("link",{name:"View",exact:true}).getAttribute("href"),"/admin/voucher-history?type=JOURNAL");
+    assert.equal(await cashQuick.getByRole("link",{name:"View",exact:true}).getAttribute("href"),"/admin/voucher-history?type=CASH");
+    await cashQuick.getByRole("link",{name:"View",exact:true}).click();
+    await page.waitForURL("**/admin/voucher-history?type=CASH");
+    await page.getByText("28 vouchers · Page 1",{exact:true}).waitFor();
     await page.setViewportSize({width:320,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
     const staffContext=await browser.newContext();
