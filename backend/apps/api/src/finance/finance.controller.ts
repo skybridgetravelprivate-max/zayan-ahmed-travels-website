@@ -4,6 +4,8 @@ import { PaymentOperations, paymentSubmissionId, type PaymentInput } from "./pay
 import { money, type MoneyInput } from "./money";
 import { GlobalFinanceGuard } from "../auth/global-finance.guard";
 import { ReceiptOperations, receiptBatchDetails, receiptSubmissionId, type ReceiptInput } from "./receipt-operations";
+import { accountDirectory } from "./account-directory";
+import { manualVoucherHistory } from "./manual-voucher-history";
 import { BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import type { Request } from "express";
 import { PrismaService } from "../common/prisma.service";
@@ -35,6 +37,20 @@ export class FinanceController {
     private audit: AuditService,
     private accounting: AccountingService,
   ) {}
+
+  @Get("account-directory")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  accountDirectory(@Query() q: Record<string, string>, @Req() req: Request & { user: AuthUser }) {
+    return accountDirectory(this.prisma, req.user, q);
+  }
+
+  @Get("vouchers/history")
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermission("account.view")
+  voucherHistory(@Query() q: Record<string, string>, @Req() req: Request & { user: AuthUser }) {
+    return manualVoucherHistory(this.prisma, req.user, q);
+  }
 
   private async account(code: string) {
     return this.accounting.accountByCode(code);
