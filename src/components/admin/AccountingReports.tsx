@@ -10,7 +10,7 @@ type Report = { key: string; label: string; group: string };
 type Result = { rows: Record<string, unknown>[]; total: number; page: number; pageSize: number; dateBasis?: string; check?: { positionBalanced?: boolean; positionDifference?: string } };
 const control = "rounded border border-line bg-white px-3 py-2";
 const dated = (key: string) => !["receivables", "receivables-summary"].includes(key);
-const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance", "balance-sheet"].includes(key);
+const cutoff = (key: string) => ["trial-balance", "head-wise-trial-balance", "balance-sheet", "foreign-valuation"].includes(key);
 const stayFilters = (key: string) => ["ksa-arrival", "ksa-departure", "makkah-checkin", "makkah-checkout", "madinah-checkin", "madinah-checkout", "occ-makkah", "occ-madinah", "hotel-detail", "hotel-detail-2", "hotel-detail-3", "hotel-full"].includes(key);
 const statusFilter = (key: string) => stayFilters(key) || ["approval-booking", "approval-pax"].includes(key);
 const cell = (value: unknown) => value === null || value === undefined ? "—" : ["string", "number", "boolean"].includes(typeof value) ? String(value) : "—";
@@ -82,13 +82,14 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
       if (!headId || !chosenTo) { setError("Select an account head and end date."); return; }
       query.set("headId", headId);
     }
-    if (["account-ledger", "customer-ledger", "supplier-ledger", "customer-invoices", "foreign-account-ledger", "foreign-customer-ledger", "foreign-supplier-ledger"].includes(selected)) {
-      const field = selected.endsWith("account-ledger") ? "accountId" : "partyId";
+    if (["account-ledger", "customer-ledger", "supplier-ledger", "customer-invoices", "foreign-account-ledger", "foreign-customer-ledger", "foreign-supplier-ledger", "foreign-valuation"].includes(selected)) {
+      const field = selected.endsWith("account-ledger") || selected === "foreign-valuation" ? "accountId" : "partyId";
       const accountId = String(form.get(field) || "");
       if (!accountId) { setError("Select a ledger account."); return; }
       query.set(field, accountId);
     }
-    if (selected.startsWith("foreign-")) { query.set("currency", String(form.get("currency") || "")); if (!chosenFrom || !chosenTo) { setError("Select both foreign report dates."); return; } }
+    if (selected.startsWith("foreign-")) { query.set("currency", String(form.get("currency") || "")); if ((!cutoff(selected) && !chosenFrom) || !chosenTo) { setError("Select the required foreign report dates."); return; } }
+    if (selected === "foreign-valuation") { query.set("closingRoe", String(form.get("closingRoe") || "")); query.set("conversion", String(form.get("conversion") || "")); }
     if (selected === "consultant-activity") { const consultantId = String(form.get("consultantId") || ""); if (consultantId) query.set("consultantId", consultantId); if (!chosenFrom || !chosenTo) { setError("Select both consultant activity dates."); return; } }
     if (selected === "gds-tickets") { const gds = String(form.get("gds") || ""); if (gds) query.set("gds", gds); if (!chosenFrom || !chosenTo) { setError("Select both ticket sale dates."); return; } }
     if (selected === "recovery") { const partyId = String(form.get("partyId") || ""); if (partyId) query.set("partyId", partyId); if (!chosenFrom || !chosenTo) { setError("Select the invoice sale period and recovery cutoff."); return; } }
@@ -103,8 +104,9 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
     <header><h1>Reports</h1><p className="text-muted">Posted accounting and service reports across all branches. Super Admin access only.</p></header>
     <form onSubmit={submit} onChange={clearReport} onInvalidCapture={clearReport} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
-      {selected.endsWith("account-ledger") && <ReferenceInput field={{ name: "accountId", label: "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {(selected.endsWith("account-ledger") || selected === "foreign-valuation") && <ReferenceInput field={{ name: "accountId", label: selected === "foreign-valuation" ? "Monetary account (asset or liability)" : "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
       {selected.startsWith("foreign-") && <label>Currency<select name="currency" className={control} required>{quotationCurrencies.filter(code => code !== "PKR").map(code => <option key={code} value={code}>{code}</option>)}</select></label>}
+      {selected === "foreign-valuation" && <><label className="grid gap-1">Closing ROE<input name="closingRoe" className={control} type="text" inputMode="decimal" maxLength={18} pattern="[0-9]{1,9}(\.[0-9]{1,8})?" required /></label><label className="grid gap-1">Conversion<select name="conversion" className={control} required><option value="MULTIPLY">Foreign amount × ROE = PKR</option><option value="DIVIDE">Foreign amount ÷ ROE = PKR</option></select></label></>}
       {stayFilters(selected) && <><ReferenceInput key={`${selected}-hotel`} field={{ name: "hotelId", label: "Hotel (all if blank)", reference: "hotels", type: "String", required: false, nullable: true }} value="" disabled={loading} /><ReferenceInput key={`${selected}-customer`} field={{ name: "customerId", label: "Billing customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} /></>}
       {statusFilter(selected) && <label key={`${selected}-status`}>Record status (all if blank)<input name="status" className={control} maxLength={40} pattern={htmlPatterns.recordStatus} placeholder="For example CONFIRMED" /></label>}
       {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
@@ -115,6 +117,7 @@ export function AccountingReports({ initialReport = "" }: { initialReport?: stri
       {dated(selected) && <>{!cutoff(selected) && <label className="grid gap-1">From<input name="from" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={from} onChange={e => setFrom(e.target.value)} /></label>}<label className="grid gap-1">{selected === "trial-balance" ? "As of (UTC midnight)" : selected === "head-wise-trial-balance" ? "Through date (UTC)" : "To"}<input name="to" type={selected === "monthly-profit-loss" ? "month" : "date"} className={control} value={to} onChange={e => setTo(e.target.value)} /></label></>}
       <button className={control} disabled={loading || !selected}>Run report</button>
     </form>
+    {["foreign-cash-flow", "foreign-bank-flow", "foreign-valuation"].includes(selected) && <p>Quoted ledger amounts only; unquoted PKR entries are excluded and counted. Account-master opening amounts are excluded. This does not verify physical cash or a bank statement. Valuation uses your entered rate, shows debit-minus-credit differences for review and does not post a revaluation journal.</p>}
     {!dated(selected) && <p>Receivables show the current outstanding position; date filters do not apply.</p>}
     {error && <p role="alert">{error}</p>}
     {loading && <p role="status">Loading report…</p>}
