@@ -642,24 +642,24 @@ export function WebsiteWorkspace({
                         onChange={e => section(i, { promotion: { ...s.promotion!, price: e.target.value } })} />
                     </label>
                     <label className="block text-sm font-semibold">Promotional currency
-                      <select className={control} value={s.promotion.currency} onChange={e => section(i, { promotion: { ...s.promotion!, currency: e.target.value as NonNullable<WebsiteSection["promotion"]>["currency"] } })}>
+                      <select aria-label="Promotional currency" className={control} value={s.promotion.currency} onChange={e => section(i, { promotion: { ...s.promotion!, currency: e.target.value as NonNullable<WebsiteSection["promotion"]>["currency"] } })}>
                         {["PKR", "SAR", "USD"].map(c => <option key={c}>{c}</option>)}
                       </select>
                     </label>
                     <Text label="Price conditions" value={s.promotion.priceNote}
                       onChange={v => section(i, { promotion: { ...s.promotion!, priceNote: v } })} />
                     <label className="block text-sm font-semibold">Banner colour
-                      <select className={control} value={s.promotion.background} onChange={e => section(i, { promotion: { ...s.promotion!, background: e.target.value as NonNullable<WebsiteSection["promotion"]>["background"] } })}>
+                      <select aria-label="Banner colour" className={control} value={s.promotion.background} onChange={e => section(i, { promotion: { ...s.promotion!, background: e.target.value as NonNullable<WebsiteSection["promotion"]>["background"] } })}>
                         <option value="navy">Brand navy #0B3D6E</option><option value="orange">Brand orange #E86A17</option><option value="white">White</option><option value="sky">Light blue</option>
                       </select>
                     </label>
                     <label className="block text-sm font-semibold">Banner spacing
-                      <select className={control} value={s.promotion.spacing} onChange={e => section(i, { promotion: { ...s.promotion!, spacing: e.target.value as NonNullable<WebsiteSection["promotion"]>["spacing"] } })}>
+                      <select aria-label="Banner spacing" className={control} value={s.promotion.spacing} onChange={e => section(i, { promotion: { ...s.promotion!, spacing: e.target.value as NonNullable<WebsiteSection["promotion"]>["spacing"] } })}>
                         <option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="generous">Generous</option>
                       </select>
                     </label>
                     <label className="block text-sm font-semibold">Banner alignment
-                      <select className={control} value={s.promotion.alignment} onChange={e => section(i, { promotion: { ...s.promotion!, alignment: e.target.value as NonNullable<WebsiteSection["promotion"]>["alignment"] } })}>
+                      <select aria-label="Banner alignment" className={control} value={s.promotion.alignment} onChange={e => section(i, { promotion: { ...s.promotion!, alignment: e.target.value as NonNullable<WebsiteSection["promotion"]>["alignment"] } })}>
                         <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option>
                       </select>
                     </label>
@@ -829,7 +829,7 @@ export function WebsiteWorkspace({
             </fieldset>
           </form>
           {content.sections.some(s => s.promotion && s.visible) && <WebsitePreviewFrame>
-            <WebsiteSections sections={content.sections.filter(s => s.promotion)} />
+            <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion)} />
           </WebsitePreviewFrame>}
           <div className="flex flex-wrap gap-3">
             {selected && (

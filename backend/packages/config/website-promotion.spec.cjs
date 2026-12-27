@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { parseContent, mediaIds, moveWebsiteSection } = require("./website-content.cjs");
+const { parseContent, mediaIds, moveWebsiteSection, websiteImageUrl } = require("./website-content.cjs");
 const page = () => ({ schemaVersion: 1, category: "page", title: "Synthetic", summary: "", body: "", eyebrow: "", image: "", imageAlt: "", actionLabel: "", actionHref: "", sections: [] });
 const section = () => ({ id: "umrah-promotion", title: "Synthetic Umrah", description: "Written quotation required", visible: true, layout: "banner",
   promotion: { badge: "Synthetic", price: "999999999999.99", currency: "PKR", priceNote: "Subject to availability", background: "navy", spacing: "comfortable", alignment: "left" },
@@ -41,4 +41,11 @@ test("section relocation preserves all content and ignores unknown drag payloads
   assert.equal(moveWebsiteSection(rows, "external", "a"), rows);
   assert.equal(moveWebsiteSection(rows, "a", "a"), rows);
   assert.equal(JSON.stringify(rows), old);
+});
+test("only authenticated previews use private image endpoints; publication URLs stay intact", () => {
+  const src = "/api/public/website/media/synthetic-media";
+  assert.equal(websiteImageUrl(src), src);
+  assert.equal(websiteImageUrl(src, true), "/api/v1/website/media/synthetic-media/preview");
+  assert.equal(websiteImageUrl("/website-assets/approved.webp", true), "/website-assets/approved.webp");
+  assert.equal(websiteImageUrl(src + "/extra", true), src + "/extra");
 });

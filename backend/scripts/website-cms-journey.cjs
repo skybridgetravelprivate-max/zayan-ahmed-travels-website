@@ -23,7 +23,7 @@ async function main() {
   const db = new PrismaClient({ datasourceUrl: databaseUrl });
   const children = [];
   const logs = [];
-  let browser;
+  let browser, page;
   const origin = "http://127.0.0.1:55321", apiOrigin = origin;
   const checks = [];
   try {
@@ -163,7 +163,7 @@ async function main() {
       const url = new URL(route.request().url());
       return ["127.0.0.1", "localhost"].includes(url.hostname) ? route.continue() : route.abort();
     });
-    const page = await context.newPage();
+    page = await context.newPage();
     await page.goto(origin);
     await page.getByRole("heading", { level: 1, name: /Umrah made|Flights, Visa & Umrah/ }).waitFor();
     await page.screenshot({
@@ -492,7 +492,7 @@ async function main() {
       .click();
     await inquiryPage
       .getByRole("status")
-      .filter({ hasText: "Your message was received" })
+      .filter({ hasText: "Your Umrah inquiry was received" })
       .waitFor();
     const lead = await db.lead.findFirstOrThrow({
       where: { email: inquiryEmail },
@@ -532,6 +532,15 @@ async function main() {
       JSON.stringify(result, null, 2),
     );
     console.log(JSON.stringify(result));
+  } catch (error) {
+    if (page) {
+      console.error(JSON.stringify({ syntheticCmsDiagnostic: true, path: new URL(page.url()).pathname,
+        headings: await page.locator("h1,h2").allTextContents(),
+        alerts: await page.getByRole("alert").allTextContents(),
+        selects: await page.locator("select").evaluateAll(nodes => nodes.map(n => ({ label: n.getAttribute("aria-label"), disabled: n.disabled }))),
+      }));
+    }
+    throw error;
   } finally {
     if (browser) await browser.close();
     for (const child of children.reverse())

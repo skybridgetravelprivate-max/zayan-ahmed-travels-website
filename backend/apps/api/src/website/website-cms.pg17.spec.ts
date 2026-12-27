@@ -326,6 +326,10 @@ test(
             publicApi.media(image.id, { setHeader() {} } as never),
             { status: 404 },
           );
+          let previewBytes: Buffer | undefined;
+          await media.preview(image.id, req, { setHeader() {}, send(value: Buffer) { previewBytes = value; } } as never);
+          assert.deepEqual(previewBytes, b);
+          await assert.rejects(media.preview(image.id, { user: stranger } as never, { setHeader() {} } as never), { status: 403 });
           const privateDoc = await db.storedDocument.create({
             data: {
               fileName: "private.jpg",
@@ -383,6 +387,25 @@ test(
           );
           await assert.rejects(media.remove(image.id, req), { status: 400 });
           await assert.rejects(documents.delete(doc.id, req), { status: 400 });
+        },
+      );
+      await t.test(
+        "a banner-only media reference uses the existing publication gate",
+        async () => {
+          row = await cms.save(actor, slug, {
+            version: row.version,
+            content: { ...draft("Synthetic banner artwork"), sections: [{
+              id: "approved-banner", title: "Synthetic artwork", description: "Approved image", visible: true, layout: "banner",
+              promotion: { badge: "Synthetic", price: "", currency: "PKR", priceNote: "", background: "sky", spacing: "compact", alignment: "left" },
+              cards: [{ title: "Synthetic", text: "", image: `/api/public/website/media/${image.id}`, imageAlt: "Synthetic navy rectangle", href: "/get-free-quote?service=umrah", label: "Request quotation" }],
+            }] },
+          });
+          row = await cms.transition(actor, slug, "review", { version: row.version });
+          row = await cms.transition(actor, slug, "publish", { version: row.version });
+          assert.equal((await cms.publicPage(slug)).content.image, "");
+          let sent = false;
+          await publicApi.media(image.id, { setHeader() {}, send() { sent = true; } } as never);
+          assert.equal(sent, true);
         },
       );
       await t.test(

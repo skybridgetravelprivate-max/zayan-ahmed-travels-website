@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { WebsiteContent, WebsiteSection } from "@/lib/website-content";
+import { websiteImageUrl } from "@/lib/website-content";
 import { TravelIllustration } from "@/components/home/TravelIllustration";
 import { SearchCard } from "@/components/home/SearchCard";
 import { TravelIcon } from "@/components/ui/TravelIcon";
@@ -10,17 +11,19 @@ export function WebsiteSections({
   sections,
   packageContent,
   testimonialContent,
+  privatePreview = false,
 }: {
   sections: WebsiteSection[];
   packageContent?: ReactNode;
   testimonialContent?: ReactNode;
+  privatePreview?: boolean;
 }) {
   return (
     <>
       {sections
         .filter((s) => s.visible)
         .map((s) => s.promotion ? (
-          <PromotionalBanner key={s.id} section={s} />
+          <PromotionalBanner key={s.id} section={s} privatePreview={privatePreview} />
         ) : (
           <section
             id={s.id}
@@ -58,7 +61,7 @@ export function WebsiteSections({
                       <div className="aspect-[16/10] overflow-hidden bg-sky-50">
                         <Image
                           unoptimized
-                          src={c.image}
+                          src={websiteImageUrl(c.image, privatePreview)}
                           alt={c.imageAlt}
                           width={640}
                           height={400}
@@ -119,7 +122,7 @@ export function WebsiteSections({
     </>
   );
 }
-function PromotionalBanner({ section: s }: { section: WebsiteSection }) {
+function PromotionalBanner({ section: s, privatePreview }: { section: WebsiteSection; privatePreview: boolean }) {
   const p = s.promotion!;
   const c = s.cards[0];
   const colours = {
@@ -136,7 +139,7 @@ function PromotionalBanner({ section: s }: { section: WebsiteSection }) {
       <h2 className="break-words text-2xl font-bold sm:text-3xl">{s.title}</h2>
       <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">{s.description}</p>
       <div className={`mt-6 grid min-w-0 items-center gap-6 ${c.image ? "md:grid-cols-2" : ""}`}>
-        {c.image && <Image unoptimized src={c.image} alt={c.imageAlt} width={900} height={600}
+        {c.image && <Image unoptimized src={websiteImageUrl(c.image, privatePreview)} alt={c.imageAlt} width={900} height={600}
           className="aspect-[3/2] h-auto w-full rounded-xl object-cover" loading="lazy" />}
         <div className="min-w-0">
           <h3 className="break-words text-xl font-bold">{c.title}</h3>
@@ -156,10 +159,12 @@ export function WebsiteHero({
   content: c,
   home = false,
   settings,
+  privatePreview = false,
 }: {
   content: WebsiteContent;
   home?: boolean;
   settings?: WebsiteSettings;
+  privatePreview?: boolean;
 }) {
   return (
     <section className={`website-hero ${home ? "website-hero-home" : ""}`}>
@@ -203,7 +208,7 @@ export function WebsiteHero({
           <div className="overflow-hidden rounded-[2rem] shadow-xl">
             <Image
               unoptimized
-              src={c.image}
+              src={websiteImageUrl(c.image, privatePreview)}
               alt={c.imageAlt}
               width={900}
               height={600}
@@ -226,16 +231,18 @@ export function WebsiteView({
   packageContent,
   testimonialContent,
   settings,
+  privatePreview = false,
 }: {
   content: WebsiteContent;
   home?: boolean;
   packageContent?: ReactNode;
   testimonialContent?: ReactNode;
   settings?: WebsiteSettings;
+  privatePreview?: boolean;
 }) {
   return (
     <>
-      <WebsiteHero content={content} home={home} settings={settings} />
+      <WebsiteHero content={content} home={home} settings={settings} privatePreview={privatePreview} />
       {home && (
         <div className="travel-container">
           <ul className="travel-proof-strip">
@@ -268,6 +275,7 @@ export function WebsiteView({
           sections={content.sections}
           packageContent={packageContent}
           testimonialContent={testimonialContent}
+          privatePreview={privatePreview}
         />
       </div>
     </>

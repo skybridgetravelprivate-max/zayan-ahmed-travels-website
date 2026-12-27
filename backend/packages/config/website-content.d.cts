@@ -58,3 +58,4 @@ export function parseContent(value: unknown): WebsiteContent;
 export function mediaIds(value: WebsiteContent): string[];
 export const categories: string[];
 export function moveWebsiteSection(sections: WebsiteSection[], fromId: string, toId: string): WebsiteSection[];
+export function websiteImageUrl(src: string, privatePreview?: boolean): string;

@@ -85,6 +85,10 @@ function moveWebsiteSection(sections, fromId, toId) {
   next.splice(to, 0, item);
   return next;
 }
+function websiteImageUrl(src, privatePreview = false) {
+  const match = /^\/api\/public\/website\/media\/([A-Za-z0-9_-]{1,80})$/.exec(src);
+  return privatePreview && match ? `/api/v1/website/media/${match[1]}/preview` : src;
+}
 function parseContent(value) {
   const c = object(value, [
     "schemaVersion",
@@ -241,4 +245,4 @@ function mediaIds(content) {
     ),
   ];
 }
-module.exports = { parseContent, mediaIds, categories, moveWebsiteSection };
+module.exports = { parseContent, mediaIds, categories, moveWebsiteSection, websiteImageUrl };
