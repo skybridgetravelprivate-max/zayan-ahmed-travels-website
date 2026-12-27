@@ -20,7 +20,7 @@ export const ASSAN_NAVIGATION: NavigationSection[] = [
     report("bank-flow", "Daily Bank Flow", "daily-bank-flow", "bank"),
   ] },
   { label: "Vouchers", items: [
-    group("entry-voucher", "Entry Voucher", [link("entry-add", "Add", "/admin/vouchers", ["journal-voucher"]), link("entry-all", "View All", "/admin/manage/journals", ["journals"])]),
+    group("entry-voucher", "Entry Voucher", [link("entry-add", "Add", "/admin/vouchers", ["journal-voucher"]), link("entry-all", "View All", "/admin/manage/journals", ["journals"]), link("journal-add", "Add JV", "/admin/vouchers", ["journal-voucher"]), link("journal-all", "View All JV", "/admin/voucher-history?type=JOURNAL", ["journal-voucher"]), link("cash-add", "Add CV", "/admin/cash-vouchers", ["cash-voucher"]), link("cash-all", "View All CV", "/admin/voucher-history?type=CASH", ["cash-voucher"])]),
     group("general-invoice", "General Invoice", [link("general-add", "Entry Invoice", "/admin/invoices", ["new-service-invoice"]), link("general-all", "View All Invoice", "/admin/invoices?view=history#invoice-history", ["new-service-invoice"])]),
     group("quick-invoice", "Quick Invoice", [link("quick-add", "Entry Invoice", "/admin/invoices?mode=quick", ["new-service-invoice"]), link("quick-all", "View All Invoice", "/admin/invoices?mode=quick&view=history#invoice-history", ["new-service-invoice"])]),
     group("ticket-invoice", "Ticket Invoice", [link("ticket-add", "Full Ticket", "/admin/ticket-vouchers", ["new-ticket-voucher"]), link("ticket-all", "All F.Ticket", "/admin/ticket-invoices/issued?status=ISSUED", ["tickets"]), link("ticket-refunds", "All R.Ticket", "/admin/ticket-invoices/issued?status=REFUNDED", ["tickets"])]),

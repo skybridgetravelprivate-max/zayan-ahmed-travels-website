@@ -21,7 +21,7 @@ async function read(path: string) {
   return response.json();
 }
 
-export function AccountingReports({ initialReport = "", initialAccountId = "" }: { initialReport?: string; initialAccountId?: string }) {
+export function AccountingReports({ initialReport = "", initialAccountId = "", initialPartyId = "" }: { initialReport?: string; initialAccountId?: string; initialPartyId?: string }) {
   const [catalog, setCatalog] = useState<Report[]>([]);
   const [selected, setSelected] = useState("");
   const [from, setFrom] = useState("");
@@ -60,10 +60,12 @@ export function AccountingReports({ initialReport = "", initialAccountId = "" }:
   }, []);
 
   useEffect(() => {
-    if (initialReport !== "account-ledger" || !initialAccountId || openedAccount.current || !catalog.some(report => report.key === initialReport)) return;
+    const field = initialReport === "account-ledger" ? "accountId" : ["customer-ledger", "supplier-ledger"].includes(initialReport) ? "partyId" : "";
+    const id = field === "accountId" ? initialAccountId : initialPartyId;
+    if (!field || !id || openedAccount.current || !catalog.some(report => report.key === initialReport)) return;
     openedAccount.current = true;
-    void run(initialReport, new URLSearchParams({ accountId: initialAccountId }).toString());
-  }, [catalog, initialReport, initialAccountId, run]);
+    void run(initialReport, new URLSearchParams({ [field]: id }).toString());
+  }, [catalog, initialReport, initialAccountId, initialPartyId, run]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,7 +119,7 @@ export function AccountingReports({ initialReport = "", initialAccountId = "" }:
       {stayFilters(selected) && <><ReferenceInput key={`${selected}-hotel`} field={{ name: "hotelId", label: "Hotel (all if blank)", reference: "hotels", type: "String", required: false, nullable: true }} value="" disabled={loading} /><ReferenceInput key={`${selected}-customer`} field={{ name: "customerId", label: "Billing customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} /></>}
       {statusFilter(selected) && <label key={`${selected}-status`}>Record status (all if blank)<input name="status" className={control} maxLength={40} pattern={htmlPatterns.recordStatus} placeholder="For example CONFIRMED" /></label>}
       {selected === "head-wise-trial-balance" && <ReferenceInput field={{ name: "headId", label: "Account head", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
-      {["customer-ledger", "supplier-ledger", "customer-invoices", "foreign-customer-ledger", "foreign-supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected.endsWith("supplier-ledger") ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected.endsWith("supplier-ledger") ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value="" disabled={loading} />}
+      {["customer-ledger", "supplier-ledger", "customer-invoices", "foreign-customer-ledger", "foreign-supplier-ledger"].includes(selected) && <ReferenceInput key={selected} field={{ name: "partyId", label: selected.endsWith("supplier-ledger") ? "Ledger supplier" : selected === "customer-invoices" ? "Customer" : "Ledger customer", reference: selected.endsWith("supplier-ledger") ? "suppliers" : "customers", type: "String", required: true, nullable: false }} value={["customer-ledger","supplier-ledger"].includes(selected) ? initialPartyId : ""} disabled={loading} />}
       {selected === "consultant-activity" && <ReferenceInput field={{ name: "consultantId", label: "Consultant (all assigned if blank)", reference: "consultants", type: "String", required: false, nullable: true }} value="" disabled={loading} />}
       {selected === "gds-tickets" && <label>GDS<select name="gds" className={control}><option value="">All recorded and unknown providers</option><option value="NOT_RECORDED">Not recorded</option>{ticketGds.map(value => <option key={value} value={value}>{value}</option>)}</select></label>}
       {selected === "recovery" && <ReferenceInput field={{ name: "partyId", label: "Customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} />}

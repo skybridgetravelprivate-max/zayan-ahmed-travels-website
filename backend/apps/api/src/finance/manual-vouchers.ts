@@ -46,7 +46,7 @@ export async function postManualVoucher(db: PrismaService, accounting: Accountin
   return postParsedVoucher(db, accounting, audit, user, input, id);
 }
 
-async function postParsedVoucher(db: PrismaService, accounting: AccountingService, audit: AuditService, user: AuthUser, input: ReturnType<typeof voucherInput>, id: string) {
+async function postParsedVoucher(db: PrismaService, accounting: AccountingService, audit: AuditService, user: AuthUser, input: ReturnType<typeof voucherInput>, id: string, voucherType: "JOURNAL" | "CASH" | "BANK" = "JOURNAL") {
   if (input.lines.some(line => line.foreignPricing) && !user.defaultBranchId) throw new BadRequestException("Select a default branch before posting foreign currency lines");
   const hash = createHash("sha256").update(JSON.stringify({ ...input, branchId: user.defaultBranchId ?? null })).digest("hex");
   return db.$transaction(async tx => {
@@ -55,6 +55,8 @@ async function postParsedVoucher(db: PrismaService, accounting: AccountingServic
     if (saved) {
       const proof = await tx.auditLog.findUnique({ where: { id } });
       if ((proof?.after as { requestHash?: string } | null)?.requestHash !== hash) throw new ConflictException("Voucher submission changed or requires review. Do not post it again.");
+      const originalType = (proof?.after as { voucherType?: unknown } | null)?.voucherType;
+      if (originalType !== undefined && originalType !== voucherType) throw new ConflictException("This submission belongs to another voucher workflow");
       return saved;
     }
     const customers = [...new Set(input.lines.filter(line => line.partyType === "customer").map(line => line.partyId).filter((id): id is string => !!id))].sort();
@@ -85,7 +87,7 @@ async function postParsedVoucher(db: PrismaService, accounting: AccountingServic
     }
     await assertBaseCurrency(tx, { currency: "PKR" });
     const journal = await accounting.postJournal({ id, db: tx, date: new Date(input.date), memo: input.memo, lines: input.lines, userId: user.id, branchId: user.defaultBranchId, kind: "MANUAL", module: "accounts" });
-    await audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_VOUCHER", entity: "journalEntry", entityId: journal.id, after: { requestHash: hash } });
+    await audit.log({ id, db: tx, userId: user.id, action: "SUBMIT_VOUCHER", entity: "journalEntry", entityId: journal.id, after: { requestHash: hash, voucherType } });
     return journal;
   });
 }
@@ -108,11 +110,11 @@ export function cashVoucherInput(body: unknown, cashAccountId: string, kind: "ca
 export async function postCashVoucher(db: PrismaService, accounting: AccountingService, audit: AuditService, user: AuthUser, body: unknown, key: unknown) {
   const cash = await db.chartOfAccount.findUnique({ where: { code: "1100" } });
   if (!cash || cash.type !== "ASSET") throw new BadRequestException("Cash ledger account is unavailable");
-  return postParsedVoucher(db, accounting, audit, user, cashVoucherInput(body, cash.id), submissionId("manual-voucher", [user.id], key).replace(":", "_"));
+  return postParsedVoucher(db, accounting, audit, user, cashVoucherInput(body, cash.id), submissionId("manual-voucher", [user.id], key).replace(":", "_"), "CASH");
 }
 
 export async function postBankVoucher(db: PrismaService, accounting: AccountingService, audit: AuditService, user: AuthUser, body: unknown, key: unknown) {
   const bank = await db.chartOfAccount.findUnique({ where: { code: "1200" } });
   if (!bank || bank.type !== "ASSET") throw new BadRequestException("Bank ledger account is unavailable");
-  return postParsedVoucher(db, accounting, audit, user, cashVoucherInput(body, bank.id, "bank"), submissionId("manual-voucher", [user.id], key).replace(":", "_"));
+  return postParsedVoucher(db, accounting, audit, user, cashVoucherInput(body, bank.id, "bank"), submissionId("manual-voucher", [user.id], key).replace(":", "_"), "BANK");
 }
