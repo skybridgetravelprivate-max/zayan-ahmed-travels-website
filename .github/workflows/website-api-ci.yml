@@ -251,6 +251,15 @@ jobs:
           REVIEW_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/package-browser-review.cjs
 
+      - name: Verify invoice receivings in isolated Chromium
+        if: github.event_name == 'pull_request'
+        env:
+          REVIEW_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/zat-browser-ci" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.66.1
+          node "$RUNNER_TEMP/zat-browser-ci/node_modules/playwright/cli.js" install --with-deps chromium
+          ZAT_CI_PLAYWRIGHT_MODULE="$RUNNER_TEMP/zat-browser-ci/node_modules/playwright" node scripts/receivings-browser-acceptance.cjs
+
       - name: Retain isolated browser review build
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
