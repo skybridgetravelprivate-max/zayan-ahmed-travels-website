@@ -239,11 +239,11 @@ async function main() {
       "20 public/account routes respond; fictional inventory detail URLs return 404",
     );
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto(origin + "/admin/login");
+    await page.goto(origin + "/admin/login/super-admin");
     await page.getByLabel("Email or username").fill(admin.username);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page
-      .getByRole("button", { name: "Staff sign in", exact: true })
+      .getByRole("button", { name: "Super Admin sign in", exact: true })
       .click();
     await page.waitForURL("**/admin");
     await page.goto(origin + "/admin/website");

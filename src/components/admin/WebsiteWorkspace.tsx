@@ -545,7 +545,7 @@ export function WebsiteWorkspace({
               <p className="text-sm text-muted">Drag a section handle onto another section to reposition it, or use Move up / Move down.</p>
               {content.sections.map((s, i) => (
                 <fieldset
-                  key={s.id}
+                  key={i}
                   className="space-y-4 rounded-xl border border-line bg-sky-50/50 p-4"
                   onDragOver={(e) => { if (dragging.current) e.preventDefault(); }}
                   onDrop={(e) => {
