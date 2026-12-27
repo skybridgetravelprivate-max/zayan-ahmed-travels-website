@@ -78,7 +78,8 @@ async function ready() {
     await page.getByLabel("Search vouchers",{exact:true}).fill("does-not-exist");
     await page.getByRole("button",{name:"Filter vouchers",exact:true}).click();
     await page.getByText("No matching voucher submissions",{exact:true}).waitFor();
-    await page.getByRole("button",{name:"Entry Voucher",exact:true}).click();
+    const entryMenu=page.getByRole("button",{name:"Entry Voucher",exact:true});
+    if(await entryMenu.getAttribute("aria-expanded")!=="true") await entryMenu.click();
     assert.equal(await page.getByRole("link",{name:"View All JV",exact:true}).getAttribute("href"),"/admin/voucher-history?type=JOURNAL");
     assert.equal(await page.getByRole("link",{name:"View All CV",exact:true}).getAttribute("href"),"/admin/voucher-history?type=CASH");
     await page.setViewportSize({width:320,height:900});
