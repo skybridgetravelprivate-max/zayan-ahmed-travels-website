@@ -70,6 +70,7 @@ jobs:
           npm run test:website-presentation
           node --import ./backend/node_modules/tsx/dist/loader.mjs --test scripts/security-headers.spec.ts
           npm run test:receipt-retry
+          node --import ./backend/node_modules/tsx/dist/loader.mjs --test src/lib/invoice-receivings.test.ts
           node --conditions=react-server --import ./backend/node_modules/tsx/dist/loader.mjs --test src/lib/agency-request-recovery.test.ts src/lib/travel-inquiry.test.ts src/config/travel-guide.test.ts
           node --import ./backend/node_modules/tsx/dist/loader.mjs --test src/lib/communication-recovery.test.ts
 
@@ -249,6 +250,15 @@ jobs:
         env:
           REVIEW_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/package-browser-review.cjs
+
+      - name: Verify invoice receivings in isolated Chromium
+        if: github.event_name == 'pull_request'
+        env:
+          REVIEW_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/zat-browser-ci" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.66.1
+          node "$RUNNER_TEMP/zat-browser-ci/node_modules/playwright/cli.js" install --with-deps chromium
+          ZAT_CI_PLAYWRIGHT_MODULE="$RUNNER_TEMP/zat-browser-ci/node_modules/playwright" node scripts/receivings-browser-acceptance.cjs
 
       - name: Retain isolated browser review build
         if: github.event_name == 'pull_request'
