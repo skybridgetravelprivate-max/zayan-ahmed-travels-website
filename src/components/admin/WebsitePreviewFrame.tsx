@@ -24,6 +24,9 @@ export function WebsitePreviewFrame({ children }: { children: ReactNode }) {
           onLoad={(e) => {
             const doc = e.currentTarget.contentDocument;
             if (!doc) return;
+            // Carry only the public root's font classes, not workspace theme state.
+            doc.documentElement.className = document.documentElement.className;
+            doc.body.className = "bg-background font-sans text-foreground";
             for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
               const clone = doc.createElement("link");
               clone.rel = "stylesheet";

@@ -325,6 +325,11 @@ async function main() {
     assert.equal(await bannerFields.getByLabel("Section ID", { exact: true }).inputValue(), "umrah-promotion");
     const previewFrame = page.frameLocator('iframe[title="Website design preview"]');
     await previewFrame.getByText("PKR 250000.01", { exact: true }).waitFor();
+    const publicFont = await page.locator("body").evaluate(node => getComputedStyle(node).fontFamily);
+    await page.waitForFunction(expected => {
+      const doc = document.querySelector('iframe[title="Website design preview"]')?.contentDocument;
+      return doc?.body && doc.defaultView.getComputedStyle(doc.body).fontFamily === expected;
+    }, publicFont);
     for (const [device, width] of [["Mobile", 390], ["Tablet", 768], ["Desktop", 1280]]) {
       await page.getByRole("button", { name: device, exact: true }).click();
       assert.equal(await page.locator('iframe[title="Website design preview"]').getAttribute("width"), String(width));
