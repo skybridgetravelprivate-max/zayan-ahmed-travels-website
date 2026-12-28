@@ -17,3 +17,14 @@ test("quotation templates keep all protected blocks exactly once and moves never
  const order=[...defaultQuotationTemplate.order],before=JSON.stringify(order);assert.deepEqual(moveQuotationBlock(order,"items","details"),["items","details","totals","terms"]);assert.equal(JSON.stringify(order),before);assert.equal(moveQuotationBlock(order,"unknown","details"),order);
  for(const quotation of [null,[],{}, {order:["details","items","totals"],subheading:""},{order:["details","items","totals","totals"],subheading:""},{order:["details","items","cost","terms"],subheading:""},{...defaultQuotationTemplate,source:"customers"},{...defaultQuotationTemplate,subheading:"<script>"},{...defaultQuotationTemplate,subheading:"x".repeat(81)}])assert.throws(()=>parseDocumentLayout({...legacy,quotation}));
 });
+
+test("invoice and receipt templates have independent mandatory blocks and backward-compatible defaults",()=>{
+ const {defaultDocumentLayout,parseDocumentLayout}=require("./document-layout.cjs");
+ const base={...defaultDocumentLayout,serviceInvoice:{order:["terms","totals","items","details"],subheading:"Invoice guide"},receipt:{order:["totals","details","terms"],subheading:"Receipt guide"}};
+ assert.deepEqual(parseDocumentLayout(base),base);
+ for(const key of ["serviceInvoice","receipt"]){
+ for(const order of [[],["totals","totals","terms"],["details","totals","terms","arbitrary"],["details","totals"]])assert.throws(()=>parseDocumentLayout({...base,[key]:{order,subheading:""}}));
+ assert.throws(()=>parseDocumentLayout({...base,[key]:{...base[key],source:"supplierCost"}}));
+ }
+ assert.throws(()=>parseDocumentLayout({...base,receipt:{order:["details","items","totals","terms"],subheading:""}}));
+});

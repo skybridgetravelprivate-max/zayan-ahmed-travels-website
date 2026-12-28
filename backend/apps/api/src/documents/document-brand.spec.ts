@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
-import { DocumentPdfService,drawQuotation } from "./document-pdf.service";
+import { DocumentPdfService,drawQuotation,drawProtectedBody } from "./document-pdf.service";
 import { authorizeDocumentOwner } from "./document-scope";
 import type { AuthUser } from "../auth/auth.types";
 import { bookingDocumentUrl, bookingFieldSection } from "../../../../../src/lib/booking-presentation";
@@ -349,4 +349,20 @@ test("repeating quotation rows paginate without losing rows, terms or a single r
  const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));const response=Object.assign(stream,{setHeader:()=>{}});
  await pdf.pipeA4(response as never,"long-quote","INCLUDED",(doc,brand,selected)=>drawQuotation(doc,pdf,data,"INCLUDED",brand,selected),{template:"quotation"});await finished(stream);
  const bytes=Buffer.concat(chunks),text=pdfText(bytes);assert.ok((bytes.toString("latin1").match(/\/Type\s*\/Page\b/g)??[]).length>1);assert.equal((text.match(/LONG ITEM [0-9]+/g)??[]).length,100);assert.ok(text.includes("LONG ITEM 99"));for(const marker of ["LONG QUOTATION TERMS","LONG COMPANY TERMS","Net: 100.00"])assert.equal(text.split(marker).length-1,1);
+});
+
+test("invoice and receipt mandatory section permutations preserve actual PDF data and price exclusion",async()=>{
+ const permutations=(items:string[]):string[][]=>items.length?items.flatMap((item,index)=>permutations(items.filter((_,i)=>i!==index)).map(rest=>[item,...rest])):[[]];
+ for(const family of ["serviceInvoice","receipt"] as const){
+ for(const order of permutations(family==="receipt"?["details","totals","terms"]:["details","items","totals","terms"]))for(const mode of ["INCLUDED","EXCLUDED"] as const){
+ const layout={...defaultDocumentLayout,[family]:{order,subheading:"SYNTHETIC FAMILY GUIDE"}};
+ const pdf=new DocumentPdfService({companySettings:{findFirst:async()=>({terms:"SYNTHETIC COMPANY INSTRUCTIONS"})}} as never);
+ const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));
+ await pdf.pipeA4(Object.assign(stream,{setHeader:()=>{}}) as never,"synthetic-"+family,mode,(doc,brand,preset)=>{doc.text("Immutable document reference");drawProtectedBody(doc,preset,family,{details:()=>pdf.writeKV(doc,[["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC RECORDED ITEM"),totals:()=>pdf.customerLines(mode,[{label:"Recorded total",value:"123.45"},{label:"Supplier cost",value:"98765.43"}]).forEach(line=>doc.text(line.label+": "+line.value))},brand);},{template:family,layoutOverride:layout as never});
+ await finished(stream);const text=pdfText(Buffer.concat(chunks));
+ assert.ok(text.includes("SYNTHETIC CUSTOMER"));assert.ok(text.includes("SYNTHETIC FAMILY GUIDE"));assert.equal(text.split("SYNTHETIC COMPANY INSTRUCTIONS").length-1,1);
+ assert.equal(text.includes("123.45"),mode==="INCLUDED");assert.ok(!text.includes("98765.43"));
+ const markers={details:"SYNTHETIC CUSTOMER",items:"SYNTHETIC RECORDED ITEM",totals:"Recorded total",terms:"SYNTHETIC COMPANY INSTRUCTIONS"};const visible=order.filter(block=>block!=="totals"||mode==="INCLUDED");
+ for(let i=1;i<visible.length;i++)assert.ok(text.indexOf(markers[visible[i-1] as keyof typeof markers])<text.indexOf(markers[visible[i] as keyof typeof markers]));
+ }}
 });

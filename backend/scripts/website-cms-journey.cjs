@@ -530,6 +530,14 @@ async function main() {
     await page.getByLabel("umrah question 3 label",{exact:true}).fill("Please contact me");
     await page.getByLabel("umrah question 3 type",{exact:true}).selectOption("checkbox");
     await page.getByLabel("umrah question 3 required",{exact:true}).check();
+    await page.getByRole("button",{name:"Add umrah question",exact:true}).click();
+    await page.getByLabel("umrah question 4 label",{exact:true}).fill("Preferred date");
+    await page.getByLabel("umrah question 4 type",{exact:true}).selectOption("date");
+    const typedPreview=page.frameLocator('iframe[title="Website design preview"]').last();
+    assert.equal(await typedPreview.getByLabel("Preferred date (optional)",{exact:true}).getAttribute("type"),"date");
+    await page.getByLabel("umrah question 4 label",{exact:true}).fill("Preferred quantity");
+    await page.getByLabel("umrah question 4 type",{exact:true}).selectOption("number");
+    assert.equal(await typedPreview.getByLabel("Preferred quantity (optional)",{exact:true}).getAttribute("inputmode"),"decimal");
     const questionPreview=page.frameLocator('iframe[title="Website design preview"]').last();
     await questionPreview.getByRole("heading",{name:"Synthetic room preferences",exact:true}).waitFor();
     assert.equal(await questionPreview.getByRole("button",{name:"Preview only",exact:true}).isDisabled(),true);
@@ -540,7 +548,7 @@ async function main() {
     const formPreview=await context.newPage();await formPreview.goto(origin+"/admin/website/preview/site-settings");await formPreview.frameLocator('iframe[title="Website design preview"]').getByRole("heading",{name:"Synthetic room preferences",exact:true}).waitFor();assert.equal(await formPreview.frameLocator('iframe[title="Website design preview"]').getByRole("button",{name:"Preview only",exact:true}).isDisabled(),true);await formPreview.close();
     await page.getByRole("button",{name:"Submit for review",exact:true}).click();await page.getByRole("button",{name:"Publish reviewed content",exact:true}).click();await page.getByRole("status").filter({hasText:"Page publish completed"}).waitFor();
     const publicFormSettings=await (await anonymous.request.get(origin+"/api/public/website/pages/site-settings")).json();const publishedForm=publicFormSettings.content.settings.inquiryForms[0];
-    const validInquiry={type:"umrah",name:"Synthetic invalid attempt",email:"invalid-attempt-"+tag+"@example.test",phone:"03120000000",destination:"Madinah",travelDate:new Date(Date.now()+30*86400000).toISOString().slice(0,10),travellers:2,message:"Synthetic validation only",formDefinition:JSON.stringify(publishedForm),answers:Object.fromEntries(publishedForm.questions.map(q=>[q.id,q.kind==="checkbox"?true:q.kind==="select"?"Twin":"Near lift"]))};
+    const validInquiry={type:"umrah",name:"Synthetic invalid attempt",email:"invalid-attempt-"+tag+"@example.test",phone:"03120000000",destination:"Madinah",travelDate:new Date(Date.now()+30*86400000).toISOString().slice(0,10),travellers:2,message:"Synthetic validation only",formDefinition:JSON.stringify(publishedForm),answers:Object.fromEntries(publishedForm.questions.map(q=>[q.id,q.kind==="checkbox"?true:q.kind==="select"?"Twin":q.kind==="number"?"2.50":"Near lift"]))};
     for(const [body,status] of [[{...validInquiry,answers:{}},400],[{...validInquiry,formDefinition:"null"},409],[{...validInquiry,answers:{...validInquiry.answers,[publishedForm.questions[0].id]:"Forged option"}},400],[{...validInquiry,answers:{...validInquiry.answers,unknown:"x"}},400],[{...validInquiry,name:""},400]]){
       const response=await anonymous.request.post(origin+"/api/inquiries",{data:body});assert.equal(response.status(),status);
     }
@@ -574,6 +582,7 @@ async function main() {
     await inquiryPage.getByLabel("Room arrangement (required)",{exact:true}).selectOption("Twin");
     await inquiryPage.getByLabel("Preferred arrangement (required)",{exact:true}).fill("Near lift");
     await inquiryPage.getByLabel("Please contact me (required)",{exact:true}).check();
+    await inquiryPage.getByLabel("Preferred quantity (optional)",{exact:true}).fill("2.50");
     const submittedInquiry=inquiryPage.waitForRequest(request=>new URL(request.url()).pathname==="/api/inquiries"&&request.method()==="POST");
     await inquiryPage
       .getByRole("button", { name: "Send travel inquiry", exact: true })
@@ -590,8 +599,10 @@ async function main() {
     assert.ok(lead.notes.includes("Umrah"));
     assert.equal(await db.lead.count({ where: { email: inquiryEmail } }), 1);
     assert.equal(lead.source, "WEBSITE");
-    assert.ok(lead.notes.includes("Room arrangement: Twin"));assert.ok(lead.notes.includes("Preferred arrangement: Near lift"));assert.ok(lead.notes.includes("Please contact me: Yes"));
+    assert.ok(lead.notes.includes("Room arrangement: Twin"));assert.ok(lead.notes.includes("Preferred arrangement: Near lift"));assert.ok(lead.notes.includes("Please contact me: Yes"));assert.ok(lead.notes.includes("Preferred quantity: 2.50"));
     const sentInquiry=await submittedInquiry;const replay=await anonymous.request.post(origin+"/api/inquiries",{headers:{"Idempotency-Key":sentInquiry.headers()["idempotency-key"]},data:sentInquiry.postDataJSON()});assert.equal(replay.status(),200);assert.equal(await db.lead.count(),beforeFormLeads+1);
+    const numericQuestion=publishedForm.questions.find(q=>q.kind==="number");
+    const invalidNumber=await anonymous.request.post(origin+"/api/inquiries",{data:{...validInquiry,answers:{...validInquiry.answers,[numericQuestion.id]:"1e10"}}});assert.equal(invalidNumber.status(),400);
     assert.deepEqual(await financialCounts(),beforeFormFinancial);
     await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();
     const removed=await anonymous.request.post(origin+"/api/inquiries",{data:validInquiry});assert.equal(removed.status(),409);assert.equal(await db.lead.count(),beforeFormLeads+1);
@@ -615,7 +626,19 @@ async function main() {
     await page.getByRole("button",{name:"Move Financial totals up",exact:true}).click();
     assert.deepEqual(await quotationOrder.locator("li").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-quotation-block"))),["items","totals","details","terms"]);
     assert.deepEqual(await page.locator("[data-quotation-preview-block]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-quotation-preview-block"))),["items","totals","details","terms"]);
+    for(const title of ["Service invoice","Receipt"]){
+      await page.getByLabel("Enable "+title+" body designer",{exact:true}).check();
+      await page.getByLabel(title+" subheading",{exact:true}).fill("SYNTHETIC "+title+" GUIDE");
+      await page.getByRole("button",{name:"Move "+title+" totals up",exact:true}).click();
+    }
     await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    for(const [family,title] of [["serviceInvoice","Service invoice"],["receipt","Receipt"]]){
+      const list=page.getByRole("list",{name:title+" document blocks",exact:true});
+      const order=await list.locator("li").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-family-block")));
+      assert.ok(order.indexOf(family+"-totals")<order.indexOf(family+(family==="receipt"?"-details":"-items")));
+      for(const mode of ["INCLUDED","EXCLUDED"]){const result=await context.request.get(origin+"/api/v1/documents/layout-preview?template="+family+"&mode="+mode);assert.equal(result.status(),200);
+      const text=quotationPdfText(await result.body());assert.ok(text.includes("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT"));assert.ok(text.includes("SYNTHETIC "+title+" GUIDE"));assert.equal(text.includes("100.00"),mode==="INCLUDED");assert.equal(text.split("SYNTHETIC COMPANY TERMS").length-1,1);}
+    }
     const sampleLink=page.getByRole("link",{name:"Open saved draft PDF sample",exact:true});assert.equal(await sampleLink.getAttribute("href"),"/api/v1/documents/layout-preview?template=quotation");
     const sample=await context.request.get(origin+"/api/v1/documents/layout-preview?template=quotation");assert.equal(sample.status(),200);assert.match(sample.headers()["content-type"],/application\/pdf/);assert.match((await sample.body()).toString("latin1"),/^%PDF/);assert.equal(sample.headers()["cache-control"],"private, no-store");
     const sampleText=quotationPdfText(await sample.body());assert.ok(sampleText.includes("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT"));assert.ok(sampleText.includes("SYNTHETIC QUOTATION SUBHEADING"));assert.ok(sampleText.indexOf("SYNTHETIC ITEM A")<sampleText.indexOf("Net: 123.45"));assert.ok(sampleText.indexOf("Net: 123.45")<sampleText.indexOf("SYNTHETIC CUSTOMER"));assert.equal(sampleText.split("SYNTHETIC COMPANY TERMS").length-1,1);

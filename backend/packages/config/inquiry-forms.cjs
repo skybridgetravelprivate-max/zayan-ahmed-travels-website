@@ -11,7 +11,7 @@ function parseInquiryForms(value){
  services.add(f.service);const ids=new Set();
  return {service:f.service,title:text(f.title,80),questions:f.questions.map(rawQuestion=>{
  const q=object(rawQuestion,["id","kind","label","required","options"]);
- if(typeof q.id!=="string"||!/^q-[a-z0-9-]{1,32}$/.test(q.id)||ids.has(q.id)||!["text","select","checkbox"].includes(q.kind)||typeof q.required!=="boolean")throw new Error("Invalid inquiry question");
+ if(typeof q.id!=="string"||!/^q-[a-z0-9-]{1,32}$/.test(q.id)||ids.has(q.id)||!["text","select","checkbox","number","date"].includes(q.kind)||typeof q.required!=="boolean")throw new Error("Invalid inquiry question");
  ids.add(q.id);const result={id:q.id,kind:q.kind,label:text(q.label,60),required:q.required};
  if(q.kind==="select"){
  if(!Array.isArray(q.options)||q.options.length<1||q.options.length>8)throw new Error("Choose one to eight inquiry options");
@@ -38,6 +38,8 @@ function validateInquiryAnswers(form,body){
  }else{
  if(value!==undefined&&(typeof value!=="string"||value.length>120||/[\u0000-\u001f]/.test(value)))fields[key]="Use up to 120 characters on one line.";
  else {const answer=(value??"").trim();if(q.required&&!answer)fields[key]="Answer this question.";
+ else if(answer&&q.kind==="number"&&!/^-?(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(answer))fields[key]="Use a decimal number with up to nine whole digits and two decimal places.";
+ else if(answer&&q.kind==="date"&&(!/^\d{4}-\d{2}-\d{2}$/.test(answer)||!Number.isFinite(Date.parse(answer+"T00:00:00Z"))||new Date(answer+"T00:00:00Z").toISOString().slice(0,10)!==answer||answer<"1900-01-01"||answer>"2199-12-31"))fields[key]="Use a valid calendar date from 1900 to 2199.";
  else if(answer&&q.kind==="select"&&!q.options.includes(answer))fields[key]="Choose one of the listed options.";
  else if(answer)lines.push(q.label+": "+answer);}
  }

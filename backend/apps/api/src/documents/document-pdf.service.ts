@@ -17,7 +17,7 @@ export class DocumentPdfService {
   async company() { return this.prisma.companySettings.findFirst(); }
   parseMode(raw?: string): PriceMode { return String(raw || "").toUpperCase() === "EXCLUDED" ? "EXCLUDED" : "INCLUDED"; }
 
-  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand, layout?:DocumentLayout) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout; template?:"quotation" } = {}) {
+  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand, layout?:DocumentLayout) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout; template?:"quotation"|"serviceInvoice"|"receipt" } = {}) {
     const co = await this.company();
     const layoutRow=options.layoutOverride?null:await this.prisma.cmsPage?.findUnique({where:{slug:"document-layout"},select:{status:true,published:true}});
     const layout=options.layoutOverride?parseDocumentLayout(options.layoutOverride):layoutRow?.status==="PUBLISHED"?parseDocumentLayout((layoutRow.published as unknown as {documentLayout:unknown})?.documentLayout):undefined;
@@ -47,7 +47,7 @@ export class DocumentPdfService {
     header(); doc.on("pageAdded", header);
     try {
       draw(doc, brand,layout);
-      if (brand.terms && options.includeCompanyTerms !== false && !(options.template==="quotation"&&layout?.quotation)) {
+      if (brand.terms && options.includeCompanyTerms !== false && !(options.template&&layout?.[options.template])) {
         doc.moveDown().font("Helvetica-Bold").fontSize(9).fillColor(blue).text("Terms & instructions");
         doc.font("Helvetica").fontSize(8).fillColor("#455668").text(String(brand.terms).slice(0, 1200));
       }
@@ -116,4 +116,15 @@ export function drawQuotation(doc:PDFKit.PDFDocument,pdf:Pick<DocumentPdfService
  terms:()=>{if(!layout?.quotation)return;for(const [label,value] of [["Quotation terms",mode==="INCLUDED"?data.terms:undefined],["Terms & instructions",brand?.terms]]){if(value){doc.moveDown().font("Helvetica-Bold").fontSize(9).text(label!);doc.font("Helvetica").fontSize(8).text(String(value).slice(0,1200));}}},
  };
  for(const block of layout?.quotation?.order??["details","items","totals","terms"])sections[block]();
+}
+
+/** Mandatory server-owned sections; no arbitrary field/source/formula selection. */
+export function drawProtectedBody(doc:PDFKit.PDFDocument,layout:DocumentLayout|undefined,family:"serviceInvoice"|"receipt",sections:{details:()=>void;items?:()=>void;totals:()=>void},brand?:Brand){
+ const template=layout?.[family];
+ if(template?.subheading)doc.fontSize(10).text(template.subheading);
+ for(const block of template?.order??(family==="receipt"?["details","totals","terms"]:["details","items","totals","terms"])){
+ if(template)doc.font("Helvetica").fontSize(10);
+ if(block==="terms"){if(template&&brand?.terms){doc.moveDown().font("Helvetica-Bold").fontSize(9).text("Terms & instructions");doc.font("Helvetica").fontSize(8).text(brand.terms.slice(0,1200));}}
+ else sections[block as keyof typeof sections]?.();
+ }
 }

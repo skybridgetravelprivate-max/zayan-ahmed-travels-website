@@ -25,3 +25,13 @@ test("only the current published definition and allowlisted answers produce auth
  const maximum={...f,questions:Array.from({length:4},(_,i)=>({id:"q-"+i,kind:"text",label:"L".repeat(60),required:true}))};
  assert.ok(validateInquiryAnswers(maximum,{formDefinition:JSON.stringify(maximum),answers:Object.fromEntries(maximum.questions.map(q=>[q.id,"A".repeat(120)]))}).notes.length<800);
 });
+
+test("typed preference answers enforce decimal strings and real calendar dates without monetary coercion",()=>{
+ for(const [kind,valid,invalid] of [["number",["0","-12.34","999999999.99"],["1e3","NaN","Infinity","01","1.234","1000000000","1,000",12]],["date",["2000-02-29","2035-01-02"],["1900-02-29","2035-02-30","2035-13-01","2035-1-2","0000-01-01","2200-01-01",true]]]){
+ const f=parseInquiryForms([{service:"umrah",title:"Preferences",questions:[{id:"q-typed",kind,label:"Preference",required:true}]}])[0];
+ for(const value of valid)assert.equal(validateInquiryAnswers(f,{formDefinition:JSON.stringify(f),answers:{"q-typed":value}}).notes,"Additional inquiry preferences:\nPreference: "+value);
+ for(const value of invalid)assert.equal(validateInquiryAnswers(f,{formDefinition:JSON.stringify(f),answers:{"q-typed":value}}).ok,false);
+ assert.equal(validateInquiryAnswers(f,{formDefinition:JSON.stringify(f),answers:{"q-typed":""}}).ok,false);
+ const optional={...f,questions:f.questions.map(q=>({...q,required:false}))};assert.deepEqual(validateInquiryAnswers(optional,{formDefinition:JSON.stringify(optional)}),{ok:true,notes:""});
+ }
+});

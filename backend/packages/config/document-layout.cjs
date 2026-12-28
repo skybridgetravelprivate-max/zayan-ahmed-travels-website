@@ -2,19 +2,19 @@
 const documentLayoutSlug="document-layout";
 const quotationBlocks=["details","items","totals","terms"];
 const defaultQuotationTemplate={order:[...quotationBlocks],subheading:""};
-function parseQuotationTemplate(value){
- if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>!["order","subheading"].includes(k))||!Array.isArray(value.order)||value.order.length!==4||new Set(value.order).size!==4||value.order.some(k=>!quotationBlocks.includes(k))||typeof value.subheading!=="string"||value.subheading.length>80||/[^\x20-\x7E]|[<>]/.test(value.subheading))throw new Error("Use each protected quotation block once and a printable English subheading");
+function parseQuotationTemplate(value,blocks=quotationBlocks){
+ if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>!["order","subheading"].includes(k))||!Array.isArray(value.order)||value.order.length!==blocks.length||new Set(value.order).size!==blocks.length||value.order.some(k=>!blocks.includes(k))||typeof value.subheading!=="string"||value.subheading.length>80||/[^\x20-\x7E]|[<>]/.test(value.subheading))throw new Error("Use each protected quotation block once and a printable English subheading");
  return {order:[...value.order],subheading:value.subheading.trim()};
 }
 function moveQuotationBlock(order,from,to){const a=order.indexOf(from),b=order.indexOf(to);if(a<0||b<0||a===b)return order;const next=[...order];next.splice(a,1);next.splice(b,0,from);return next;}
 const defaultDocumentLayout={palette:"classic",tagline:"Your Journey, Our Responsibility.",agencySignature:"Authorized agency signatory",customerSignature:"Customer / traveller acknowledgement"};
 const documentPalettes={classic:{header:"#123e63",accent:"#f6a34b",line:"#e9953b"},ocean:{header:"#0c4a6e",accent:"#a5f3fc",line:"#67e8f9"},forest:{header:"#052e16",accent:"#bbf7d0",line:"#86efac"}};
 function parseDocumentLayout(value){
- if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>![...Object.keys(defaultDocumentLayout),"quotation"].includes(k))||typeof value.palette!=="string"||!Object.hasOwn(documentPalettes,value.palette))throw new Error("Use approved document layout fields and palette");
+ if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>![...Object.keys(defaultDocumentLayout),"quotation","serviceInvoice","receipt"].includes(k))||typeof value.palette!=="string"||!Object.hasOwn(documentPalettes,value.palette))throw new Error("Use approved document layout fields and palette");
  const result={palette:value.palette};
  for(const [key,max] of [["tagline",80],["agencySignature",60],["customerSignature",60]]){
  const text=value[key];if(typeof text!=="string"||text.length>max||/[^\x20-\x7E]|[<>]/.test(text)||((key==="agencySignature"||key==="customerSignature")&&!text.trim()))throw new Error("Use bounded printable English document labels for the existing PDF font");result[key]=text.trim();
- }if(value.quotation!==undefined)result.quotation=parseQuotationTemplate(value.quotation);return result;
+ }if(value.quotation!==undefined)result.quotation=parseQuotationTemplate(value.quotation);if(value.serviceInvoice!==undefined)result.serviceInvoice=parseQuotationTemplate(value.serviceInvoice);if(value.receipt!==undefined)result.receipt=parseQuotationTemplate(value.receipt,["details","totals","terms"]);return result;
 }
 function documentLayoutPalette(value){return documentPalettes[value?.palette??"classic"]??documentPalettes.classic;}
 module.exports={documentLayoutSlug,defaultDocumentLayout,parseDocumentLayout,documentLayoutPalette,quotationBlocks,defaultQuotationTemplate,moveQuotationBlock};
