@@ -113,7 +113,7 @@ export function drawQuotation(doc:PDFKit.PDFDocument,pdf:Pick<DocumentPdfService
  details:()=>pdf.writeKV(doc,[["Document no.",data.number],["Date",data.date],["Currency",data.currency],["Customer",data.customer]]),
  items:()=>{doc.fontSize(10);doc.moveDown();data.items.forEach(item=>doc.text(item.description+"  x"+item.quantity+(mode==="EXCLUDED"?"":"  "+item.selling)));},
  totals:()=>{doc.fontSize(10);pdf.customerLines(mode,data.totals).forEach(line=>doc.text(line.label+": "+line.value));},
- terms:()=>{if(!layout?.quotation)return;for(const [label,value] of [["Quotation terms",data.terms],["Terms & instructions",brand?.terms]]){if(value){doc.moveDown().font("Helvetica-Bold").fontSize(9).text(label!);doc.font("Helvetica").fontSize(8).text(String(value).slice(0,1200));}}},
+ terms:()=>{if(!layout?.quotation)return;for(const [label,value] of [["Quotation terms",mode==="INCLUDED"?data.terms:undefined],["Terms & instructions",brand?.terms]]){if(value){doc.moveDown().font("Helvetica-Bold").fontSize(9).text(label!);doc.font("Helvetica").fontSize(8).text(String(value).slice(0,1200));}}},
  };
  for(const block of layout?.quotation?.order??["details","items","totals","terms"])sections[block]();
 }
