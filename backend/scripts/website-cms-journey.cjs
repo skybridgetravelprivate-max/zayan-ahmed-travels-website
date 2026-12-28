@@ -493,6 +493,9 @@ async function main() {
     const themeVersion=(await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).version;
     await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),"ocean");
     assert.equal(await publicHome.locator('.website-card').first().evaluate(el=>getComputedStyle(el).borderRadius),"4px");
+    assert.equal(await publicHome.locator(".website-hero").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(12, 74, 110)");
+    assert.equal(await publicHome.locator(".travel-hero-title").evaluate(el=>getComputedStyle(el).color),"rgb(165, 243, 252)");
+    assert.equal(await publicHome.locator("footer").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(12, 74, 110)");
     const themedContact=await anonymous.newPage();await themedContact.goto(origin+"/contact");assert.equal(await themedContact.locator('.public-site').getAttribute("data-website-theme"),"ocean");await themedContact.close();
     await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-accent"),"forest");
     await page.getByRole("button",{name:"Dark mode",exact:true}).click();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-theme"),"dark");assert.equal(await page.locator('.accounting-workspace').evaluate(el=>getComputedStyle(el).getPropertyValue("--crm-link").trim()),"#86efac");

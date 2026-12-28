@@ -12,7 +12,7 @@ function parseWebsiteTheme(value){
 function websiteThemeStyle(value){
   if(value===undefined)return {};
   const t=parseWebsiteTheme(value),p=palettes[t.palette];
-  return {"--color-zayan-blue":p.primary,"--color-zayan-blue-dark":p.deep,"--color-zayan-orange":p.accent,"--color-zayan-orange-dark":p.deep,"--website-cta-bg":p.cta,"--website-cta-text":p.ctaText,"--website-cta-hover":p.hover,"--website-hero-bg":p.hero,"--website-radius":t.corners==="soft"?"12px":"4px","--website-section-space":t.spacing==="comfortable"?"2.5rem":"1.5rem"};
+  return {"--color-zayan-blue":p.primary,"--color-zayan-blue-dark":p.deep,"--color-zayan-orange":p.accent,"--color-zayan-orange-dark":p.deep,"--website-cta-bg":p.cta,"--website-cta-text":p.ctaText,"--website-cta-hover":p.hover,"--website-hero-bg":p.deep,"--website-radius":t.corners==="soft"?"12px":"4px","--website-section-space":t.spacing==="comfortable"?"2.5rem":"1.5rem"};
 }
 function workspaceThemeStyle(value,dark=false){
   if(value===undefined)return {};
