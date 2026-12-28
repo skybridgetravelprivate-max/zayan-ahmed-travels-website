@@ -1,4 +1,4 @@
-import {parseDocumentLayout,documentLayoutPalette,type DocumentLayout} from "../../../../packages/config/document-layout.cjs";
+import {protectedDocumentFamilies,parseDocumentLayout,documentLayoutPalette,type ProtectedDocumentFamily,type DocumentLayout} from "../../../../packages/config/document-layout.cjs";
 import { Injectable } from "@nestjs/common";
 import PDFDocument from "pdfkit";
 import type { Response } from "express";
@@ -17,7 +17,7 @@ export class DocumentPdfService {
   async company() { return this.prisma.companySettings.findFirst(); }
   parseMode(raw?: string): PriceMode { return String(raw || "").toUpperCase() === "EXCLUDED" ? "EXCLUDED" : "INCLUDED"; }
 
-  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand, layout?:DocumentLayout) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout; template?:"quotation"|"serviceInvoice"|"receipt" } = {}) {
+  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand, layout?:DocumentLayout) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout; template?:"quotation"|ProtectedDocumentFamily } = {}) {
     const co = await this.company();
     const layoutRow=options.layoutOverride?null:await this.prisma.cmsPage?.findUnique({where:{slug:"document-layout"},select:{status:true,published:true}});
     const layout=options.layoutOverride?parseDocumentLayout(options.layoutOverride):layoutRow?.status==="PUBLISHED"?parseDocumentLayout((layoutRow.published as unknown as {documentLayout:unknown})?.documentLayout):undefined;
@@ -119,10 +119,10 @@ export function drawQuotation(doc:PDFKit.PDFDocument,pdf:Pick<DocumentPdfService
 }
 
 /** Mandatory server-owned sections; no arbitrary field/source/formula selection. */
-export function drawProtectedBody(doc:PDFKit.PDFDocument,layout:DocumentLayout|undefined,family:"serviceInvoice"|"receipt",sections:{details:()=>void;items?:()=>void;totals:()=>void},brand?:Brand){
+export function drawProtectedBody(doc:PDFKit.PDFDocument,layout:DocumentLayout|undefined,family:ProtectedDocumentFamily,sections:{details:()=>void;items?:()=>void;totals:()=>void},brand?:Brand){
  const template=layout?.[family];
  if(template?.subheading)doc.fontSize(10).text(template.subheading);
- for(const block of template?.order??(family==="receipt"?["details","totals","terms"]:["details","items","totals","terms"])){
+ for(const block of template?.order??protectedDocumentFamilies[family]){
  if(template)doc.font("Helvetica").fontSize(10);
  if(block==="terms"){if(template&&brand?.terms){doc.moveDown().font("Helvetica-Bold").fontSize(9).text("Terms & instructions");doc.font("Helvetica").fontSize(8).text(brand.terms.slice(0,1200));}}
  else sections[block as keyof typeof sections]?.();

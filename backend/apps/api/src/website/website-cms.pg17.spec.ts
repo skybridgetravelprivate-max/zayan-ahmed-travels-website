@@ -465,7 +465,7 @@ test(
         const existing=await db.cmsPage.findUnique({where:{slug}});let row=await cms.save(actor,slug,{version:existing?.version??0,content:initial});const first=row.version;
         await assert.rejects(cms.read(editor,slug),{status:403});await assert.rejects(cms.revisions(editor,slug,row.version),{status:403});assert.equal((await cms.list(editor)).some(p=>p.slug===slug),false);
         await assert.rejects(cms.transition(actor,slug,"publish",{version:row.version}),{status:409});
-        row=await cms.save(actor,slug,{version:row.version,content:{...initial,documentLayout:{...layout,palette:"ocean",quotation:{order:["items","details","terms","totals"],subheading:"PG PROPOSAL"},serviceInvoice:{order:["totals","items","details","terms"],subheading:"PG INVOICE GUIDE"},receipt:{order:["totals","details","terms"],subheading:"PG RECEIPT GUIDE"}}}});
+        row=await cms.save(actor,slug,{version:row.version,content:{...initial,documentLayout:{...layout,palette:"ocean",quotation:{order:["items","details","terms","totals"],subheading:"PG PROPOSAL"},serviceInvoice:{order:["totals","items","details","terms"],subheading:"PG INVOICE GUIDE"},receipt:{order:["totals","details","terms"],subheading:"PG RECEIPT GUIDE"},ticketInvoice:{order:["items","totals","details","terms"],subheading:"PG TICKET GUIDE"},ticketRefund:{order:["totals","details","terms"],subheading:"PG REFUND GUIDE"},receiptBatch:{order:["items","totals","details","terms"],subheading:"PG BATCH GUIDE"}}}});
         row=await cms.transition(actor,slug,"review",{version:row.version});row=await cms.transition(actor,slug,"publish",{version:row.version});
         await assert.rejects(cms.publicPage(slug),{status:404});assert.equal((await cms.publicPages()).some(p=>p.slug===slug),false);
         assert.equal(((await db.cmsPage.findUniqueOrThrow({where:{slug}})).published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
@@ -495,6 +495,16 @@ test(
         }
         assert.equal(await sourceDocuments(),beforePrint);assert.deepEqual(await counts(),beforePrintCounts);
         await db.receipt.delete({where:{id:receipt.id}});await db.serviceInvoice.delete({where:{id:invoice.id}});
+        const ticket=await db.ticketSale.create({data:{ticketNumber:"SYN-TICKET-"+randomUUID(),branchId:branch.id,status:"CANCELLED",currency:"PKR",net:"123.45",paidAmount:"23.45",cost:"98765.43"}});
+        const refund=await db.ticketRefund.create({data:{ticketId:ticket.id,originalFare:"123.45",refundAmount:"12.34",netRefund:"12.34",reason:"PG REFUND REASON"}});
+        const ticketSources=async()=>JSON.stringify(await Promise.all([db.ticketSale.findUnique({where:{id:ticket.id}}),db.ticketRefund.findUnique({where:{id:refund.id}})]));const priorTickets=await ticketSources();
+        for(const family of ["ticketInvoice","ticketRefund"] as const)for(const mode of ["INCLUDED","EXCLUDED"] as const){
+          const pdf=new DocumentPdfService(db as never),original=pdf.pipeA4.bind(pdf),printed:string[]=[];pdf.pipeA4=(res,name,price,draw,options)=>original(res,name,price,(doc,brand,selected)=>{const text=doc.text.bind(doc);doc.text=((value:string,...args:unknown[])=>{printed.push(String(value));return (text as (...values:unknown[])=>PDFKit.PDFDocument)(value,...args);}) as typeof doc.text;draw(doc,brand,selected);},options);
+          const controller=new PdfController(db as never,pdf),stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));const response=Object.assign(stream,{setHeader:()=>{}}),id=family==="ticketInvoice"?ticket.id:refund.id;await controller[family](id,mode,response as never,{user:actor} as never);await finished(stream);assert.match(Buffer.concat(chunks).toString("latin1"),/^%PDF/);const text=printed.join("|");
+          assert.ok(text.includes(family==="ticketInvoice"?"PG TICKET GUIDE":"PG REFUND GUIDE"));assert.ok(!text.includes("98765.43"));assert.equal(text.includes(family==="ticketInvoice"?"Net: 123.45":"Net refund: 12.34"),mode==="INCLUDED");
+          await assert.rejects(controller[family](id,mode,{} as never,{user:{...actor,isSuperAdmin:false,permissions:["ticket.view"],branchIds:[],defaultBranchId:null}} as never),{status:404});
+        }
+        assert.equal(await ticketSources(),priorTickets);
         await assert.rejects(cms.save(actor,slug,{version:first,content:initial}),{status:409});
         row=await cms.transition(actor,slug,"rollback",{version:row.version,revision:first});assert.equal(row.reviewState,"DRAFT");assert.equal((row.draft as unknown as WebsiteContent).documentLayout!.palette,"classic");assert.equal((row.draft as unknown as WebsiteContent).documentLayout!.quotation,undefined);assert.equal((row.published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
         row=await cms.transition(actor,slug,"review",{version:row.version});row=await cms.transition(actor,slug,"publish",{version:row.version});await cms.transition(actor,slug,"unpublish",{version:row.version});assert.deepEqual(await counts(),before);

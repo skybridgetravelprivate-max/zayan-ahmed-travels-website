@@ -1,3 +1,4 @@
+import {protectedDocumentFamilies,type ProtectedDocumentFamily} from "../../../../packages/config/document-layout.cjs";
 import {WebsiteCmsService} from "../website/website-cms.service";
 import {parseContent} from "../../../../packages/config/website-content.cjs";
 import { readInvoiceForeignRefund } from "../workflows/foreign-invoice-refunds";
@@ -68,7 +69,7 @@ export class DocumentsController {
   @Get("layout-preview")
   @RequirePermission("settings.manage")
   async layoutPreview(@Req() req:Request&{user:AuthUser},@Res() res:Response,@Query("template") template:string|undefined,@Query("mode") mode:string|undefined){
-    if((template!==undefined&&!["quotation","serviceInvoice","receipt"].includes(template))||(mode!==undefined&&!["INCLUDED","EXCLUDED"].includes(mode)))throw new BadRequestException("Invalid document preview mode");
+    if((template!==undefined&&!["quotation",...Object.keys(protectedDocumentFamilies)].includes(template))||(mode!==undefined&&!["INCLUDED","EXCLUDED"].includes(mode)))throw new BadRequestException("Invalid document preview mode");
     const row=await new WebsiteCmsService(this.prisma,this.audit).read(req.user,"document-layout");
     const layout=parseContent(row.draft).documentLayout;
     if(!layout)throw new NotFoundException();
@@ -77,10 +78,10 @@ export class DocumentsController {
       doc.font("Helvetica-Bold").fontSize(13).text("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT");
       doc.font("Helvetica").fontSize(10);
       if(template==="quotation"){drawQuotation(doc,pdf,{number:"SYNTHETIC-QUOTE",date:"2035-01-02",currency:"PKR",customer:"SYNTHETIC CUSTOMER",items:[{description:"SYNTHETIC ITEM A",quantity:"2",selling:"50.00"},{description:"SYNTHETIC ITEM B",quantity:"1",selling:"23.45"}],totals:[{label:"Subtotal",value:"123.45"},{label:"Discount",value:"0.00"},{label:"Tax",value:"0.00"},{label:"Net",value:"123.45"}],terms:"SYNTHETIC QUOTATION TERMS"},pdf.parseMode(mode),{...brand,terms:"SYNTHETIC COMPANY TERMS"},layout);return;}
-      if(template==="serviceInvoice"||template==="receipt"){doc.fontSize(16).text(template==="receipt"?"Receipt SYNTHETIC-RECEIPT":"Service Invoice SYNTHETIC-INVOICE");drawProtectedBody(doc,layout,template,{details:()=>pdf.writeKV(doc,[["Document no.","SYNTHETIC-SAMPLE"],["Date","2035-01-02"],["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC SERVICE x2"+(mode==="EXCLUDED"?"":" @ 50.00 = 100.00")),totals:()=>{pdf.customerLines(pdf.parseMode(mode),[{label:template==="receipt"?"Amount":"Net",value:"100.00"}]).forEach(line=>doc.text(line.label+": "+line.value));}},{...brand,terms:"SYNTHETIC COMPANY TERMS"});return;}
+      if(template&&Object.hasOwn(protectedDocumentFamilies,template)){doc.fontSize(16).text(({serviceInvoice:"Service Invoice",receipt:"Receipt",ticketInvoice:"Ticket Invoice",ticketRefund:"Ticket Refund",receiptBatch:"Receipt Batch"}[template as ProtectedDocumentFamily])+" SYNTHETIC-SAMPLE");drawProtectedBody(doc,layout,template as ProtectedDocumentFamily,{details:()=>pdf.writeKV(doc,[["Document no.","SYNTHETIC-SAMPLE"],["Date","2035-01-02"],["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC SERVICE x2"+(mode==="EXCLUDED"?"":" @ 50.00 = 100.00")),totals:()=>{pdf.customerLines(pdf.parseMode(mode),[{label:template==="receipt"?"Amount":"Net",value:"100.00"}]).forEach(line=>doc.text(line.label+": "+line.value));}},{...brand,terms:"SYNTHETIC COMPANY TERMS"});return;}
       pdf.writeKV(doc,[["Document","Layout preview only"],["Reference","SYNTHETIC-SAMPLE"],["Amount","0.00 - example only"]]);
       doc.text("No customer, booking or financial record is read or created by this preview.");
-    },{layoutOverride:layout,includeCompanyTerms:false,template:template as "quotation"|"serviceInvoice"|"receipt"|undefined});
+    },{layoutOverride:layout,includeCompanyTerms:false,template:template as "quotation"|ProtectedDocumentFamily|undefined});
   }
 
   @Post("upload")
@@ -601,16 +602,17 @@ export class PdfController {
     if (quotation && (quotation.buying.baseAmount !== t.cost.toFixed(2) || quotation.selling.baseAmount !== t.net.toFixed(2) || t.currency !== "PKR")) throw new BadRequestException("Saved ticket quotation needs review");
     if (pricingSnapshot && (!quotation || quotation.buying.amount !== pricingSnapshot.buying || quotation.selling.amount !== pricingSnapshot.selling)) throw new BadRequestException("Saved ticket price adjustments need review");
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, t.ticketNumber || t.id, m, (doc) => {
+    return this.pdf.pipeA4(res, t.ticketNumber || t.id, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Ticket Invoice ${t.ticketNumber || t.id}${t.status === "CANCELLED" ? " - CANCELLED" : ""}`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"ticketInvoice",{details:()=>{this.pdf.writeKV(doc, [
         ["PNR / ticket", `${t.pnr?.pnr || "-"} / ${t.ticketNumber || "-"}`],
         ["Customer", t.customer?.fullName ?? t.passenger?.fullName ?? "-"],
         ["Airline", t.airline?.name || t.flightNumber || "-"],
         ["Sector", t.sector || "-"],
         ["Currency", t.currency],
       ]);
-      this.writeFlightItinerary(doc, itinerary);
+      },items:()=>{this.writeFlightItinerary(doc, itinerary);
+      },totals:()=>{
       if (m === "INCLUDED" && quotation) this.pdf.writeKV(doc, [["Selling quotation", `${quotation.selling.currency} ${quotation.selling.amount}`], ["Selling ROE (PKR per unit)", quotation.selling.roe]]);
       if (m === "INCLUDED" && detailedPricing && quotation) this.pdf.writeKV(doc, [
         ["Selling before adjustments", `${quotation.selling.currency} ${detailedPricing.sellingBase}`],
@@ -624,7 +626,8 @@ export class PdfController {
           { label: "Paid", value: String(t.paidAmount) },
         ])
         .forEach((l) => doc.text(`${l.label}: ${l.value}`));
-    });
+      }},brand);
+    },{template:"ticketInvoice"});
   }
 
   @Get("ticket-refund/:id")
@@ -641,21 +644,22 @@ export class PdfController {
     });
     if (!r) return res.status(404).send("Not found");
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, r.id, m, (doc) => {
+    return this.pdf.pipeA4(res, r.id, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Ticket Refund ${r.id}`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"ticketRefund",{details:()=>{this.pdf.writeKV(doc, [
         ["Ticket", r.ticket.ticketNumber || r.ticketId],
         ["Customer", r.ticket.customer?.fullName ?? "-"],
         ["Reason", r.reason || "-"],
         ["Date", r.refundedAt.toDateString()],
       ]);
-      this.pdf
+      },totals:()=>{this.pdf
         .customerLines(m, [
           { label: "Refund amount", value: String(r.refundAmount) },
           { label: "Net refund", value: String(r.netRefund) },
         ])
         .forEach((l) => doc.text(`${l.label}: ${l.value}`));
-    });
+      }},brand);
+    },{template:"ticketRefund"});
   }
 
   @Get("service-invoice/:id")
@@ -712,17 +716,18 @@ export class PdfController {
   @Get("receipt-batch/:id")
   async receiptBatch(@Param("id") id: string, @Query("mode") mode: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
     const batch = await receiptBatchDetails(this.prisma, req.user, id), m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, batch.batchNumber, m, doc => {
+    return this.pdf.pipeA4(res, batch.batchNumber, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Receipt Batch ${batch.batchNumber}`);
-      this.pdf.writeKV(doc, [["Date (UTC)", batch.createdAt.toISOString().slice(0, 10)], ["Customer", batch.customer.fullName], ["Branch", batch.branch.name], ["Method", batch.method], ["Currency", "PKR"]]);
-      for (const receipt of batch.receipts) {
+      drawProtectedBody(doc,layout,"receiptBatch",{details:()=>{this.pdf.writeKV(doc, [["Date (UTC)", batch.createdAt.toISOString().slice(0, 10)], ["Customer", batch.customer.fullName], ["Branch", batch.branch.name], ["Method", batch.method], ["Currency", "PKR"]]);
+      },items:()=>{for (const receipt of batch.receipts) {
         const invoice = receipt.serviceInvoice?.invoiceNumber || receipt.ticketSale?.ticketNumber || receipt.hotelBooking?.bookingNumber || receipt.transportBooking?.bookingNumber || receipt.booking?.bookingNumber || receipt.starBookingId || "Linked invoice";
         this.pdf.writeKV(doc, [["Receipt", receipt.receiptNo], ["Invoice", invoice]]);
         this.pdf.customerLines(m, [{ label: "Allocated receipt amount", value: receipt.amount.toFixed(2) }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
       }
-      this.pdf.customerLines(m, [{ label: "Total received", value: batch.amount.toFixed(2) }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
+      },totals:()=>{this.pdf.customerLines(m, [{ label: "Total received", value: batch.amount.toFixed(2) }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
       if (batch.notes) doc.text(batch.notes);
-    });
+      }},brand);
+    },{template:"receiptBatch"});
   }
 
   @Get("receipt/:id")

@@ -35,3 +35,16 @@ test("typed preference answers enforce decimal strings and real calendar dates w
  const optional={...f,questions:f.questions.map(q=>({...q,required:false}))};assert.deepEqual(validateInquiryAnswers(optional,{formDefinition:JSON.stringify(optional)}),{ok:true,notes:""});
  }
 });
+
+test("conditional fields use earlier authoritative selectors, reject forged hidden answers and enforce exact bounds",()=>{
+ const raw={service:"umrah",title:"Conditional preferences",questions:[{id:"q-parent",kind:"select",label:"Room",required:true,options:["Twin","Triple"]},{id:"q-count",kind:"number",label:"Quantity",required:true,minimum:"0.10",maximum:"999999999.99",showWhen:{questionId:"q-parent",equals:"Twin"}},{id:"q-date",kind:"date",label:"Preferred date",required:false,minimum:"2035-01-02",maximum:"2035-12-31"},{id:"q-text",kind:"text",label:"Note",required:false,maxLength:3}]};
+ const f=parseInquiryForms([raw])[0],check=answers=>validateInquiryAnswers(f,{formDefinition:JSON.stringify(f),answers});
+ assert.equal(check({"q-parent":"Twin","q-count":"0.10","q-date":"2035-01-02","q-text":"abc"}).ok,true);
+ assert.equal(check({"q-parent":"Twin","q-count":"999999999.99","q-date":"2035-12-31"}).ok,true);
+ for(const answers of [{"q-parent":"Twin"},{"q-parent":"Twin","q-count":"0.09"},{"q-parent":"Twin","q-count":"1e3"},{"q-parent":"Triple","q-count":"10"},{"q-parent":"Twin","q-count":"1","q-date":"2035-01-01"},{"q-parent":"Twin","q-count":"1","q-date":"2036-01-01"},{"q-parent":"Twin","q-count":"1","q-text":"abcd"}])assert.equal(check(answers).ok,false);
+ assert.deepEqual(check({"q-parent":"Triple"}),{ok:true,notes:"Additional inquiry preferences:\nRoom: Triple"});
+ for(const patch of [{minimum:"3",maximum:"2"},{minimum:1},{maxLength:3},{showWhen:{questionId:"q-date",equals:"yes"}},{showWhen:{questionId:"q-parent",equals:"Forged"}},{showWhen:{questionId:"q-count",equals:"1"}},{showWhen:{questionId:"q-parent",equals:"Twin",execute:"sql"}}])assert.throws(()=>parseInquiryForms([{...raw,questions:[raw.questions[0],{...raw.questions[1],...patch}]}]));
+ const {inquiryQuestionVisible}=require("./inquiry-forms.cjs");assert.equal(inquiryQuestionVisible({showWhen:{questionId:"q-check",equals:false}},{}),true);
+ const negative=parseInquiryForms([{service:"visa",title:"Signed",questions:[{id:"q-n",kind:"number",label:"Offset",required:true,minimum:"-10.20",maximum:"-0.10"}]}])[0];
+ for(const [value,ok] of [["-10.20",true],["-0.10",true],["-10.21",false],["0",false]])assert.equal(validateInquiryAnswers(negative,{formDefinition:JSON.stringify(negative),answers:{"q-n":value}}).ok,ok);
+});

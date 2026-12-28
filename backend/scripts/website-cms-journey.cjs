@@ -538,6 +538,12 @@ async function main() {
     await page.getByLabel("umrah question 4 label",{exact:true}).fill("Preferred quantity");
     await page.getByLabel("umrah question 4 type",{exact:true}).selectOption("number");
     assert.equal(await typedPreview.getByLabel("Preferred quantity (optional)",{exact:true}).getAttribute("inputmode"),"decimal");
+    await page.getByLabel("umrah question 4 minimum",{exact:true}).fill("1.00");await page.getByLabel("umrah question 4 maximum",{exact:true}).fill("5.00");
+    await page.getByLabel("umrah question 4 condition",{exact:true}).selectOption({label:"When Room arrangement"});await page.getByLabel("umrah question 4 matching answer",{exact:true}).selectOption("Twin");await page.getByLabel("umrah question 4 required",{exact:true}).check();
+    assert.equal(await typedPreview.getByLabel("Preferred quantity (required)",{exact:true}).count(),0);
+    await typedPreview.getByLabel("Room arrangement (required)",{exact:true}).selectOption("Twin");await typedPreview.getByLabel("Preferred quantity (required)",{exact:true}).fill("2.50");
+    await typedPreview.getByLabel("Room arrangement (required)",{exact:true}).selectOption("Triple");assert.equal(await typedPreview.getByLabel("Preferred quantity (required)",{exact:true}).count(),0);
+
     const questionPreview=page.frameLocator('iframe[title="Website design preview"]').last();
     await questionPreview.getByRole("heading",{name:"Synthetic room preferences",exact:true}).waitFor();
     assert.equal(await questionPreview.getByRole("button",{name:"Preview only",exact:true}).isDisabled(),true);
@@ -582,7 +588,7 @@ async function main() {
     await inquiryPage.getByLabel("Room arrangement (required)",{exact:true}).selectOption("Twin");
     await inquiryPage.getByLabel("Preferred arrangement (required)",{exact:true}).fill("Near lift");
     await inquiryPage.getByLabel("Please contact me (required)",{exact:true}).check();
-    await inquiryPage.getByLabel("Preferred quantity (optional)",{exact:true}).fill("2.50");
+    await inquiryPage.getByLabel("Preferred quantity (required)",{exact:true}).fill("2.50");
     const submittedInquiry=inquiryPage.waitForRequest(request=>new URL(request.url()).pathname==="/api/inquiries"&&request.method()==="POST");
     await inquiryPage
       .getByRole("button", { name: "Send travel inquiry", exact: true })
@@ -626,16 +632,16 @@ async function main() {
     await page.getByRole("button",{name:"Move Financial totals up",exact:true}).click();
     assert.deepEqual(await quotationOrder.locator("li").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-quotation-block"))),["items","totals","details","terms"]);
     assert.deepEqual(await page.locator("[data-quotation-preview-block]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-quotation-preview-block"))),["items","totals","details","terms"]);
-    for(const title of ["Service invoice","Receipt"]){
+    for(const title of ["Service invoice","Receipt","Ticket invoice","Ticket refund","Receipt batch"]){
       await page.getByLabel("Enable "+title+" body designer",{exact:true}).check();
       await page.getByLabel(title+" subheading",{exact:true}).fill("SYNTHETIC "+title+" GUIDE");
       await page.getByRole("button",{name:"Move "+title+" totals up",exact:true}).click();
     }
     await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
-    for(const [family,title] of [["serviceInvoice","Service invoice"],["receipt","Receipt"]]){
+    for(const [family,title] of [["serviceInvoice","Service invoice"],["receipt","Receipt"],["ticketInvoice","Ticket invoice"],["ticketRefund","Ticket refund"],["receiptBatch","Receipt batch"]]){
       const list=page.getByRole("list",{name:title+" document blocks",exact:true});
       const order=await list.locator("li").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-family-block")));
-      assert.ok(order.indexOf(family+"-totals")<order.indexOf(family+(family==="receipt"?"-details":"-items")));
+      assert.ok(order.indexOf(family+"-totals")<order.indexOf(family+(["receipt","ticketRefund"].includes(family)?"-details":"-items")));
       for(const mode of ["INCLUDED","EXCLUDED"]){const result=await context.request.get(origin+"/api/v1/documents/layout-preview?template="+family+"&mode="+mode);assert.equal(result.status(),200);
       const text=quotationPdfText(await result.body());assert.ok(text.includes("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT"));assert.ok(text.includes("SYNTHETIC "+title+" GUIDE"));assert.equal(text.includes("100.00"),mode==="INCLUDED");assert.equal(text.split("SYNTHETIC COMPANY TERMS").length-1,1);}
     }

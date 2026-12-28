@@ -1,6 +1,6 @@
 "use client";
 import { useRef, type DragEvent } from "react";
-import { defaultQuotationTemplate, moveQuotationBlock, type QuotationBlock, documentLayoutPalette, type DocumentLayout } from "../../../backend/packages/config/document-layout.cjs";
+import { protectedDocumentFamilies, type ProtectedDocumentFamily, defaultQuotationTemplate, moveQuotationBlock, type QuotationBlock, documentLayoutPalette, type DocumentLayout } from "../../../backend/packages/config/document-layout.cjs";
 export function DocumentLayoutFields({ value, onChange }: {
     value: DocumentLayout;
     onChange: (value: DocumentLayout) => void;
@@ -29,15 +29,15 @@ export function DocumentLayoutFields({ value, onChange }: {
  <div className="flex flex-wrap gap-2"><button type="button" aria-label={"Move " + labels[block] + " up"} disabled={index === 0} className="min-h-11 rounded border border-line px-3 disabled:opacity-50" onClick={() => move(block, value.quotation!.order[index - 1])}>Move up</button><button type="button" aria-label={"Move " + labels[block] + " down"} disabled={index === value.quotation!.order.length - 1} className="min-h-11 rounded border border-line px-3 disabled:opacity-50" onClick={() => move(block, value.quotation!.order[index + 1])}>Move down</button></div>
  </li>)}</ol></>}
  </fieldset>
- {(["serviceInvoice","receipt"] as const).map(family=><ProtectedFamilyFields key={family} family={family} value={value} onChange={onChange}/>)}
+ {(Object.keys(protectedDocumentFamilies) as ProtectedDocumentFamily[]).map(family=><ProtectedFamilyFields key={family} family={family} value={value} onChange={onChange}/>)}
  <figure aria-label="Document layout sample" className="overflow-hidden rounded border border-line bg-white text-slate-800"><div data-document-palette={value.palette} className="p-5" style={{ background: palette.header, color: "white" }}><strong>Company name from company profile</strong><p>{value.tagline}</p></div><div className="space-y-3 p-5"><p className="font-bold">SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT</p>{value.quotation ? <><h3>{value.quotation.subheading}</h3>{value.quotation.order.map(block => <div key={block} data-quotation-preview-block={block} className="rounded border border-line p-3"><strong>{labels[block]}</strong><p className="text-sm">{block === "items" ? "[Repeating recorded quotation item rows]" : block === "totals" ? "[Recorded selling totals - hidden in price-excluded mode]" : block === "terms" ? "[Company terms; quotation-specific terms in price-included mode only]" : "[Recorded number, date, currency and customer]"}</p></div>)}</> : <p>Existing document data and price controls</p>}<div className="grid gap-3 sm:grid-cols-2"><span>{value.agencySignature}</span><span>{value.customerSignature}</span></div><p className="border-t pt-3" style={{ borderColor: palette.line }}>Company name | Page 1 of 1</p></div><figcaption className="border-t border-line p-3 text-sm">Layout sample only. Save the draft and open its PDF sample to verify the actual PDF renderer. Publishing applies this presentation to subsequently generated PDFs.</figcaption></figure>
  </fieldset>;
 }
 
-function ProtectedFamilyFields({family,value,onChange}:{family:"serviceInvoice"|"receipt";value:DocumentLayout;onChange:(v:DocumentLayout)=>void}){
- const title=family==="receipt"?"Receipt":"Service invoice";const template=value[family];
+function ProtectedFamilyFields({family,value,onChange}:{family:ProtectedDocumentFamily;value:DocumentLayout;onChange:(v:DocumentLayout)=>void}){
+ const title={serviceInvoice:"Service invoice",receipt:"Receipt",ticketInvoice:"Ticket invoice",ticketRefund:"Ticket refund",receiptBatch:"Receipt batch"}[family];const template=value[family];
  const dragging=useRef<QuotationBlock|null>(null);
- const blocks:QuotationBlock[]=family==="receipt"?["details","totals","terms"]:["details","items","totals","terms"];
+ const blocks:QuotationBlock[]=protectedDocumentFamilies[family];
  const change=(order:QuotationBlock[],subheading=template?.subheading??"")=>onChange({...value,[family]:{order,subheading}});
  const move=(from:QuotationBlock,to:QuotationBlock)=>{if(template)change(moveQuotationBlock(template.order,from,to));};
  return <fieldset className="space-y-3 rounded border border-line p-4"><legend>{title} body designer</legend>

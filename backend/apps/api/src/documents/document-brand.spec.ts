@@ -1,5 +1,5 @@
 import {inflateSync} from "node:zlib";
-import {defaultDocumentLayout} from "../../../../packages/config/document-layout.cjs";
+import {protectedDocumentFamilies, type ProtectedDocumentFamily, defaultDocumentLayout} from "../../../../packages/config/document-layout.cjs";
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -353,8 +353,8 @@ test("repeating quotation rows paginate without losing rows, terms or a single r
 
 test("invoice and receipt mandatory section permutations preserve actual PDF data and price exclusion",async()=>{
  const permutations=(items:string[]):string[][]=>items.length?items.flatMap((item,index)=>permutations(items.filter((_,i)=>i!==index)).map(rest=>[item,...rest])):[[]];
- for(const family of ["serviceInvoice","receipt"] as const){
- for(const order of permutations(family==="receipt"?["details","totals","terms"]:["details","items","totals","terms"]))for(const mode of ["INCLUDED","EXCLUDED"] as const){
+ for(const family of Object.keys(protectedDocumentFamilies) as ProtectedDocumentFamily[]){
+ for(const order of permutations(protectedDocumentFamilies[family]))for(const mode of ["INCLUDED","EXCLUDED"] as const){
  const layout={...defaultDocumentLayout,[family]:{order,subheading:"SYNTHETIC FAMILY GUIDE"}};
  const pdf=new DocumentPdfService({companySettings:{findFirst:async()=>({terms:"SYNTHETIC COMPANY INSTRUCTIONS"})}} as never);
  const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));
