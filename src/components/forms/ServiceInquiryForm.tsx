@@ -410,7 +410,7 @@ export function ServiceInquiryForm({
         </>
       ) : null}
       {form?.questions.map(q=><label key={type+"-"+q.id} htmlFor={baseId+"-question-"+q.id} className="block text-sm font-medium sm:col-span-2">{q.label}{q.required?" (required)":" (optional)"}
-        {q.kind==="select"?<select id={baseId+"-question-"+q.id} name={"question-"+q.id} required={q.required} className={fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}><option value="">Choose an option</option>{q.options?.map(option=><option key={option} value={option}>{option}</option>)}</select>:<input id={baseId+"-question-"+q.id} name={"question-"+q.id} type={q.kind==="checkbox"?"checkbox":"text"} maxLength={120} required={q.required} className={q.kind==="checkbox"?"ml-3":fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}/>}
+        {q.kind==="select"?<select aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} required={q.required} className={fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}><option value="">Choose an option</option>{q.options?.map(option=><option key={option} value={option}>{option}</option>)}</select>:<input aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} type={q.kind==="checkbox"?"checkbox":"text"} maxLength={120} required={q.required} className={q.kind==="checkbox"?"ml-3":fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}/>}
         <FieldError id={baseId+"-question-"+q.id+"-error"} message={fieldErrors["question-"+q.id]}/>
       </label>)}
       <label

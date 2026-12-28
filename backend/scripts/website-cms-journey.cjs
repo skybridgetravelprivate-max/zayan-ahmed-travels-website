@@ -568,6 +568,7 @@ async function main() {
     await inquiryPage
       .locator('textarea[name="message"]')
       .fill("Synthetic inquiry only. No booking or payment requested.");
+    await inquiryPage.getByRole("heading",{name:"Synthetic room preferences",exact:true}).waitFor().catch(async error=>{console.error(JSON.stringify({stage:"published-inquiry-questions",path:new URL(inquiryPage.url()).pathname,headings:await inquiryPage.locator("h1,h2,h3").allTextContents(),questions:await inquiryPage.locator('[name^="question-"]').evaluateAll(elements=>elements.map(el=>({name:el.name,label:el.getAttribute("aria-label")})))}));throw error;});
     await inquiryPage.getByLabel("Room arrangement (required)",{exact:true}).selectOption("Twin");
     await inquiryPage.getByLabel("Preferred arrangement (required)",{exact:true}).fill("Near lift");
     await inquiryPage.getByLabel("Please contact me (required)",{exact:true}).check();
