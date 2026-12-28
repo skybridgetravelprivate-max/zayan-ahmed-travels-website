@@ -131,3 +131,21 @@ test("party ledger running totals preserve exact cents across receipt and credit
   const ledger = await new AccountingService(db as never, {} as never, {} as never).partyLedger("customer", "synthetic");
   assert.deepEqual(ledger.map(row => row.running), ["0.10", "0.30", "0.00"]);
 });
+
+import { printAccountingReport } from "./report-pdf";
+test("detailed statement PDF renders complete travel columns and exact balances using existing internal export",async()=>{
+  const captured:string[][]=[];
+  class StatementPdf extends DocumentPdfService {
+    override writeKV(doc:PDFKit.PDFDocument,rows:[string,string][]) { captured.push(...rows); super.writeKV(doc,rows); }
+  }
+  const pdf=new StatementPdf({companySettings:{findFirst:async()=>null}} as never);
+  const stream=new PassThrough(),chunks:Buffer[]=[],headers:Record<string,unknown>={};stream.on("data",chunk=>chunks.push(chunk));
+  const response=Object.assign(stream,{setHeader:(name:string,value:unknown)=>{headers[name]=value;}});
+  const rows=[{entry:"Opening",balance:"0.10"},{entry:"SYN-J",debit:"0.20",credit:"0.00",balance:"0.30",ticketNumber:"001234",pnr:"SYN-PNR",travelDateUTC:"2095-01-02",airline:"Synthetic airline",sector:"SYN-A/SYN-B"},{entry:"Closing",balance:"0.30"}];
+  await printAccountingReport(pdf,response as never,"customer-ledger","Customer detailed statement",{rows,total:3,dateBasis:"Same posted ledger, current source metadata"},{view:"detailed"});await finished(stream);
+  assert.match(Buffer.concat(chunks).toString("latin1"),/^%PDF/);
+  assert.ok(captured.some(([k,v])=>k==="ticket Number"&&v==="001234"));
+  assert.ok(captured.some(([k,v])=>k==="pnr"&&v==="SYN-PNR"));
+  assert.ok(captured.some(([k,v])=>k==="balance"&&v==="0.30"));
+  assert.equal(headers["Cache-Control"],"private, no-store");
+});
