@@ -21,7 +21,7 @@ async function read(path: string) {
   return response.json();
 }
 
-export function AccountingReports({ initialReport = "", initialAccountId = "", initialPartyId = "" }: { initialReport?: string; initialAccountId?: string; initialPartyId?: string }) {
+export function AccountingReports({ initialReport = "", initialAccountId = "", initialPartyId = "", initialView = "basic" }: { initialReport?: string; initialAccountId?: string; initialPartyId?: string; initialView?: string }) {
   const [catalog, setCatalog] = useState<Report[]>([]);
   const [selected, setSelected] = useState("");
   const [from, setFrom] = useState("");
@@ -64,8 +64,8 @@ export function AccountingReports({ initialReport = "", initialAccountId = "", i
     const id = field === "accountId" ? initialAccountId : initialPartyId;
     if (!field || !id || openedAccount.current || !catalog.some(report => report.key === initialReport)) return;
     openedAccount.current = true;
-    void run(initialReport, new URLSearchParams({ [field]: id }).toString());
-  }, [catalog, initialReport, initialAccountId, initialPartyId, run]);
+    void run(initialReport, new URLSearchParams({ [field]: id, view: initialView }).toString());
+  }, [catalog, initialReport, initialAccountId, initialPartyId, initialView, run]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -97,6 +97,7 @@ export function AccountingReports({ initialReport = "", initialAccountId = "", i
       if (!accountId) { setError("Select a ledger account."); return; }
       query.set(field, accountId);
     }
+    if (["account-ledger","customer-ledger","supplier-ledger"].includes(selected)) query.set("view",String(form.get("view") || "basic"));
     if (selected.startsWith("foreign-")) { query.set("currency", String(form.get("currency") || "")); if ((!cutoff(selected) && !chosenFrom) || !chosenTo) { setError("Select the required foreign report dates."); return; } }
     if (selected === "foreign-valuation") { query.set("closingRoe", String(form.get("closingRoe") || "")); query.set("conversion", String(form.get("conversion") || "")); }
     if (selected === "consultant-activity") { const consultantId = String(form.get("consultantId") || ""); if (consultantId) query.set("consultantId", consultantId); if (!chosenFrom || !chosenTo) { setError("Select both consultant activity dates."); return; } }
@@ -114,6 +115,7 @@ export function AccountingReports({ initialReport = "", initialAccountId = "", i
     <form onSubmit={submit} onChange={clearReport} onInvalidCapture={clearReport} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
       {(selected.endsWith("account-ledger") || selected === "foreign-valuation") && <ReferenceInput field={{ name: "accountId", label: selected === "foreign-valuation" ? "Monetary account (asset or liability)" : "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value={initialAccountId} disabled={loading} />}
+      {["account-ledger","customer-ledger","supplier-ledger"].includes(selected) && <label>Statement view<select aria-label="Statement view" name="view" defaultValue={initialView} className={control}><option value="basic">Basic ledger</option><option value="detailed">Detailed travel statement</option></select></label>}
       {selected.startsWith("foreign-") && <label>Currency<select name="currency" className={control} required>{quotationCurrencies.filter(code => code !== "PKR").map(code => <option key={code} value={code}>{code}</option>)}</select></label>}
       {selected === "foreign-valuation" && <><label className="grid gap-1">Closing ROE<input name="closingRoe" className={control} type="text" inputMode="decimal" maxLength={18} pattern="[0-9]{1,9}(\.[0-9]{1,8})?" required /></label><label className="grid gap-1">Conversion<select name="conversion" className={control} required><option value="MULTIPLY">Foreign amount × ROE = PKR</option><option value="DIVIDE">Foreign amount ÷ ROE = PKR</option></select></label></>}
       {stayFilters(selected) && <><ReferenceInput key={`${selected}-hotel`} field={{ name: "hotelId", label: "Hotel (all if blank)", reference: "hotels", type: "String", required: false, nullable: true }} value="" disabled={loading} /><ReferenceInput key={`${selected}-customer`} field={{ name: "customerId", label: "Billing customer (all if blank)", reference: "customers", type: "String", required: false, nullable: true }} value="" disabled={loading} /></>}

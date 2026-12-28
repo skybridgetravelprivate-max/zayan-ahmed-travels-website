@@ -43,7 +43,8 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/v1/reports/catalog") { json(res,200,[{key:"customer-ledger",label:"Customer ledger",group:"Accounting"},{key:"supplier-ledger",label:"Supplier ledger",group:"Accounting"},{key:"account-ledger",label:"Account ledger",group:"Accounting"}]);return; }
       if (/^\/api\/v1\/reports\/run\/(customer|supplier|account)-ledger$/.test(url.pathname)) {
         readQueries.push({kind:"ledger",method:req.method,query:Object.fromEntries(url.searchParams)});
-        json(res,200,{rows:[{entry:"Opening",debit:"0.00",credit:"0.00",balance:"0.10"},{entry:"Movement",debit:"0.20",credit:"0.00",balance:"0.30"},{entry:"Closing",debit:"0.00",credit:"0.00",balance:"0.30"}],total:3,page:1,pageSize:50});return;
+        const details=url.searchParams.get("view")==="detailed"?{travelDateUTC:"2035-02-01",ticketNumber:"SYN-TICKET-11",pnr:"SYN-PNR-11",airline:"Synthetic airline",sector:"SYN-A/SYN-B"}:{};
+        json(res,200,{rows:[{entry:"Opening",debit:"0.00",credit:"0.00",balance:"0.10"},{entry:"Movement",debit:"0.20",credit:"0.00",balance:"0.30",...details},{entry:"Closing",debit:"0.00",credit:"0.00",balance:"0.30"}],total:3,page:1,pageSize:50});return;
       }
       if (url.pathname === "/api/v1/finance/service-vouchers") { json(res, 200, { rows: ["a", "b"].map(s => ({ id: "syn-invoice-" + s, invoiceNumber: "SYN-INV-" + s.toUpperCase(), date: "2026-12-27T00:00:00.000Z", status: "POSTED", net: "0.10", cost: "0.02", paid: paid.get("syn-invoice-" + s) || "0.00", customer: { fullName: "Synthetic Customer" }, supplier: null })), total: 2, page: 1 }); return; }
       const source = /^\/api\/v1\/finance\/receipt-sources\/(serviceInvoiceId)\/(syn-invoice-[ab])$/.exec(url.pathname);

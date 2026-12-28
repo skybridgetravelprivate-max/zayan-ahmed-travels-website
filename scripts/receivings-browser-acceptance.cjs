@@ -61,10 +61,20 @@ async function ready() {
     await directory.getByText("11–12 of 12 accounts",{exact:true}).waitFor();
     const customer=directory.getByRole("row").filter({hasText:"Synthetic customer 11"});
     assert.match(await customer.getByRole("link",{name:"Ledger PDF",exact:true}).getAttribute("href"),/partyId=synthetic-customer-11/);
+    const detailedHref=await customer.getByRole("link",{name:"Detailed statement",exact:true}).getAttribute("href");
+    assert.match(detailedHref,/view=detailed$/);
     await customer.getByRole("link",{name:"Ledger",exact:true}).click();
     await page.waitForURL("**/admin/reports?report=customer-ledger&partyId=synthetic-customer-11");
     await page.getByRole("table",{name:"Customer ledger",exact:true}).waitFor();
     assert.equal(await page.getByRole("table",{name:"Customer ledger",exact:true}).getByRole("cell",{name:"0.30",exact:true}).count(),2);
+    await page.goto("http://127.0.0.1:3083"+detailedHref);
+    await page.getByRole("table",{name:"Customer ledger",exact:true}).getByRole("cell",{name:"SYN-PNR-11",exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Statement view",{exact:true}).getAttribute("name"),"view");
+    assert.match(await page.getByRole("link",{name:"Export CSV",exact:true}).getAttribute("href"),/view=detailed/);
+    assert.match(await page.getByRole("link",{name:"Open internal report PDF",exact:true}).getAttribute("href"),/view=detailed/);
+    await page.setViewportSize({width:320,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
+    await page.setViewportSize({width:1280,height:900});
     await page.goto("http://127.0.0.1:3083/admin/voucher-history?type=CASH");
     await page.getByRole("heading",{name:"Voucher history",exact:true}).waitFor();
     await page.getByText("28 vouchers · Page 1",{exact:true}).waitFor();
@@ -102,11 +112,16 @@ async function ready() {
     await staffPage.goto("http://127.0.0.1:3083/admin/voucher-history?type=CASH");
     await staffPage.getByRole("alert").filter({hasText:"Global voucher history requires Super Admin access"}).waitFor();
     assert.equal((await staffContext.request.get("http://127.0.0.1:3083/api/v1/finance/vouchers/history?type=CASH")).status(),403);
+    await staffPage.goto("http://127.0.0.1:3083/admin/reports?report=customer-ledger&partyId=synthetic-customer-11&view=detailed");
+    await staffPage.getByRole("alert").filter({hasText:"Global reports require Super Admin access"}).waitFor();
+    assert.equal((await staffContext.request.get("http://127.0.0.1:3083/api/v1/reports/run/customer-ledger?partyId=synthetic-customer-11&view=detailed")).status(),403);
     await staffContext.close();
     const evidence = await (await fetch("http://127.0.0.1:3083/__synthetic/evidence")).json();
     assert.equal(evidence.fixtureOnly, true); assert.equal(evidence.source, process.env.REVIEW_SOURCE_SHA); assert.equal(evidence.commits, 1); assert.equal(evidence.receipts, 1);
     assert.ok(evidence.readQueries.length>0 && evidence.readQueries.every(row=>row.method==="GET"));
     assert.ok(evidence.readQueries.some(row=>row.kind==="ledger"&&row.query.partyId==="synthetic-customer-11"));
+    assert.ok(evidence.readQueries.some(row=>row.kind==="ledger"&&row.query.view==="detailed"));
+    console.log("CI browser detailed statements PASS: linked travel view, PNR, preserved export filters, mobile containment and staff denial.");
     console.log("CI browser directory/history PASS: head filtering, pagination, linked ledger auto-load, unlinked cash denial, typed history/search, sidebar links, mobile and staff restrictions; all new requests read-only.");
     console.log("CI browser receivings PASS: exact remaining, overpayment rejected, lost reply, wrong-invoice recovery blocked, reload recovery, one synthetic receipt, desktop/mobile/dark.");
   } finally { if (browser) await browser.close(); fixture.kill("SIGTERM"); }
