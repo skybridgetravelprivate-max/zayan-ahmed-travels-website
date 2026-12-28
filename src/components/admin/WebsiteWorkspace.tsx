@@ -432,10 +432,10 @@ export function WebsiteWorkspace({
               {selected ? `Editing ${selected.slug}` : "Prepare a new draft"}
             </h2>
             <p className="mt-2 text-sm text-muted">
-              Use home for the homepage, site-settings for branding, or a page
+              {content.documentLayout?"Private document presentation. Save a draft, check its PDF sample, then review and publish for subsequent PDF generation.":<>Use home for the homepage, site-settings for branding, or a page
               slug such as flights, about, terms or refund-policy. Other slugs
               appear at /pages/your-slug. Travel entries are grouped by
-              category.
+              category.</>}
             </p>
             <fieldset disabled={busy || !canEdit} className="mt-5 space-y-5">
               {content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
