@@ -2,7 +2,7 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import type { Response } from "express";
 import { foreignLinePricing } from "../../../../packages/config/foreign-pricing.cjs";
 import { ReportsService } from "./reports.service";
@@ -74,6 +74,17 @@ test("PG17 five party reports reconcile isolated fixtures and export without cha
     await db.journalEntry.update({where:{id:reversal.id},data:{reversedOfId:original.id}});
     await post("customer",detailCustomer.id,"0.01","2095-01-03T00:00:00Z",false,undefined,"POSTED",{module:"ticket",id:"missing-synthetic-source",kind:"SALE"});
     await post("customer",detailCustomer.id,"0.02","2095-01-04T00:00:00Z");
+    const summaryCustomer=await db.customer.create({data:{customerNumber:randomUUID(),fullName:"Synthetic section summary"}});
+    await post("customer",summaryCustomer.id,"1.10","2095-12-31T23:59:59.999Z");
+    await db.journalEntry.create({data:{entryNumber:randomUUID(),date:new Date("2096-01-01T00:00:00Z"),status:"REVERSED",kind:"SALE",module:"ticket",lines:{create:[
+      {accountId:ar.id,partyType:"customer",partyId:summaryCustomer.id,debit:"0.10",credit:"0.00"},
+      {accountId:ar.id,partyType:"customer",partyId:summaryCustomer.id,debit:"0.20",credit:"0.00"},
+      {accountId:contra.id,debit:"0.00",credit:"0.30"}]}}});
+    await post("customer",summaryCustomer.id,"0.15","2096-01-01T00:00:00Z",true,undefined,"POSTED",{module:"ticket",id:randomUUID(),kind:"REVERSAL"});
+    await post("customer",summaryCustomer.id,"0.25","2096-01-31T23:59:59.999Z");
+    await post("customer",summaryCustomer.id,"99.00","2096-01-10T00:00:00Z",false,undefined,"DRAFT");
+    await post("customer",summaryCustomer.id,"888.00","2096-02-01T00:00:00Z");
+    await post("customer",otherCustomer.id,"999.00","2096-01-10T00:00:00Z");
     const reports = new ReportsService(db as never, {} as never), controller = new ReportsController(db as never, reports);
     const snapshot = () => Promise.all([db.journalEntry.findMany({ orderBy: { id: "asc" }, include: { lines: { orderBy: { id: "asc" } } } }), db.customer.findMany({ orderBy: { id: "asc" } }), db.supplier.findMany({ orderBy: { id: "asc" } }), db.serviceInvoice.findMany({ orderBy: { id: "asc" } }), db.auditLog.count()]);
     const before = await snapshot();
@@ -152,6 +163,27 @@ test("PG17 five party reports reconcile isolated fixtures and export without cha
       assert.deepEqual(accountDetail.rows.map(r=>r.balance),accountBasic.rows.map(r=>r.balance));
       await assert.rejects(reports.run("customer-ledger",{...q,view:"unknown"}),{status:400});
       assert.doesNotMatch(JSON.stringify(detail),/passport|requestHash|supplierCost|unitCost/);
+    });
+    await t.test("section summaries reconcile all lines with distinct vouchers and preserve complete filtered exports",async()=>{
+      const query={partyId:summaryCustomer.id,from:"2096-01-01",to:"2096-01-31",view:"summary"};
+      const summary=await reports.run("customer-ledger",query),basic=await reports.run("customer-ledger",{...query,view:"basic"});
+      assert.equal(summary.total,5);assert.equal(summary.rows[0].section,"Opening");assert.equal(summary.rows[0].balance,"1.10");
+      assert.equal(summary.rows.at(-1)!.section,"Closing");assert.equal(summary.rows.at(-1)!.balance,"1.50");
+      assert.equal(summary.rows.at(-1)!.balance,basic.rows.at(-1)!.balance);
+      const sale=summary.rows.find(r=>r.section==="ticket"&&r.type==="SALE")!;
+      assert.equal(sale.lines,2);assert.equal(sale.vouchers,1);assert.equal(sale.debit,"0.30");assert.equal(sale.net,"0.30");
+      assert.equal(summary.rows.find(r=>r.type==="REVERSAL")!.net,"-0.15");
+      assert.equal(summary.totals.debit,"0.55");assert.equal(summary.totals.credit,"0.15");assert.equal(summary.totals.count,3);
+      assert.equal(summary.rows.slice(1,-1).reduce((n,r)=>n+Number(r.lines),0),4);
+      assert.equal(summary.rows[0].vouchers,0);assert.equal(summary.rows.at(-1)!.vouchers,0);
+      assert.deepEqual((await reports.run("customer-ledger",{...query,page:"2",pageSize:"2"})).rows,summary.rows.slice(2,4));
+      const headers:Record<string,unknown>={};let csv="";
+      await controller.run("customer-ledger",{...query,format:"csv",page:"99",pageSize:"1"},{setHeader:(k:string,v:unknown)=>{headers[k]=v;},send:(v:string)=>{csv=v;}} as never);
+      assert.equal(csv.split("\r\n").length,6);assert.match(csv,/'-0.15/);assert.match(csv,/"vouchers"/);assert.match(csv,/"Closing"/);assert.equal(headers["Content-Type"],"text/csv");
+      const supplier=await reports.run("supplier-ledger",{partyId:detailSupplier.id,from:"2095-01-01",to:"2095-01-31",view:"summary"});assert.equal(supplier.rows.at(-1)!.balance,"-0.15");assert.equal(supplier.totals.count,1);
+      const account=await reports.run("account-ledger",{accountId:ar.id,from:query.from,to:query.to,view:"summary"});assert.equal(account.totals.debit,"999.55");assert.equal(new Prisma.Decimal(String(account.rows.at(-1)!.balance)).minus(String(account.rows[0].balance)).toFixed(2),"999.40");
+      const empty=await reports.run("customer-ledger",{...query,from:"2096-03-01",to:"2096-03-31"});assert.equal(empty.total,2);assert.equal(empty.totals.count,0);assert.equal(empty.totals.debit,"0.00");assert.equal(empty.rows[0].balance,empty.rows[1].balance);
+      assert.match(summary.dateBasis!,/section-order balances/);
     });
     assert.deepEqual(await snapshot(), before, "all five report and export paths must leave fixture records unchanged");
   } finally { await db.$disconnect(); }

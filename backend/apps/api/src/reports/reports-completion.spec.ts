@@ -149,3 +149,13 @@ test("detailed statement PDF renders complete travel columns and exact balances 
   assert.ok(captured.some(([k,v])=>k==="balance"&&v==="0.30"));
   assert.equal(headers["Cache-Control"],"private, no-store");
 });
+
+test("section summary PDF preserves distinct voucher counts, signed net and full opening/closing",async()=>{
+  const captured:string[][]=[];
+  class SummaryPdf extends DocumentPdfService { override writeKV(doc:PDFKit.PDFDocument,rows:[string,string][]) {captured.push(...rows);super.writeKV(doc,rows);} }
+  const pdf=new SummaryPdf({companySettings:{findFirst:async()=>null}} as never),stream=new PassThrough(),chunks:Buffer[]=[],headers:Record<string,unknown>={};stream.on("data",chunk=>chunks.push(chunk));
+  const response=Object.assign(stream,{setHeader:(k:string,v:unknown)=>{headers[k]=v;}});
+  const rows=[{section:"Opening",balance:"1.10",debit:"0.00",credit:"0.00",vouchers:0},{section:"ticket",type:"REVERSAL",debit:"0.00",credit:"0.15",net:"-0.15",vouchers:1,lines:2,balance:"0.95"},{section:"Closing",balance:"0.95",debit:"0.00",credit:"0.00",vouchers:0}];
+  await printAccountingReport(pdf,response as never,"customer-ledger","Section summaries",{rows,total:3,dateBasis:"Recorded module/type; section-order balance"},{view:"summary"});await finished(stream);
+  assert.match(Buffer.concat(chunks).toString("latin1"),/^%PDF/);assert.ok(captured.some(([k,v])=>k==="net"&&v==="-0.15"));assert.ok(captured.some(([k,v])=>k==="vouchers"&&v==="1"));assert.ok(captured.some(([k,v])=>k==="section"&&v==="Closing"));assert.equal(headers["Cache-Control"],"private, no-store");
+});
