@@ -4,6 +4,7 @@ import { inquiryFormServices } from "../../../backend/packages/config/inquiry-fo
 import { ServiceInquiryForm } from "@/components/forms/ServiceInquiryForm";
 import { WebsitePreviewFrame } from "./WebsitePreviewFrame";
 const control = "mt-1 w-full min-w-0 rounded border border-line bg-white px-3 py-2 text-foreground";
+const button = "min-h-11 rounded-lg border border-line px-3 py-2 font-semibold text-zayan-blue disabled:opacity-50";
 export function InquiryFormConfiguration({ forms, onChange }: {
     forms?: InquiryForm[];
     onChange: (forms: InquiryForm[] | undefined) => void;
@@ -26,10 +27,10 @@ export function InquiryFormConfiguration({ forms, onChange }: {
  <label className="block">Answer type<select aria-label={service + " question " + (index + 1) + " type"} className={control} value={q.kind} onChange={e => change({ kind: e.target.value as InquiryQuestion["kind"], options: e.target.value === "select" ? ["Option 1", "Option 2"] : undefined })}><option value="text">Short text</option><option value="select">Dropdown</option><option value="checkbox">Checkbox</option></select></label>
  {q.kind === "select" && <label className="block">Options, one per line<textarea aria-label={service + " question " + (index + 1) + " options"} className={control} rows={4} value={q.options?.join("\n") ?? ""} onChange={e => change({ options: e.target.value.split("\n") })}/></label>}
  <label className="flex gap-2"><input aria-label={service + " question " + (index + 1) + " required"} type="checkbox" checked={q.required} onChange={e => change({ required: e.target.checked })}/>Required answer</label>
- <div className="flex flex-wrap gap-2"><button type="button" disabled={index === 0} onClick={() => { const questions = [...form.questions]; [questions[index - 1], questions[index]] = [questions[index], questions[index - 1]]; save({ ...form, questions }); }}>Move question up</button><button type="button" onClick={() => save({ ...form, questions: form.questions.filter((_, i) => i !== index) })}>Remove question</button></div>
+ <div className="flex flex-wrap gap-2"><button className={button} type="button" disabled={index === 0} onClick={() => { const questions = [...form.questions]; [questions[index - 1], questions[index]] = [questions[index], questions[index - 1]]; save({ ...form, questions }); }}>Move question up</button><button className={button} type="button" onClick={() => save({ ...form, questions: form.questions.filter((_, i) => i !== index) })}>Remove question</button></div>
  </fieldset>;
                     })}
- <button type="button" disabled={form.questions.length >= 4} onClick={() => save({ ...form, questions: [...form.questions, { id: "q-" + crypto.randomUUID().slice(0, 8), kind: "text", label: "Preferred arrangement", required: false }] })}>Add {service} question</button>
+ <button className={button} type="button" disabled={form.questions.length >= 4} onClick={() => save({ ...form, questions: [...form.questions, { id: "q-" + crypto.randomUUID().slice(0, 8), kind: "text", label: "Preferred arrangement", required: false }] })}>Add {service} question</button>
  <p className="text-sm text-muted">Preview only; sending is disabled. Core fields are shown alongside your questions.</p>
  <WebsitePreviewFrame><section className="bg-zayan-blue p-6 text-white"><ServiceInquiryForm key={JSON.stringify(form)} type={service} submitLabel="Preview only" formOverride={form} preview/></section></WebsitePreviewFrame>
  </>}

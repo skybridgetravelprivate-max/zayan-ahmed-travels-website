@@ -8,6 +8,8 @@ test("inquiry definitions reuse settings without changing legacy content, with b
  const old=content();assert.deepEqual(parseContent(old),old);assert.deepEqual(validateInquiryAnswers(undefined,{}),{ok:true,notes:""});
  const forms=parseInquiryForms([form()]);const before=JSON.stringify(forms);assert.deepEqual(parseContent({...old,settings:{...old.settings,inquiryForms:forms}}).settings.inquiryForms,forms);
  assert.equal(JSON.stringify(forms),before);
+ const sorted=(value)=>Array.isArray(value)?value.map(sorted):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,sorted(value[k])])):value;
+ assert.equal(JSON.stringify(parseInquiryForms(sorted(forms))),before);
  for(const service of ["umrah","visa","tour","transport"])assert.equal(parseInquiryForms([{...form(),service}])[0].service,service);
  const bad=[null,{},[...Array(5)].map(()=>form()),[form(),form()],[{...form(),service:"__proto__"}],[{...form(),execute:"sql"}],[{...form(),title:"<script>"}],[{...form(),questions:[{...form().questions[0],options:["Twin","Twin"]}]}],[{...form(),questions:[{...form().questions[0],options:Array(9).fill("Twin") }]}],[{...form(),questions:[{...form().questions[0],id:"phone"}]}],[{...form(),questions:[{...form().questions[0],required:"false"}]}],[{...form(),questions:[{...form().questions[1],kind:"file"}]}],[{...form(),questions:[{...form().questions[1],validation:".*"}]}]];
  for(const value of bad)assert.throws(()=>parseInquiryForms(value));
