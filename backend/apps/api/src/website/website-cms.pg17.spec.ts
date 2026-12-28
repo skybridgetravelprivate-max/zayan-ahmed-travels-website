@@ -453,11 +453,13 @@ test(
         },
       );
       await t.test("central themes use existing draft/review/publication/revisions without financial writes",async()=>{
-        const themeSlug="synthetic-theme-"+randomUUID();
+        const themeSlug="site-settings";
         const settings={companyName:"Synthetic theme",tagline:"",email:"",phones:[],address:"",whatsapp:"",logo:"",logoAlt:"",nav:[],social:[],announcement:"",seoTitle:"",seoDescription:""};
         const legacy:WebsiteContent={...draft("Synthetic central settings"),settings};
         const counts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count()]);const before=await counts();
-        let saved=await cms.save(actor,themeSlug,{version:0,content:legacy});
+        await assert.rejects(cms.save(actor,"synthetic-theme-"+randomUUID(),{version:0,content:legacy}),{status:400});
+        const existingTheme=await db.cmsPage.findUnique({where:{slug:themeSlug}});
+        let saved=await cms.save(actor,themeSlug,{version:existingTheme?.version ?? 0,content:legacy});
         saved=await cms.transition(editor,themeSlug,"review",{version:saved.version});saved=await cms.transition(actor,themeSlug,"publish",{version:saved.version});const legacyVersion=saved.version;
         const themed:WebsiteContent={...legacy,settings:{...settings,theme:{palette:"ocean",corners:"square",spacing:"compact",workspaceAccent:"forest"}}};
         saved=await cms.save(editor,themeSlug,{version:saved.version,content:themed});
