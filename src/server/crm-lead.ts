@@ -62,7 +62,9 @@ function leadNotes(input: InquiryInput) {
   if (input.travelDate) parts.push(`Travel date: ${input.travelDate}`);
   if (input.travellers) parts.push(`Travellers: ${input.travellers}`);
   parts.push(input.type === "corporate" ? `Request: ${input.message}` : input.message);
-  return parts.join("\n\n");
+  const notes=parts.join("\n\n");
+  if(notes.length>6000)throw new CrmRequestError();
+  return notes;
 }
 
 function cookieValue(response: Response, name: string) {

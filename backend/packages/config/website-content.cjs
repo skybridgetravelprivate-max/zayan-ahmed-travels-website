@@ -1,5 +1,6 @@
 "use strict";
 const {parseWebsiteTheme}=require("./website-theme.cjs");
+const {parseInquiryForms}=require("./inquiry-forms.cjs");
 
 const categories = [
   "page",
@@ -178,6 +179,7 @@ function parseContent(value) {
   if (c.settings !== undefined) {
     const s = object(c.settings, [
       "theme",
+      "inquiryForms",
       "companyName",
       "tagline",
       "email",
@@ -229,6 +231,7 @@ function parseContent(value) {
       throw new Error("Logo alternative text required");
     if (settings.nav.some((n) => !n.href))
       throw new Error("Navigation destination required");
+    if (s.inquiryForms !== undefined) settings.inquiryForms = parseInquiryForms(s.inquiryForms);
     content.settings = settings;
   }
   return content;

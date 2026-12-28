@@ -75,3 +75,13 @@ export async function getWebsiteSettings() {
     defaultWebsiteSettings
   );
 }
+
+/** Submission validation must fail closed on an unavailable settings service, unlike display fallbacks. */
+export async function getPublishedInquiryForms() {
+  const response=await fetch(`${origin()}/api/public/website/pages/site-settings`,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)});
+  if(response.status===404)return undefined;
+  if(!response.ok)throw new Error("Inquiry configuration is unavailable");
+  const row=await response.json();
+  if(row.slug!=="site-settings"||!Number.isSafeInteger(row.version))throw new Error("Invalid inquiry configuration");
+  return parseContent(row.content).settings?.inquiryForms;
+}

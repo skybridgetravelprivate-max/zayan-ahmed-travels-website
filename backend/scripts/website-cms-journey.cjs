@@ -511,6 +511,39 @@ async function main() {
     await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),null);
     await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-accent"),null);
     checks.push("Central theme real editor: 3 viewport previews, private draft/saved preview, review/publish across homepage/contact and CRM, preserved dark preference, editor denial, revision restore-to-draft, unpublish resets existing appearance; isolated data only");
+    // The same CMS lifecycle configures only additional inquiry preferences.
+    const financialCounts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count()]);const beforeFormFinancial=await financialCounts();const beforeFormLeads=await db.lead.count();
+    await page.getByRole("button",{name:"Website settings",exact:true}).click();
+    await page.getByLabel("Enable umrah inquiry questions",{exact:true}).check();
+    await page.getByLabel("umrah inquiry section title",{exact:true}).fill("Synthetic room preferences");
+    await page.getByRole("button",{name:"Add umrah question",exact:true}).click();
+    await page.getByLabel("umrah question 1 label",{exact:true}).fill("Room arrangement");
+    await page.getByLabel("umrah question 1 type",{exact:true}).selectOption("select");
+    await page.getByLabel("umrah question 1 options",{exact:true}).fill("Twin\nTriple");
+    await page.getByLabel("umrah question 1 required",{exact:true}).check();
+    await page.getByRole("button",{name:"Add umrah question",exact:true}).click();
+    await page.getByLabel("umrah question 2 label",{exact:true}).fill("Preferred arrangement");
+    await page.getByLabel("umrah question 2 required",{exact:true}).check();
+    await page.getByRole("button",{name:"Add umrah question",exact:true}).click();
+    await page.getByLabel("umrah question 3 label",{exact:true}).fill("Please contact me");
+    await page.getByLabel("umrah question 3 type",{exact:true}).selectOption("checkbox");
+    await page.getByLabel("umrah question 3 required",{exact:true}).check();
+    const questionPreview=page.frameLocator('iframe[title="Website design preview"]').last();
+    await questionPreview.getByRole("heading",{name:"Synthetic room preferences",exact:true}).waitFor();
+    assert.equal(await questionPreview.getByRole("button",{name:"Preview only",exact:true}).isDisabled(),true);
+    for(const [label,width] of [["Mobile",390],["Tablet",768],["Desktop",1280]]){await page.locator('section[aria-label="Responsive website preview"]').last().getByRole("button",{name:label,exact:true}).click();assert.equal(await questionPreview.locator("html").evaluate(el=>el.clientWidth),width);assert.equal(await questionPreview.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth),true);}
+    await page.setViewportSize({width:1440,height:1000});
+    await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    assert.equal((await anonymous.request.get(origin+"/api/public/website/pages/site-settings")).status(),404); // settings remain unpublished
+    const formPreview=await context.newPage();await formPreview.goto(origin+"/admin/website/preview/site-settings");await formPreview.frameLocator('iframe[title="Website design preview"]').getByRole("heading",{name:"Synthetic room preferences",exact:true}).waitFor();assert.equal(await formPreview.frameLocator('iframe[title="Website design preview"]').getByRole("button",{name:"Preview only",exact:true}).isDisabled(),true);await formPreview.close();
+    await page.getByRole("button",{name:"Submit for review",exact:true}).click();await page.getByRole("button",{name:"Publish reviewed content",exact:true}).click();await page.getByRole("status").filter({hasText:"Page publish completed"}).waitFor();
+    const formSettings=await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}});const publishedForm=formSettings.published.settings.inquiryForms[0];
+    const validInquiry={type:"umrah",name:"Synthetic invalid attempt",email:"invalid-attempt-"+tag+"@example.test",phone:"03120000000",destination:"Madinah",travelDate:new Date(Date.now()+30*86400000).toISOString().slice(0,10),travellers:2,message:"Synthetic validation only",formDefinition:JSON.stringify(publishedForm),answers:Object.fromEntries(publishedForm.questions.map(q=>[q.id,q.kind==="checkbox"?true:q.kind==="select"?"Twin":"Near lift"]))};
+    for(const [body,status] of [[{...validInquiry,answers:{}},400],[{...validInquiry,formDefinition:"null"},409],[{...validInquiry,answers:{...validInquiry.answers,[publishedForm.questions[0].id]:"Forged option"}},400],[{...validInquiry,answers:{...validInquiry.answers,unknown:"x"}},400],[{...validInquiry,name:""},400]]){
+      const response=await anonymous.request.post(origin+"/api/inquiries",{data:body});assert.equal(response.status(),status);
+    }
+    assert.equal(await db.lead.count(),beforeFormLeads);
+    await inquiryPage.reload();
     await inquiryPage.getByLabel("Destination", { exact: true }).fill("Makkah");
     await inquiryPage
       .getByLabel("Travel date", { exact: true })
@@ -535,6 +568,10 @@ async function main() {
     await inquiryPage
       .locator('textarea[name="message"]')
       .fill("Synthetic inquiry only. No booking or payment requested.");
+    await inquiryPage.getByLabel("Room arrangement (required)",{exact:true}).selectOption("Twin");
+    await inquiryPage.getByLabel("Preferred arrangement (required)",{exact:true}).fill("Near lift");
+    await inquiryPage.getByLabel("Please contact me (required)",{exact:true}).check();
+    const submittedInquiry=inquiryPage.waitForRequest(request=>new URL(request.url()).pathname==="/api/inquiries"&&request.method()==="POST");
     await inquiryPage
       .getByRole("button", { name: "Send travel inquiry", exact: true })
       .click();
@@ -550,6 +587,13 @@ async function main() {
     assert.ok(lead.notes.includes("Umrah"));
     assert.equal(await db.lead.count({ where: { email: inquiryEmail } }), 1);
     assert.equal(lead.source, "WEBSITE");
+    assert.ok(lead.notes.includes("Room arrangement: Twin"));assert.ok(lead.notes.includes("Preferred arrangement: Near lift"));assert.ok(lead.notes.includes("Please contact me: Yes"));
+    const sentInquiry=await submittedInquiry;const replay=await anonymous.request.post(origin+"/api/inquiries",{headers:{"Idempotency-Key":sentInquiry.headers()["idempotency-key"]},data:sentInquiry.postDataJSON()});assert.equal(replay.status(),200);assert.equal(await db.lead.count(),beforeFormLeads+1);
+    assert.deepEqual(await financialCounts(),beforeFormFinancial);
+    await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();
+    const removed=await anonymous.request.post(origin+"/api/inquiries",{data:validInquiry});assert.equal(removed.status(),409);assert.equal(await db.lead.count(),beforeFormLeads+1);
+    await inquiryPage.reload();assert.equal(await inquiryPage.getByRole("heading",{name:"Synthetic room preferences",exact:true}).count(),0);
+    checks.push("Configurable inquiry questions: real CMS text/dropdown/checkbox edit, disabled responsive preview, private draft, reviewed publication, required/forged/stale/core validation denied without writes, actual public answers saved once through existing lead intake, exact-key retry deduplicated, unpublish invalidates stale forms; no financial changes");
     checks.push(
       "published banner CTA selects Umrah; inquiry preserves contacts, creates exactly one local CRM lead with the latest itinerary; no message delivery or booking claimed",
     );
