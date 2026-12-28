@@ -24,6 +24,7 @@ export type WebsiteSection = {
   };
 };
 export type WebsiteSettings = {
+  inquiryForms?: import("./inquiry-forms.cjs").InquiryForm[];
   theme?: import("./website-theme.cjs").WebsiteTheme;
   companyName: string;
   tagline: string;

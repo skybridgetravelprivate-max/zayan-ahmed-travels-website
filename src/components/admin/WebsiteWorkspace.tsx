@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { WebsiteSections } from "@/components/website/WebsiteView";
+import {InquiryFormConfiguration} from "./InquiryFormConfiguration";
 import {WebsiteThemePreview} from "./WebsiteThemePreview";
 import { WebsitePreviewFrame } from "./WebsitePreviewFrame";
 import {
@@ -1051,6 +1052,7 @@ function SettingsFields({
   return (
     <fieldset className="space-y-4 rounded-xl border border-line p-4">
       <legend className="font-bold">Branding & contact settings</legend>
+      <InquiryFormConfiguration forms={s.inquiryForms} onChange={value=>set("inquiryForms",value)}/>
       <fieldset className="space-y-3 rounded border border-line p-4"><legend>Central theme settings</legend>
       <label className="flex gap-2"><input type="checkbox" checked={!!s.theme} onChange={e=>set("theme",e.target.checked?{palette:"classic",corners:"soft",spacing:"comfortable",workspaceAccent:"classic"}:undefined)}/>Enable central theme settings</label>
       <p className="text-sm text-muted">Approved colour combinations only. Changes remain a draft until review and publish. Disable to restore the existing appearance. Existing workspace light/dark preference and financial colours are retained. Refresh existing tabs after publishing to load the new theme.</p>

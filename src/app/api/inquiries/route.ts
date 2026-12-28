@@ -1,3 +1,5 @@
+import { getPublishedInquiryForms } from "@/server/website-content";
+import {inquiryFormServices,validateInquiryAnswers} from "../../../../backend/packages/config/inquiry-forms.cjs";
 import { acceptInquiry, validateInquiry } from "@/lib/inquiries";
 import { createInquiryLead, CrmNotConfiguredError } from "@/server/crm-lead";
 
@@ -39,6 +41,13 @@ export async function POST(request: Request) {
   if (!parsed.ok) {
     return Response.json(parsed, { status: 400 });
   }
+
+  let forms;
+  try { if(inquiryFormServices.some(service=>service===parsed.data.type)) forms=await getPublishedInquiryForms(); }
+  catch {return Response.json({ok:false,error:"Inquiry settings are temporarily unavailable. Your details were not submitted. Try again later."},{status:503});}
+  const answers=validateInquiryAnswers(forms?.find(form=>form.service===parsed.data.type),body);
+  if(!answers.ok)return Response.json({ok:false,error:answers.error,...(answers.fields?{fields:answers.fields}:{})},{status:answers.status});
+  if(answers.notes)parsed.data.message+="\n\n"+answers.notes;
 
   if (!crmLeadTypes.has(parsed.data.type)) {
     const result = await acceptInquiry(parsed.data);

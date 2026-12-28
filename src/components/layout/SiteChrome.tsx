@@ -1,5 +1,7 @@
 "use client";
 
+import { InquiryFormSettings } from "@/components/forms/InquiryFormSettings";
+import type {InquiryForm} from "../../../backend/packages/config/inquiry-forms.cjs";
 import { WebsiteThemeSurface } from "@/components/website/WebsiteThemeSurface";
 import type {WebsiteTheme} from "../../../backend/packages/config/website-theme.cjs";
 import { usePathname } from "next/navigation";
@@ -13,6 +15,7 @@ export function SiteChrome({
   structuredData,
   contact,
   theme,
+  inquiryForms,
 }: {
   children: ReactNode;
   header: ReactNode;
@@ -21,6 +24,7 @@ export function SiteChrome({
   structuredData: ReactNode;
   contact: ReactNode;
   theme?:WebsiteTheme;
+  inquiryForms?:InquiryForm[];
 }) {
   const pathname = usePathname();
   const isStaffRoute =
@@ -35,7 +39,7 @@ export function SiteChrome({
   }
 
   return (
-    <WebsiteThemeSurface theme={theme} className="flex min-h-screen flex-1 flex-col">
+    <InquiryFormSettings forms={inquiryForms}><WebsiteThemeSurface theme={theme} className="flex min-h-screen flex-1 flex-col">
       {structuredData}
       {notice}
       {header}
@@ -50,6 +54,6 @@ export function SiteChrome({
       </main>
       {footer}
       {contact}
-    </WebsiteThemeSurface>
+    </WebsiteThemeSurface></InquiryFormSettings>
   );
 }

@@ -8,6 +8,8 @@ import {
 } from "@/components/forms/inquiry-notice";
 import type { InquiryType } from "@/lib/inquiries";
 import type { PreparedInquiry } from "@/lib/travel-inquiry";
+import { useInquiryForm } from "./InquiryFormSettings";
+import type {InquiryForm} from "../../../backend/packages/config/inquiry-forms.cjs";
 import { submitInquiry } from "./inquiry-submit";
 
 const fieldClass =
@@ -18,12 +20,18 @@ export function ServiceInquiryForm({
   submitLabel,
   context,
   details,
+  formOverride,
+  preview = false,
 }: {
   type: InquiryType;
   submitLabel: string;
   context?: string;
   details?: PreparedInquiry;
+  formOverride?:InquiryForm;
+  preview?:boolean;
 }) {
+  const publishedForm=useInquiryForm(type);
+  const form=formOverride??publishedForm;
   const baseId = useId();
   const pendingRef = useRef(false);
   const submission = useRef<Parameters<typeof submitInquiry>[0]["current"]>(null);
@@ -36,6 +44,7 @@ export function ServiceInquiryForm({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (preview) { event.stopPropagation(); return; }
     if (pendingRef.current || received) return;
     pendingRef.current = true;
     setPending(true);
@@ -45,6 +54,8 @@ export function ServiceInquiryForm({
     try {
       const response = await submitInquiry(submission, JSON.stringify({
           type,
+          formDefinition:JSON.stringify(form??null),
+          answers:Object.fromEntries((form?.questions??[]).map(q=>[q.id,q.kind==="checkbox"?data.get("question-"+q.id)==="on":data.get("question-"+q.id)??""])),
           name: data.get("name"),
           email: data.get("email"),
           phone: data.get("phone"),
@@ -111,6 +122,7 @@ export function ServiceInquiryForm({
       aria-busy={pending}
       onSubmit={onSubmit}
     >
+      {form && <h3 className="font-bold sm:col-span-2">{form.title}</h3>}
       <label htmlFor={`${baseId}-name`} className="block text-sm font-medium">
         Name
         <input
@@ -397,6 +409,10 @@ export function ServiceInquiryForm({
           </label>
         </>
       ) : null}
+      {form?.questions.map(q=><label key={type+"-"+q.id} htmlFor={baseId+"-question-"+q.id} className="block text-sm font-medium sm:col-span-2">{q.label}{q.required?" (required)":" (optional)"}
+        {q.kind==="select"?<select aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} required={q.required} className={fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}><option value="">Choose an option</option>{q.options?.map(option=><option key={option} value={option}>{option}</option>)}</select>:<input aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} type={q.kind==="checkbox"?"checkbox":"text"} maxLength={120} required={q.required} className={q.kind==="checkbox"?"ml-3":fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}/>}
+        <FieldError id={baseId+"-question-"+q.id+"-error"} message={fieldErrors["question-"+q.id]}/>
+      </label>)}
       <label
         htmlFor={`${baseId}-message`}
         className="block text-sm font-medium sm:col-span-2"
@@ -421,7 +437,7 @@ export function ServiceInquiryForm({
         />
       </label>
       <div className="sm:col-span-2">
-        <Button type="submit" disabled={pending || received}>
+        <Button type="submit" disabled={preview || pending || received}>
           {pending ? "Sending…" : received ? "Inquiry received" : submitLabel}
         </Button>
         {notice && (notice.tone === "error" || received) ? (

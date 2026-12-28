@@ -452,6 +452,26 @@ test(
           assert.equal(await db.storedDocument.count(), before);
         },
       );
+      await t.test("inquiry form definitions share CMS publication, permissions and restoration without lead writes",async()=>{
+        const slug="site-settings";
+        const base:WebsiteContent={...draft("Synthetic form settings"),settings:{companyName:"Synthetic forms",tagline:"",email:"",phones:[],address:"",whatsapp:"",logo:"",logoAlt:"",nav:[],social:[],announcement:"",seoTitle:"",seoDescription:""}};
+        const counts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count()]);const before=await counts();
+        const existing=await db.cmsPage.findUnique({where:{slug}});
+        let saved=await cms.save(actor,slug,{version:existing?.version??0,content:base});
+        saved=await cms.transition(editor,slug,"review",{version:saved.version});saved=await cms.transition(actor,slug,"publish",{version:saved.version});const legacy=saved.version;
+        const forms:WebsiteContent={...base,settings:{...base.settings!,inquiryForms:[{service:"umrah",title:"Preferences",questions:[{id:"q-room",kind:"select",label:"Room arrangement",required:true,options:["Twin","Triple"]}]}]}};
+        saved=await cms.save(editor,slug,{version:saved.version,content:forms});assert.equal((await cms.publicPage(slug)).content.settings!.inquiryForms,undefined);
+        await assert.rejects(cms.transition(editor,slug,"publish",{version:saved.version}),{status:403});
+        await assert.rejects(cms.transition(actor,slug,"publish",{version:saved.version}),{status:409});
+        saved=await cms.transition(editor,slug,"review",{version:saved.version});saved=await cms.transition(actor,slug,"publish",{version:saved.version});
+        assert.deepEqual((await cms.publicPage(slug)).content.settings!.inquiryForms,forms.settings!.inquiryForms);
+        const bad=JSON.parse(JSON.stringify(forms));bad.settings.inquiryForms[0].questions[0].kind="file";
+        await assert.rejects(cms.save(editor,slug,{version:saved.version,content:bad}),{status:400});
+        saved=await cms.transition(editor,slug,"rollback",{version:saved.version,revision:legacy});
+        assert.equal((saved.draft as unknown as WebsiteContent).settings!.inquiryForms,undefined);assert.equal(saved.reviewState,"DRAFT");assert.deepEqual((await cms.publicPage(slug)).content.settings!.inquiryForms,forms.settings!.inquiryForms);
+        saved=await cms.transition(editor,slug,"review",{version:saved.version});await cms.transition(actor,slug,"publish",{version:saved.version});
+        assert.equal((await cms.publicPage(slug)).content.settings!.inquiryForms,undefined);assert.deepEqual(await counts(),before);
+      });
       await t.test("central themes use existing draft/review/publication/revisions without financial writes",async()=>{
         const themeSlug="site-settings";
         const settings={companyName:"Synthetic theme",tagline:"",email:"",phones:[],address:"",whatsapp:"",logo:"",logoAlt:"",nav:[],social:[],announcement:"",seoTitle:"",seoDescription:""};
