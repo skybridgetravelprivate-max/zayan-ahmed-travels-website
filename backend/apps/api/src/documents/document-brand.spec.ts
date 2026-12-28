@@ -1,3 +1,5 @@
+import {inflateSync} from "node:zlib";
+import {defaultDocumentLayout} from "../../../../packages/config/document-layout.cjs";
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -311,4 +313,17 @@ test("individual transport customer PDF prints selling total instead of supplier
     await new PdfController({ ...unlinkedPackageDb(), transportBooking: { findUnique: async () => booking } } as never, renderer as never).transportBooking("t", mode, {} as never, { user: { isSuperAdmin: true } } as never);
     assert.equal(output.includes("Total: 123.45"), mode === "INCLUDED"); assert.ok(output.every(value => !value.includes("9.99")));
   }
+});
+
+function pdfText(bytes:Buffer){let decoded="";for(const match of bytes.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)){try{const operators=inflateSync(Buffer.from(match[1],"latin1")).toString("latin1");decoded+=Array.from(operators.matchAll(/<([0-9a-f]+)>/gi),m=>Buffer.from(m[1],"hex").toString("latin1")).join("");}catch{}}return decoded;}
+test("published private document presets render in actual PDFs while keeping report and price boundaries",async()=>{
+ const layout={...defaultDocumentLayout,palette:"ocean" as const,tagline:"SYNTHETIC DOCUMENT TAGLINE",agencySignature:"SYNTHETIC AGENCY REVIEW",customerSignature:"SYNTHETIC CUSTOMER ACK"};
+ for(const state of ["DRAFT","PUBLISHED"])for(const internalReport of [false,true]){
+  const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));const headers:Record<string,unknown>={};const res=Object.assign(stream,{setHeader:(key:string,value:unknown)=>{headers[key]=value;}});
+  const service=new DocumentPdfService({companySettings:{findFirst:async()=>null},cmsPage:{findUnique:async()=>({status:state,published:{documentLayout:layout}})}} as never);
+  await service.pipeA4(res as never,"synthetic-layout","EXCLUDED",doc=>doc.text("SYNTHETIC BODY"),{internalReport,includeCompanyTerms:false});await finished(stream);
+  const bytes=Buffer.concat(chunks),text=pdfText(bytes);assert.match(bytes.toString("latin1"),/^%PDF/);assert.ok(text.includes("SYNTHETIC BODY"));assert.equal(text.includes(layout.tagline),state==="PUBLISHED");assert.equal(text.includes(layout.agencySignature),state==="PUBLISHED"&&!internalReport);assert.equal(text.includes(layout.customerSignature),state==="PUBLISHED"&&!internalReport);assert.ok(text.includes(internalReport?"INTERNAL ACCOUNTING REPORT":"PRICE EXCLUDED"));assert.equal(headers["Cache-Control"],"private, no-store");
+ }
+ const service=new DocumentPdfService({companySettings:{findFirst:async()=>null},cmsPage:{findUnique:async()=>({status:"PUBLISHED",published:{documentLayout:{...layout,palette:"red"}}})}} as never);
+ await assert.rejects(service.pipeA4({setHeader:()=>assert.fail("Headers sent for invalid configuration")} as never,"bad-layout","INCLUDED",()=>assert.fail("Drawn invalid configuration")));
 });

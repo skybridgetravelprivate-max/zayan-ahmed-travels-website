@@ -1,6 +1,7 @@
 "use strict";
 const {parseWebsiteTheme}=require("./website-theme.cjs");
 const {parseInquiryForms}=require("./inquiry-forms.cjs");
+const {parseDocumentLayout}=require("./document-layout.cjs");
 
 const categories = [
   "page",
@@ -93,6 +94,7 @@ function websiteImageUrl(src, privatePreview = false) {
 }
 function parseContent(value) {
   const c = object(value, [
+    "documentLayout",
     "schemaVersion",
     "category",
     "title",
@@ -176,6 +178,10 @@ function parseContent(value) {
   }
   if (c.searchTitle !== undefined)
     content.searchTitle = text(c.searchTitle, 100);
+  if(c.documentLayout!==undefined){
+    if(c.settings!==undefined||c.sections.length||c.image||c.body||c.actionHref||c.category!=="page")throw new Error("Document layout cannot contain website content or media");
+    content.documentLayout=parseDocumentLayout(c.documentLayout);
+  }
   if (c.settings !== undefined) {
     const s = object(c.settings, [
       "theme",

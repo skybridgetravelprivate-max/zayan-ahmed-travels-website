@@ -25,7 +25,7 @@ export default async function Preview({
         Private saved draft preview · {slug} · version {row.version} · not
         published
       </p>
-      {content.settings ? (
+      {content.documentLayout ? <a href="/api/v1/documents/layout-preview" target="_blank" rel="noopener">Open saved draft PDF sample - not valid for travel or payment</a> : content.settings ? (
         <>
           <p>Saved settings preview · sample homepage and CRM accents · not published</p>
           <WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame>

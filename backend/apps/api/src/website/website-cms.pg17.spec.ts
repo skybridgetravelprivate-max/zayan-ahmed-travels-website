@@ -452,6 +452,24 @@ test(
           assert.equal(await db.storedDocument.count(), before);
         },
       );
+      await t.test("private document layouts reuse CMS versions while denying website and settings-less readers",async()=>{
+        const slug="document-layout";
+        const layout={palette:"classic" as const,tagline:"Synthetic tagline",agencySignature:"Agency review",customerSignature:"Customer acknowledgement"};
+        const initial:WebsiteContent={...draft("Private document presentation"),body:"",documentLayout:layout};
+        const counts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]);const before=await counts();
+        await assert.rejects(cms.save(actor,"wrong-document-scope",{version:0,content:initial}),{status:400});
+        await assert.rejects(cms.save(editor,slug,{version:0,content:initial}),{status:403});
+        const existing=await db.cmsPage.findUnique({where:{slug}});let row=await cms.save(actor,slug,{version:existing?.version??0,content:initial});const first=row.version;
+        await assert.rejects(cms.read(editor,slug),{status:403});await assert.rejects(cms.revisions(editor,slug,row.version),{status:403});assert.equal((await cms.list(editor)).some(p=>p.slug===slug),false);
+        await assert.rejects(cms.transition(actor,slug,"publish",{version:row.version}),{status:409});
+        row=await cms.save(actor,slug,{version:row.version,content:{...initial,documentLayout:{...layout,palette:"ocean"}}});
+        row=await cms.transition(actor,slug,"review",{version:row.version});row=await cms.transition(actor,slug,"publish",{version:row.version});
+        await assert.rejects(cms.publicPage(slug),{status:404});assert.equal((await cms.publicPages()).some(p=>p.slug===slug),false);
+        assert.equal(((await db.cmsPage.findUniqueOrThrow({where:{slug}})).published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
+        await assert.rejects(cms.save(actor,slug,{version:first,content:initial}),{status:409});
+        row=await cms.transition(actor,slug,"rollback",{version:row.version,revision:first});assert.equal(row.reviewState,"DRAFT");assert.equal((row.draft as unknown as WebsiteContent).documentLayout!.palette,"classic");assert.equal((row.published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
+        row=await cms.transition(actor,slug,"review",{version:row.version});row=await cms.transition(actor,slug,"publish",{version:row.version});await cms.transition(actor,slug,"unpublish",{version:row.version});assert.deepEqual(await counts(),before);
+      });
       await t.test("inquiry form definitions share CMS publication, permissions and restoration without lead writes",async()=>{
         const slug="site-settings";
         const base:WebsiteContent={...draft("Synthetic form settings"),settings:{companyName:"Synthetic forms",tagline:"",email:"",phones:[],address:"",whatsapp:"",logo:"",logoAlt:"",nav:[],social:[],announcement:"",seoTitle:"",seoDescription:""}};

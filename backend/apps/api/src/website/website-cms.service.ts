@@ -16,6 +16,9 @@ import {
 } from "../../../../packages/config/website-content.cjs";
 
 export const CMS_LOCK = 820281;
+export const DOCUMENT_LAYOUT_SLUG="document-layout";
+function documentAccess(user:AuthUser,slug:string){if(slug===DOCUMENT_LAYOUT_SLUG&&!can(user,"settings.manage"))throw new ForbiddenException();}
+function documentScope(slug:string,c:WebsiteContent){if((slug===DOCUMENT_LAYOUT_SLUG)!==!!c.documentLayout)throw new BadRequestException("Document layouts belong only to document-layout");}
 export function cmsSlug(value: string) {
   if (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,79}$/.test(value))
     throw new BadRequestException("Invalid page slug");
@@ -53,6 +56,7 @@ export class WebsiteCmsService {
   async list(user: AuthUser) {
     this.view(user);
     return this.prisma.cmsPage.findMany({
+      where:can(user,"settings.manage")?{}:{slug:{not:DOCUMENT_LAYOUT_SLUG}},
       orderBy: { slug: "asc" },
       take: 500,
       select: {
@@ -69,6 +73,7 @@ export class WebsiteCmsService {
   }
   async read(user: AuthUser, slug: string) {
     this.view(user);
+    documentAccess(user,slug);
     const page = await this.prisma.cmsPage.findUnique({
       where: { slug: cmsSlug(slug) },
       include: {
@@ -89,6 +94,7 @@ export class WebsiteCmsService {
   }
   async revisions(user: AuthUser, slug: string, before: unknown) {
     this.view(user);
+    documentAccess(user,slug);
     const cursor = version(before);
     const page = await this.prisma.cmsPage.findUnique({
       where: { slug: cmsSlug(slug) },
@@ -143,8 +149,10 @@ export class WebsiteCmsService {
   ) {
     this.assert(user);
     cmsSlug(slug);
+    documentAccess(user,slug);
     const expected = version(input?.version);
     const c = content(input?.content);
+    documentScope(slug,c);
     if ((slug === "site-settings") !== !!c.settings)
       throw new BadRequestException(
         "Website settings belong only to site-settings",
@@ -185,6 +193,7 @@ export class WebsiteCmsService {
     if (!["review", "publish", "rollback", "unpublish"].includes(action))
       throw new BadRequestException("Unknown publishing action");
     this.assert(user, ["publish", "unpublish"].includes(action));
+    documentAccess(user,slug);
     cmsSlug(slug);
     const expected = version(input?.version);
     return this.prisma.$transaction(async (tx) => {
@@ -194,6 +203,7 @@ export class WebsiteCmsService {
       if (old.version !== expected)
         throw new ConflictException("Page changed; reload before continuing");
       let c = content(old.draft);
+      documentScope(slug,c);
       const data: Prisma.CmsPageUpdateInput = { version: { increment: 1 } };
       if (action === "review") data.reviewState = "REVIEW";
       if (action === "publish") {
@@ -222,6 +232,7 @@ export class WebsiteCmsService {
         });
         if (!revision) throw new NotFoundException("Revision unavailable");
         c = content(revision.content);
+        documentScope(slug,c);
         await this.checkMedia(tx, c);
         Object.assign(data, { draft: snapshot(c), reviewState: "DRAFT" });
       }
@@ -237,6 +248,7 @@ export class WebsiteCmsService {
     });
   }
   async publicPage(slug: string) {
+    if(slug===DOCUMENT_LAYOUT_SLUG)throw new NotFoundException();
     const row = await this.prisma.cmsPage.findUnique({
       where: { slug: cmsSlug(slug) },
       select: {
@@ -256,7 +268,7 @@ export class WebsiteCmsService {
   }
   async publicPages() {
     const rows = await this.prisma.cmsPage.findMany({
-      where: { status: "PUBLISHED", slug: { not: "site-settings" } },
+      where: { status: "PUBLISHED", slug: { notIn: ["site-settings",DOCUMENT_LAYOUT_SLUG] } },
       orderBy: { slug: "asc" },
       take: 500,
       select: { slug: true, published: true, publishedVersion: true },

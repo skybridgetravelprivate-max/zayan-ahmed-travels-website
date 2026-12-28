@@ -14,6 +14,7 @@ export default async function WebsiteAdmin() {
     <WebsiteWorkspace
       canEdit={u.isSuperAdmin || u.permissions.includes("cms.edit")}
       canPublish={u.isSuperAdmin || u.permissions.includes("cms.publish")}
+      canDesignDocuments={u.isSuperAdmin || u.permissions.includes("settings.manage")}
     />
   );
 }

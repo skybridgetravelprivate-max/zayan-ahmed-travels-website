@@ -598,6 +598,27 @@ async function main() {
     checks.push(
       "published banner CTA selects Umrah; inquiry preserves contacts, creates exactly one local CRM lead with the latest itinerary; no message delivery or booking claimed",
     );
+    const beforeDocumentCounts=await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]);
+    await page.getByRole("button",{name:"Document presentation",exact:true}).click();
+    await page.getByLabel("Document palette",{exact:true}).selectOption("ocean");
+    await page.getByLabel("Document tagline",{exact:true}).fill("SYNTHETIC PDF TAGLINE");
+    await page.getByLabel("Agency signature label",{exact:true}).fill("SYNTHETIC AGENCY REVIEW");
+    await page.getByLabel("Customer signature label",{exact:true}).fill("SYNTHETIC CUSTOMER ACK");
+    assert.equal(await page.locator('[data-document-palette="ocean"]').count(),1);
+    await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    const sampleLink=page.getByRole("link",{name:"Open saved draft PDF sample",exact:true});assert.equal(await sampleLink.getAttribute("href"),"/api/v1/documents/layout-preview");
+    const sample=await context.request.get(origin+"/api/v1/documents/layout-preview");assert.equal(sample.status(),200);assert.match(sample.headers()["content-type"],/application\/pdf/);assert.match((await sample.body()).toString("latin1"),/^%PDF/);assert.equal(sample.headers()["cache-control"],"private, no-store");
+    assert.equal((await anonymous.request.get(origin+"/api/v1/documents/layout-preview")).status(),401);
+    for(const route of ["/api/v1/website/pages/document-layout","/api/v1/website/pages/document-layout/revisions?before=9999","/api/v1/documents/layout-preview"])assert.equal((await editorContext.request.get(origin+route)).status(),403);
+    const privateList=await (await editorContext.request.get(origin+"/api/v1/website/pages")).json();assert.equal(privateList.some(row=>row.slug==="document-layout"),false);
+    const legacyList=await editorContext.request.get(origin+"/api/v1/admin/cms/pages");assert.equal(legacyList.status(),200);assert.equal((await legacyList.json()).some(row=>row.slug==="document-layout"),false);
+    await page.getByRole("button",{name:"Submit for review",exact:true}).click();await page.getByRole("button",{name:"Publish reviewed content",exact:true}).click();await page.getByRole("status").filter({hasText:"Page publish completed"}).waitFor();
+    assert.equal((await anonymous.request.get(origin+"/api/public/website/pages/document-layout")).status(),404);
+    const publicPages=await (await anonymous.request.get(origin+"/api/public/website/pages")).json();assert.equal(publicPages.some(row=>row.slug==="document-layout"),false);
+    const legacyPublic=await anonymous.request.get(origin+"/api/public/pages/document-layout");assert.equal(legacyPublic.status(),200);assert.ok(["","null"].includes((await legacyPublic.text()).trim()));
+    await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();
+    assert.deepEqual(await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]),beforeDocumentCounts);
+    checks.push("Private document presentation: real CMS palette/tagline/signature edits, saved authenticated actual PDF sample, anonymous/settings-less/history denial, private list and legacy/public gates, reviewed publication and unpublish; no financial/lead/stored-document writes");
     if(process.env.ZAT_AXE_SCRIPT){
       const findings=[];
       const accessibilityPage=await anonymous.newPage();
