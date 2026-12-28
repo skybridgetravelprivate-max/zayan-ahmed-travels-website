@@ -52,7 +52,7 @@ import {
   authorizeDocumentOwner,
   authorizeStoredDocument,
 } from "./document-scope";
-import { DocumentPdfService,drawQuotation } from "./document-pdf.service";
+import { DocumentPdfService,drawQuotation,drawProtectedBody } from "./document-pdf.service";
 
 @Controller("v1/documents")
 @UseGuards(JwtAuthGuard, PermissionGuard)
@@ -68,7 +68,7 @@ export class DocumentsController {
   @Get("layout-preview")
   @RequirePermission("settings.manage")
   async layoutPreview(@Req() req:Request&{user:AuthUser},@Res() res:Response,@Query("template") template:string|undefined,@Query("mode") mode:string|undefined){
-    if((template!==undefined&&template!=="quotation")||(mode!==undefined&&!["INCLUDED","EXCLUDED"].includes(mode)))throw new BadRequestException("Invalid document preview mode");
+    if((template!==undefined&&!["quotation","serviceInvoice","receipt"].includes(template))||(mode!==undefined&&!["INCLUDED","EXCLUDED"].includes(mode)))throw new BadRequestException("Invalid document preview mode");
     const row=await new WebsiteCmsService(this.prisma,this.audit).read(req.user,"document-layout");
     const layout=parseContent(row.draft).documentLayout;
     if(!layout)throw new NotFoundException();
@@ -77,9 +77,10 @@ export class DocumentsController {
       doc.font("Helvetica-Bold").fontSize(13).text("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT");
       doc.font("Helvetica").fontSize(10);
       if(template==="quotation"){drawQuotation(doc,pdf,{number:"SYNTHETIC-QUOTE",date:"2035-01-02",currency:"PKR",customer:"SYNTHETIC CUSTOMER",items:[{description:"SYNTHETIC ITEM A",quantity:"2",selling:"50.00"},{description:"SYNTHETIC ITEM B",quantity:"1",selling:"23.45"}],totals:[{label:"Subtotal",value:"123.45"},{label:"Discount",value:"0.00"},{label:"Tax",value:"0.00"},{label:"Net",value:"123.45"}],terms:"SYNTHETIC QUOTATION TERMS"},pdf.parseMode(mode),{...brand,terms:"SYNTHETIC COMPANY TERMS"},layout);return;}
+      if(template==="serviceInvoice"||template==="receipt"){doc.fontSize(16).text(template==="receipt"?"Receipt SYNTHETIC-RECEIPT":"Service Invoice SYNTHETIC-INVOICE");drawProtectedBody(doc,layout,template,{details:()=>pdf.writeKV(doc,[["Document no.","SYNTHETIC-SAMPLE"],["Date","2035-01-02"],["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC SERVICE x2"+(mode==="EXCLUDED"?"":" @ 50.00 = 100.00")),totals:()=>{pdf.customerLines(pdf.parseMode(mode),[{label:template==="receipt"?"Amount":"Net",value:"100.00"}]).forEach(line=>doc.text(line.label+": "+line.value));}},{...brand,terms:"SYNTHETIC COMPANY TERMS"});return;}
       pdf.writeKV(doc,[["Document","Layout preview only"],["Reference","SYNTHETIC-SAMPLE"],["Amount","0.00 - example only"]]);
       doc.text("No customer, booking or financial record is read or created by this preview.");
-    },{layoutOverride:layout,includeCompanyTerms:false,template:template==="quotation"?"quotation":undefined});
+    },{layoutOverride:layout,includeCompanyTerms:false,template:template as "quotation"|"serviceInvoice"|"receipt"|undefined});
   }
 
   @Post("upload")
@@ -673,17 +674,17 @@ export class PdfController {
     const lineQuotations = readVisaLineQuotations(inv);
     const m = this.pdf.parseMode(mode);
     const pricing = readForeignPricing(inv.foreignPricing);
-    return this.pdf.pipeA4(res, inv.invoiceNumber, m, (doc) => {
+    return this.pdf.pipeA4(res, inv.invoiceNumber, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`${inv.kind === "VISA" ? "Visa" : "Service"} Invoice ${inv.invoiceNumber}${inv.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       if (inv.kind === "VISA") doc.fontSize(10).text("Financial invoice only. This document does not issue or verify a visa.");
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"serviceInvoice",{details:()=>{this.pdf.writeKV(doc, [
         ["Document no.", inv.invoiceNumber],
         ["Date", inv.date.toDateString()],
         ["Customer", inv.customer?.fullName ?? "-"],
         ["Ledger currency", "PKR"],
       ]);
       if (pricing && m !== "EXCLUDED") this.pdf.writeKV(doc, [["Selling quotation", `${pricing.selling.currency} ${pricing.selling.amount}`], ["ROE (PKR per unit)", pricing.selling.roe], ["Converted selling (PKR)", pricing.selling.baseAmount]]);
-      inv.lines.forEach((l) => {
+      },items:()=>{inv.lines.forEach((l) => {
         const quote = lineQuotations.get(l.id);
         if (quote && m === "INCLUDED") this.pdf.writeKV(doc, [["Passenger selling quotation", `${quote.selling.currency} ${quote.selling.amount}`], ["Selling ROE (PKR per unit)", quote.selling.roe]]);
         if (inv.kind === "VISA" && l.visaDetails && typeof l.visaDetails === "object" && !Array.isArray(l.visaDetails)) {
@@ -694,7 +695,7 @@ export class PdfController {
           `${l.description}  x${l.qty}${m === "EXCLUDED" ? "" : `  @ ${l.unitPrice.toFixed(2)}  = ${l.amount.toFixed(2)}`}`,
         );
       });
-      this.pdf
+      },totals:()=>{this.pdf
         .customerLines(m, [
           { label: "Subtotal", value: inv.sellingPrice.toFixed(2) },
           { label: "Tax", value: inv.tax.toFixed(2) },
@@ -704,7 +705,8 @@ export class PdfController {
           { label: "Balance", value: inv.status === "CANCELLED" ? "0.00" : inv.net.minus(inv.paid).toFixed(2) },
         ])
         .forEach((x) => doc.text(`${x.label}: ${x.value}`));
-    });
+      }},brand);
+    },{template:"serviceInvoice"});
   }
 
   @Get("receipt-batch/:id")
@@ -738,20 +740,21 @@ export class PdfController {
     if (!r) return res.status(404).send("Not found");
     const foreign = r.foreignAllocations?.length || r.foreignPartialReceipt ? await foreignReceiptProjection(this.prisma, r.id) : null;
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, r.receiptNo, m, (doc) => {
+    return this.pdf.pipeA4(res, r.receiptNo, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Receipt ${r.receiptNo}`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"receipt",{details:()=>{this.pdf.writeKV(doc, [
         ["Document no.", r.receiptNo],
         ["Date", r.date.toDateString()],
         ["Customer", r.customer?.fullName ?? "-"],
         ["Method", r.method],
         ...(foreign ? [["Settlement", foreign.settlementNumber], ["Invoice", foreign.reference]] as [string, string][] : []),
       ]);
-      this.pdf
+      },totals:()=>{this.pdf
         .customerLines(m, [{ label: foreign ? "Received PKR (allocated share)" : "Amount", value: foreign?.receivedPKR ?? r.amount.toFixed(2) }])
         .forEach((l) => doc.text(`${l.label}: ${l.value}`));
       if (foreign && m === "INCLUDED") doc.text(`Quoted balance settled: ${foreign.currency} ${foreign.nativeAmount}; agreed settlement ROE ${foreign.roe}. This receipt is part of ${foreign.settlementNumber}.`);
-    });
+      }},brand);
+    },{template:"receipt"});
   }
 
   @Get("visa-application/:id")
