@@ -477,7 +477,7 @@ test(
           pdf.pipeA4=(res,name,price,draw,options)=>original(res,name,price,(doc,brand,selected)=>{const text=doc.text.bind(doc);doc.text=((value:string,...args:unknown[])=>{printed.push(String(value));return (text as (...values:unknown[])=>PDFKit.PDFDocument)(value,...args);}) as typeof doc.text;draw(doc,brand,selected);},options);
           const controller=new PdfController(db as never,pdf);const stream=new PassThrough(),bytes:Buffer[]=[];stream.on("data",chunk=>bytes.push(chunk));const response=Object.assign(stream,{setHeader:()=>{}});
           await controller.quotation(quote.id,mode,response as never,{user:actor} as never);await finished(stream);assert.match(Buffer.concat(bytes).toString("latin1"),/^%PDF/);const text=printed.join("|");assert.ok(text.includes("USD"));assert.ok(text.indexOf("PG ITEM A")<text.indexOf("Document no."));assert.ok(text.includes("PG PROPOSAL"));assert.equal(text.includes("PG QUOTATION TERMS"),mode==="INCLUDED");assert.equal(text.includes("4321.09"),mode==="INCLUDED");assert.equal(text.includes("Net: 123.45"),mode==="INCLUDED");assert.ok(!text.includes("98765.43"));
-          await assert.rejects(controller.quotation(quote.id,mode,{} as never,{user:{...actor,isSuperAdmin:false,permissions:["quotation.view"],branchIds:[],defaultBranchId:null}} as never),{status:403});
+          await assert.rejects(controller.quotation(quote.id,mode,{} as never,{user:{...actor,isSuperAdmin:false,permissions:["quotation.view"],branchIds:[],defaultBranchId:null}} as never),{status:404});
         }
         assert.equal(JSON.stringify(await db.quotation.findUnique({where:{id:quote.id},include:{items:true}})),sourceBefore);
         await assert.rejects(cms.save(actor,slug,{version:first,content:initial}),{status:409});
