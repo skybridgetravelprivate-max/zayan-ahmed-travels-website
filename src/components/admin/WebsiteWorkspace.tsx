@@ -853,7 +853,8 @@ export function WebsiteWorkspace({
               </div>
             </fieldset>
           </form>
-          {content.documentLayout&&selected&&<a className={button} href="/api/v1/documents/layout-preview" target="_blank" rel="noopener">Open saved draft PDF sample</a>}
+          {content.documentLayout&&selected&&<a className={button} href={"/api/v1/documents/layout-preview"+(content.documentLayout.quotation?"?template=quotation":"")} target="_blank" rel="noopener">Open saved draft PDF sample</a>}
+          {content.documentLayout?.quotation&&selected&&<a className={button} href="/api/v1/documents/layout-preview?template=quotation&mode=EXCLUDED" target="_blank" rel="noopener">Open price-excluded draft PDF sample</a>}
           {content.settings ? <><p className="text-sm text-muted">Theme preview uses a sample homepage and CRM accent samples. Publishing changes the central site settings; existing workspace light/dark preferences are retained.</p><WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame></> : content.sections.some(s => s.promotion && s.visible) && <WebsitePreviewFrame>
             <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion)} />
           </WebsitePreviewFrame>}

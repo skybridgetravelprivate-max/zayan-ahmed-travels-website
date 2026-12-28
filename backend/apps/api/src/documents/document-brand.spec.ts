@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
-import { DocumentPdfService } from "./document-pdf.service";
+import { DocumentPdfService,drawQuotation } from "./document-pdf.service";
 import { authorizeDocumentOwner } from "./document-scope";
 import type { AuthUser } from "../auth/auth.types";
 import { bookingDocumentUrl, bookingFieldSection } from "../../../../../src/lib/booking-presentation";
@@ -326,4 +326,27 @@ test("published private document presets render in actual PDFs while keeping rep
  }
  const service=new DocumentPdfService({companySettings:{findFirst:async()=>null},cmsPage:{findUnique:async()=>({status:"PUBLISHED",published:{documentLayout:{...layout,palette:"red"}}})}} as never);
  await assert.rejects(service.pipeA4({setHeader:()=>assert.fail("Headers sent for invalid configuration")} as never,"bad-layout","INCLUDED",()=>assert.fail("Drawn invalid configuration")));
+});
+
+test("all quotation block orders render recorded values once and preserve selling-price exclusion in actual PDFs",async()=>{
+ const orders=(values:string[]):string[][]=>values.length?values.flatMap((value,index)=>orders(values.filter((_,i)=>i!==index)).map(rest=>[value,...rest])):[[]];
+ const data={number:"ORDER-QUOTE",date:"2035-01-02",currency:"USD",customer:"ORDER CUSTOMER",items:[{description:"ORDER ITEM A",quantity:"2",selling:"50.00"},{description:"ORDER ITEM B",quantity:"1",selling:"23.45"}],totals:[{label:"Subtotal",value:"123.45"},{label:"Discount",value:"0.00"},{label:"Tax",value:"0.00"},{label:"Net",value:"123.45"},{label:"Supplier cost",value:"98765.43"}],terms:"ORDER QUOTATION TERMS 4321.09"};
+ for(const order of orders(["details","items","totals","terms"]))for(const mode of ["INCLUDED","EXCLUDED"] as const){
+  const layout={...defaultDocumentLayout,quotation:{order:order as ("details"|"items"|"totals"|"terms")[],subheading:"SYNTHETIC PROPOSAL"}};
+  const pdf=new DocumentPdfService({companySettings:{findFirst:async()=>({companyName:"Synthetic company",terms:"ORDER COMPANY TERMS"})},cmsPage:{findUnique:async()=>({status:"PUBLISHED",published:{documentLayout:layout}})}} as never);
+  const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));const response=Object.assign(stream,{setHeader:()=>{}});
+  await pdf.pipeA4(response as never,"order-test",mode,(doc,brand,selected)=>drawQuotation(doc,pdf,data,mode,brand,selected),{template:"quotation"});await finished(stream);
+  const text=pdfText(Buffer.concat(chunks));assert.ok(text.includes("Quotation ORDER-QUOTE"));assert.ok(text.includes("SYNTHETIC PROPOSAL"));assert.equal(text.split("ORDER ITEM A").length-1,1);assert.equal(text.split("ORDER ITEM B").length-1,1);assert.equal(text.split("ORDER QUOTATION TERMS").length-1,mode==="INCLUDED"?1:0);assert.equal(text.includes("4321.09"),mode==="INCLUDED");assert.equal(text.split("ORDER COMPANY TERMS").length-1,1);assert.ok(!text.includes("98765.43"));
+  const markers:Record<string,string>={details:"ORDER CUSTOMER",items:"ORDER ITEM A",totals:"Net: 123.45",terms:"ORDER COMPANY TERMS"};const visible=order.filter(block=>mode!=="EXCLUDED"||block!=="totals");let previous=-1;for(const block of visible){const current=text.indexOf(markers[block]);assert.ok(current>previous,order.join(",")+" "+mode+" "+block);previous=current;}
+  for(const amount of ["123.45","50.00","23.45"])assert.equal(text.includes(amount),mode==="INCLUDED");
+ }
+});
+
+test("repeating quotation rows paginate without losing rows, terms or a single recorded net",async()=>{
+ const layout={...defaultDocumentLayout,quotation:{order:["terms","details","items","totals"] as ("details"|"items"|"totals"|"terms")[],subheading:"LONG QUOTATION"}};
+ const data={number:"LONG-QUOTE",date:"2035-01-02",currency:"PKR",customer:"Synthetic long quotation",items:Array.from({length:100},(_,index)=>({description:"LONG ITEM "+index,quantity:"1",selling:"1.00"})),totals:[{label:"Net",value:"100.00"}],terms:"LONG QUOTATION TERMS"};
+ const pdf=new DocumentPdfService({companySettings:{findFirst:async()=>({companyName:"Synthetic company",terms:"LONG COMPANY TERMS"})},cmsPage:{findUnique:async()=>({status:"PUBLISHED",published:{documentLayout:layout}})}} as never);
+ const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));const response=Object.assign(stream,{setHeader:()=>{}});
+ await pdf.pipeA4(response as never,"long-quote","INCLUDED",(doc,brand,selected)=>drawQuotation(doc,pdf,data,"INCLUDED",brand,selected),{template:"quotation"});await finished(stream);
+ const bytes=Buffer.concat(chunks),text=pdfText(bytes);assert.ok((bytes.toString("latin1").match(/\/Type\s*\/Page\b/g)??[]).length>1);assert.equal((text.match(/LONG ITEM [0-9]+/g)??[]).length,100);assert.ok(text.includes("LONG ITEM 99"));for(const marker of ["LONG QUOTATION TERMS","LONG COMPANY TERMS","Net: 100.00"])assert.equal(text.split(marker).length-1,1);
 });
