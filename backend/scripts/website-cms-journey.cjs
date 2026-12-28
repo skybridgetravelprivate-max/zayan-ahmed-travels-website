@@ -7,7 +7,7 @@ const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { randomUUID, randomBytes } = require("node:crypto");
 const {inflateSync}=require("node:zlib");
-function quotationPdfText(bytes){let text="";for(const match of bytes.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)){try{const operators=inflateSync(Buffer.from(match[1],"latin1")).toString("latin1");text+=Array.from(operators.matchAll(/<([0-9a-f]+)>/gi),m=>Buffer.from(m[1],"hex").toString("latin1")).join("");}catch{}}return text;}
+function quotationPdfText(bytes){let text="";for(const match of bytes.toString("latin1").matchAll(/<<(?:(?!>>)[\s\S])*?\/Length\s+(\d+)(?:(?!>>)[\s\S])*?>>\s*stream\r?\n/g)){try{const operators=inflateSync(bytes.subarray(match.index+match[0].length,match.index+match[0].length+Number(match[1]))).toString("latin1");text+=Array.from(operators.matchAll(/<([0-9a-f]+)>/gi),m=>Buffer.from(m[1],"hex").toString("latin1")).join("");}catch{}}return text;}
 const { Prisma, PrismaClient } = require("../node_modules/@prisma/client");
 const bcrypt = require("../node_modules/bcryptjs");
 async function main() {

@@ -315,7 +315,7 @@ test("individual transport customer PDF prints selling total instead of supplier
   }
 });
 
-function pdfText(bytes:Buffer){let decoded="";for(const match of bytes.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)){try{const operators=inflateSync(Buffer.from(match[1],"latin1")).toString("latin1");decoded+=Array.from(operators.matchAll(/<([0-9a-f]+)>/gi),m=>Buffer.from(m[1],"hex").toString("latin1")).join("");}catch{}}return decoded;}
+function pdfText(bytes:Buffer){let decoded="";for(const match of bytes.toString("latin1").matchAll(/<<(?:(?!>>)[\s\S])*?\/Length\s+(\d+)(?:(?!>>)[\s\S])*?>>\s*stream\r?\n/g)){try{const operators=inflateSync(bytes.subarray(match.index!+match[0].length,match.index!+match[0].length+Number(match[1]))).toString("latin1");decoded+=Array.from(operators.matchAll(/<([0-9a-f]+)>/gi),m=>Buffer.from(m[1],"hex").toString("latin1")).join("");}catch{}}return decoded;}
 test("published private document presets render in actual PDFs while keeping report and price boundaries",async()=>{
  const layout={...defaultDocumentLayout,palette:"ocean" as const,tagline:"SYNTHETIC DOCUMENT TAGLINE",agencySignature:"SYNTHETIC AGENCY REVIEW",customerSignature:"SYNTHETIC CUSTOMER ACK"};
  for(const state of ["DRAFT","PUBLISHED"])for(const internalReport of [false,true]){
