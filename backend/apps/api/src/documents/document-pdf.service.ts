@@ -7,7 +7,7 @@ import { safeDownloadName } from "../common/storage-path";
 import { agencyBrand } from "../../../../packages/config/agency-brand.cjs";
 
 export type PriceMode = "INCLUDED" | "EXCLUDED";
-type Brand = { name: string; address?: string | null; phone?: string | null; email?: string | null; website?: string | null; terms?: string | null };
+export type Brand = { name: string; address?: string | null; phone?: string | null; email?: string | null; website?: string | null; terms?: string | null };
 const CONFIDENTIAL = /cost|commission|profit|markup|cogs|supplier/i;
 const blue = "#123e63";
 
@@ -17,7 +17,7 @@ export class DocumentPdfService {
   async company() { return this.prisma.companySettings.findFirst(); }
   parseMode(raw?: string): PriceMode { return String(raw || "").toUpperCase() === "EXCLUDED" ? "EXCLUDED" : "INCLUDED"; }
 
-  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout } = {}) {
+  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand, layout?:DocumentLayout) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout; template?:"quotation" } = {}) {
     const co = await this.company();
     const layoutRow=options.layoutOverride?null:await this.prisma.cmsPage?.findUnique({where:{slug:"document-layout"},select:{status:true,published:true}});
     const layout=options.layoutOverride?parseDocumentLayout(options.layoutOverride):layoutRow?.status==="PUBLISHED"?parseDocumentLayout((layoutRow.published as unknown as {documentLayout:unknown})?.documentLayout):undefined;
@@ -46,8 +46,8 @@ export class DocumentPdfService {
     };
     header(); doc.on("pageAdded", header);
     try {
-      draw(doc, brand);
-      if (brand.terms && options.includeCompanyTerms !== false) {
+      draw(doc, brand,layout);
+      if (brand.terms && options.includeCompanyTerms !== false && !(options.template==="quotation"&&layout?.quotation)) {
         doc.moveDown().font("Helvetica-Bold").fontSize(9).fillColor(blue).text("Terms & instructions");
         doc.font("Helvetica").fontSize(8).fillColor("#455668").text(String(brand.terms).slice(0, 1200));
       }
@@ -102,4 +102,18 @@ export class DocumentPdfService {
     }
     doc.font("Helvetica").fontSize(10).fillColor("#172536").moveDown(0.5);
   }
+}
+
+export type QuotationPrintData={number:string;date:string;currency:string;customer:string;items:{description:string;quantity:string;selling:string}[];totals:{label:string;value:string}[];terms?:string|null};
+/** Approved bindings only. Templates reorder sections, never select a source, change money or hide required blocks. */
+export function drawQuotation(doc:PDFKit.PDFDocument,pdf:Pick<DocumentPdfService,"writeKV"|"customerLines">,data:QuotationPrintData,mode:PriceMode,brand?:Brand,layout?:DocumentLayout){
+ doc.fontSize(16).text("Quotation "+data.number);
+ if(layout?.quotation?.subheading)doc.fontSize(10).text(layout.quotation.subheading);
+ const sections={
+ details:()=>pdf.writeKV(doc,[["Document no.",data.number],["Date",data.date],["Currency",data.currency],["Customer",data.customer]]),
+ items:()=>{doc.fontSize(10);doc.moveDown();data.items.forEach(item=>doc.text(item.description+"  x"+item.quantity+(mode==="EXCLUDED"?"":"  "+item.selling)));},
+ totals:()=>{doc.fontSize(10);pdf.customerLines(mode,data.totals).forEach(line=>doc.text(line.label+": "+line.value));},
+ terms:()=>{if(!layout?.quotation)return;for(const [label,value] of [["Quotation terms",data.terms],["Terms & instructions",brand?.terms]]){if(value){doc.moveDown().font("Helvetica-Bold").fontSize(9).text(label!);doc.font("Helvetica").fontSize(8).text(String(value).slice(0,1200));}}},
+ };
+ for(const block of layout?.quotation?.order??["details","items","totals","terms"])sections[block]();
 }

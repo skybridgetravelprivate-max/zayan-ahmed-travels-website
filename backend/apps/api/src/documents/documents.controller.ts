@@ -52,7 +52,7 @@ import {
   authorizeDocumentOwner,
   authorizeStoredDocument,
 } from "./document-scope";
-import { DocumentPdfService } from "./document-pdf.service";
+import { DocumentPdfService,drawQuotation } from "./document-pdf.service";
 
 @Controller("v1/documents")
 @UseGuards(JwtAuthGuard, PermissionGuard)
@@ -67,16 +67,18 @@ export class DocumentsController {
 
   @Get("layout-preview")
   @RequirePermission("settings.manage")
-  async layoutPreview(@Req() req:Request&{user:AuthUser},@Res() res:Response){
+  async layoutPreview(@Req() req:Request&{user:AuthUser},@Res() res:Response,@Query("template") template:string|undefined,@Query("mode") mode:string|undefined){
+    if((template!==undefined&&template!=="quotation")||(mode!==undefined&&!["INCLUDED","EXCLUDED"].includes(mode)))throw new BadRequestException("Invalid document preview mode");
     const row=await new WebsiteCmsService(this.prisma,this.audit).read(req.user,"document-layout");
     const layout=parseContent(row.draft).documentLayout;
     if(!layout)throw new NotFoundException();
     const pdf=new DocumentPdfService(this.prisma);
-    return pdf.pipeA4(res,"sample-document-layout","INCLUDED",doc=>{
+    return pdf.pipeA4(res,"sample-document-layout",pdf.parseMode(mode),(doc,brand)=>{
       doc.font("Helvetica-Bold").fontSize(13).text("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT");
+      if(template==="quotation"){drawQuotation(doc,pdf,{number:"SYNTHETIC-QUOTE",date:"2035-01-02",currency:"PKR",customer:"SYNTHETIC CUSTOMER",items:[{description:"SYNTHETIC ITEM A",quantity:"2",selling:"50.00"},{description:"SYNTHETIC ITEM B",quantity:"1",selling:"23.45"}],totals:[{label:"Subtotal",value:"123.45"},{label:"Discount",value:"0.00"},{label:"Tax",value:"0.00"},{label:"Net",value:"123.45"}],terms:"SYNTHETIC QUOTATION TERMS"},pdf.parseMode(mode),{...brand,terms:"SYNTHETIC COMPANY TERMS"},layout);return;}
       pdf.writeKV(doc,[["Document","Layout preview only"],["Reference","SYNTHETIC-SAMPLE"],["Amount","0.00 - example only"]]);
       doc.text("No customer, booking or financial record is read or created by this preview.");
-    },{layoutOverride:layout,includeCompanyTerms:false});
+    },{layoutOverride:layout,includeCompanyTerms:false,template:template==="quotation"?"quotation":undefined});
   }
 
   @Post("upload")
@@ -349,28 +351,11 @@ export class PdfController {
     });
     if (!q) return res.status(404).send("Not found");
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, q.quotationNumber, m, (doc) => {
-      doc.fontSize(16).text(`Quotation ${q.quotationNumber}`);
-      this.pdf.writeKV(doc, [
-        ["Document no.", q.quotationNumber],
-        ["Date", q.issuedAt?.toDateString?.() || ""],
-        ["Currency", q.currency],
-        ["Customer", q.customer?.fullName ?? "-"],
-      ]);
-      doc.moveDown();
-      q.items.forEach((i) => {
-        const price = m === "EXCLUDED" ? "" : `  ${i.sellingPrice.toFixed(2)}`;
-        doc.text(`${i.description}  x${i.quantity}${price}`);
-      });
-      this.pdf
-        .customerLines(m, [
-          { label: "Subtotal", value: q.sellingTotal.toFixed(2) },
-          { label: "Discount", value: q.discount.toFixed(2) },
-          { label: "Tax", value: q.tax.toFixed(2) },
-          { label: "Net", value: q.net.toFixed(2) },
-        ])
-        .forEach((l) => doc.text(`${l.label}: ${l.value}`));
-    });
+    return this.pdf.pipeA4(res,q.quotationNumber,m,(doc,brand,layout)=>drawQuotation(doc,this.pdf,{
+      number:q.quotationNumber,date:q.issuedAt?.toDateString?.()||"",currency:q.currency,customer:q.customer?.fullName??"-",
+      items:q.items.map(item=>({description:item.description,quantity:String(item.quantity),selling:item.sellingPrice.toFixed(2)})),
+      totals:[{label:"Subtotal",value:q.sellingTotal.toFixed(2)},{label:"Discount",value:q.discount.toFixed(2)},{label:"Tax",value:q.tax.toFixed(2)},{label:"Net",value:q.net.toFixed(2)}],terms:q.terms,
+    },m,brand,layout),{template:"quotation"});
   }
 
   @Get("umrah-booking/:id")

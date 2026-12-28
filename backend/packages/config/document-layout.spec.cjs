@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {defaultDocumentLayout,parseDocumentLayout,documentLayoutPalette}=require("./document-layout.cjs");
+const {defaultDocumentLayout,parseDocumentLayout,documentLayoutPalette,defaultQuotationTemplate,moveQuotationBlock}=require("./document-layout.cjs");
 const {parseContent}=require("./website-content.cjs");
 const page=()=>({schemaVersion:1,category:"page",title:"Private layout",summary:"",body:"",eyebrow:"",image:"",imageAlt:"",actionLabel:"",actionHref:"",sections:[]});
 test("document layout is optional bounded presentation, never a website, executable template or financial mapping",()=>{
@@ -8,4 +8,12 @@ test("document layout is optional bounded presentation, never a website, executa
  for(const palette of ["classic","ocean","forest"]){const layout={...defaultDocumentLayout,palette};assert.deepEqual(parseContent({...page(),documentLayout:layout}).documentLayout,layout);assert.match(documentLayoutPalette(layout).header,/^#[0-9a-f]{6}$/);}
  for(const layout of [null,[],{}, {...defaultDocumentLayout,palette:["classic"]},{...defaultDocumentLayout,palette:"__proto__"},{...defaultDocumentLayout,css:"body{}"},{...defaultDocumentLayout,agencySignature:""},{...defaultDocumentLayout,tagline:"<script>"},{...defaultDocumentLayout,footerNote:"x".repeat(161)},{...defaultDocumentLayout,footerNote:"line\nbreak"},{...defaultDocumentLayout,tagline:"اردو"}])assert.throws(()=>parseDocumentLayout(layout));
  for(const extra of [{body:"Private customer data"},{image:"/website-assets/sample.png"},{actionHref:"/contact"},{category:"visa"},{sections:[{}]}])assert.throws(()=>parseContent({...page(),...extra,documentLayout:defaultDocumentLayout}));
+});
+
+function permutations(values){return values.length?values.flatMap((value,index)=>permutations(values.filter((_,i)=>i!==index)).map(rest=>[value,...rest])):[[]];}
+test("quotation templates keep all protected blocks exactly once and moves never mutate a revision",()=>{
+ const legacy={...defaultDocumentLayout};assert.deepEqual(parseDocumentLayout(legacy),legacy);
+ for(const order of permutations(defaultQuotationTemplate.order)){const layout={...legacy,quotation:{order,subheading:"Travel proposal"}};assert.deepEqual(parseDocumentLayout(layout),layout);}
+ const order=[...defaultQuotationTemplate.order],before=JSON.stringify(order);assert.deepEqual(moveQuotationBlock(order,"items","details"),["items","details","totals","terms"]);assert.equal(JSON.stringify(order),before);assert.equal(moveQuotationBlock(order,"unknown","details"),order);
+ for(const quotation of [null,[],{}, {order:["details","items","totals"],subheading:""},{order:["details","items","totals","totals"],subheading:""},{order:["details","items","cost","terms"],subheading:""},{...defaultQuotationTemplate,source:"customers"},{...defaultQuotationTemplate,subheading:"<script>"},{...defaultQuotationTemplate,subheading:"x".repeat(81)}])assert.throws(()=>parseDocumentLayout({...legacy,quotation}));
 });

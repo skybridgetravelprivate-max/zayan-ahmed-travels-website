@@ -6,6 +6,8 @@ const path = require("node:path");
 const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { randomUUID, randomBytes } = require("node:crypto");
+const {inflateSync}=require("node:zlib");
+function quotationPdfText(bytes){let text="";for(const match of bytes.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)){try{const operators=inflateSync(Buffer.from(match[1],"latin1")).toString("latin1");text+=Array.from(operators.matchAll(/<([0-9a-f]+)>/gi),m=>Buffer.from(m[1],"hex").toString("latin1")).join("");}catch{}}return text;}
 const { Prisma, PrismaClient } = require("../node_modules/@prisma/client");
 const bcrypt = require("../node_modules/bcryptjs");
 async function main() {
@@ -605,20 +607,34 @@ async function main() {
     await page.getByLabel("Agency signature label",{exact:true}).fill("SYNTHETIC AGENCY REVIEW");
     await page.getByLabel("Customer signature label",{exact:true}).fill("SYNTHETIC CUSTOMER ACK");
     assert.equal(await page.locator('[data-document-palette="ocean"]').count(),1);
+    await page.getByLabel("Enable quotation body designer",{exact:true}).check();
+    await page.getByLabel("Quotation subheading",{exact:true}).fill("SYNTHETIC QUOTATION SUBHEADING");
+    const quotationOrder=page.getByRole("list",{name:"Quotation document blocks",exact:true});
+    await quotationOrder.getByRole("button",{name:"Drag Quotation items",exact:true}).dragTo(quotationOrder.getByRole("button",{name:"Drag Document details",exact:true}));
+    await page.waitForFunction(()=>document.querySelector('[aria-label="Quotation document blocks"] li')?.getAttribute("data-quotation-block")==="items");
+    await page.getByRole("button",{name:"Move Financial totals up",exact:true}).click();
+    assert.deepEqual(await quotationOrder.locator("li").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-quotation-block"))),["items","totals","details","terms"]);
+    assert.deepEqual(await page.locator("[data-quotation-preview-block]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-quotation-preview-block"))),["items","totals","details","terms"]);
     await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
-    const sampleLink=page.getByRole("link",{name:"Open saved draft PDF sample",exact:true});assert.equal(await sampleLink.getAttribute("href"),"/api/v1/documents/layout-preview");
-    const sample=await context.request.get(origin+"/api/v1/documents/layout-preview");assert.equal(sample.status(),200);assert.match(sample.headers()["content-type"],/application\/pdf/);assert.match((await sample.body()).toString("latin1"),/^%PDF/);assert.equal(sample.headers()["cache-control"],"private, no-store");
+    const sampleLink=page.getByRole("link",{name:"Open saved draft PDF sample",exact:true});assert.equal(await sampleLink.getAttribute("href"),"/api/v1/documents/layout-preview?template=quotation");
+    const sample=await context.request.get(origin+"/api/v1/documents/layout-preview?template=quotation");assert.equal(sample.status(),200);assert.match(sample.headers()["content-type"],/application\/pdf/);assert.match((await sample.body()).toString("latin1"),/^%PDF/);assert.equal(sample.headers()["cache-control"],"private, no-store");
+    const sampleText=quotationPdfText(await sample.body());assert.ok(sampleText.includes("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT"));assert.ok(sampleText.includes("SYNTHETIC QUOTATION SUBHEADING"));assert.ok(sampleText.indexOf("SYNTHETIC ITEM A")<sampleText.indexOf("Net: 123.45"));assert.ok(sampleText.indexOf("Net: 123.45")<sampleText.indexOf("SYNTHETIC CUSTOMER"));assert.equal(sampleText.split("SYNTHETIC COMPANY TERMS").length-1,1);
+    const excludedSample=await context.request.get(origin+"/api/v1/documents/layout-preview?template=quotation&mode=EXCLUDED");assert.equal(excludedSample.status(),200);const excludedText=quotationPdfText(await excludedSample.body());assert.ok(excludedText.includes("PRICE EXCLUDED"));for(const amount of ["123.45","50.00","23.45"])assert.equal(excludedText.includes(amount),false);
     assert.equal((await anonymous.request.get(origin+"/api/v1/documents/layout-preview")).status(),401);
     for(const route of ["/api/v1/website/pages/document-layout","/api/v1/website/pages/document-layout/revisions?before=9999","/api/v1/documents/layout-preview"])assert.equal((await editorContext.request.get(origin+route)).status(),403);
     const privateList=await (await editorContext.request.get(origin+"/api/v1/website/pages")).json();assert.equal(privateList.some(row=>row.slug==="document-layout"),false);
     const legacyList=await editorContext.request.get(origin+"/api/v1/admin/cms/pages");assert.equal(legacyList.status(),200);assert.equal((await legacyList.json()).some(row=>row.slug==="document-layout"),false);
     await page.getByRole("button",{name:"Submit for review",exact:true}).click();await page.getByRole("button",{name:"Publish reviewed content",exact:true}).click();await page.getByRole("status").filter({hasText:"Page publish completed"}).waitFor();
+    const quotationPublishedVersion=(await db.cmsPage.findUniqueOrThrow({where:{slug:"document-layout"}})).version;
+    await page.getByLabel("Quotation subheading",{exact:true}).fill("PRIVATE QUOTATION SUBHEADING");await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"document-layout"}})).published.documentLayout.quotation.subheading,"SYNTHETIC QUOTATION SUBHEADING");
+    await page.getByRole("listitem").filter({hasText:`v${quotationPublishedVersion} ·`}).getByRole("button",{name:"Restore as draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Revision restored as a draft"}).waitFor();assert.equal(await page.getByLabel("Quotation subheading",{exact:true}).inputValue(),"SYNTHETIC QUOTATION SUBHEADING");assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"document-layout"}})).reviewState,"DRAFT");
     assert.equal((await anonymous.request.get(origin+"/api/public/website/pages/document-layout")).status(),404);
     const publicPages=await (await anonymous.request.get(origin+"/api/public/website/pages")).json();assert.equal(publicPages.some(row=>row.slug==="document-layout"),false);
     const legacyPublic=await anonymous.request.get(origin+"/api/public/pages/document-layout");assert.equal(legacyPublic.status(),200);assert.ok(["","null"].includes((await legacyPublic.text()).trim()));
     await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();
     assert.deepEqual(await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]),beforeDocumentCounts);
-    checks.push("Private document presentation: real CMS palette/tagline/signature edits, saved authenticated actual PDF sample, anonymous/settings-less/history denial, private list and legacy/public gates, reviewed publication and unpublish; no financial/lead/stored-document writes");
+    checks.push("Private document presentation: real CMS native quotation drag/reorder and keyboard moves, server-bound repeating rows, included/excluded actual PDF sample order, private edits and restore-to-draft, palette/tagline/signature edits, anonymous/settings-less/history denial, private list and legacy/public gates, reviewed publication and unpublish; no financial/lead/stored-document writes");
     if(process.env.ZAT_AXE_SCRIPT){
       const findings=[];
       const accessibilityPage=await anonymous.newPage();

@@ -13,7 +13,10 @@ import {
 } from "./website-media.controller";
 import { AuditService } from "../common/audit.service";
 import { StorageService } from "../common/storage.service";
-import { DocumentsController } from "../documents/documents.controller";
+import {PassThrough} from "node:stream";
+import {finished} from "node:stream/promises";
+import {DocumentPdfService} from "../documents/document-pdf.service";
+import { DocumentsController,PdfController } from "../documents/documents.controller";
 import {
   parseContent,
   WebsiteContent,
@@ -462,12 +465,23 @@ test(
         const existing=await db.cmsPage.findUnique({where:{slug}});let row=await cms.save(actor,slug,{version:existing?.version??0,content:initial});const first=row.version;
         await assert.rejects(cms.read(editor,slug),{status:403});await assert.rejects(cms.revisions(editor,slug,row.version),{status:403});assert.equal((await cms.list(editor)).some(p=>p.slug===slug),false);
         await assert.rejects(cms.transition(actor,slug,"publish",{version:row.version}),{status:409});
-        row=await cms.save(actor,slug,{version:row.version,content:{...initial,documentLayout:{...layout,palette:"ocean"}}});
+        row=await cms.save(actor,slug,{version:row.version,content:{...initial,documentLayout:{...layout,palette:"ocean",quotation:{order:["items","details","terms","totals"],subheading:"PG PROPOSAL"}}}});
         row=await cms.transition(actor,slug,"review",{version:row.version});row=await cms.transition(actor,slug,"publish",{version:row.version});
         await assert.rejects(cms.publicPage(slug),{status:404});assert.equal((await cms.publicPages()).some(p=>p.slug===slug),false);
         assert.equal(((await db.cmsPage.findUniqueOrThrow({where:{slug}})).published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
+        const branch=await db.branch.create({data:{code:randomUUID(),name:"Synthetic quotation branch"}});
+        const quote=await db.quotation.create({data:{quotationNumber:"SYN-"+randomUUID(),branchId:branch.id,currency:"USD",sellingTotal:"123.45",net:"123.45",costTotal:"98765.43",terms:"PG QUOTATION TERMS",items:{create:[{description:"PG ITEM A",quantity:2,sellingPrice:"50.00",cost:"98765.43"},{description:"PG ITEM B",quantity:1,sellingPrice:"23.45"}]}}});
+        const sourceBefore=JSON.stringify(await db.quotation.findUnique({where:{id:quote.id},include:{items:true}}));
+        for(const mode of ["INCLUDED","EXCLUDED"] as const){
+          const pdf=new DocumentPdfService(db as never),original=pdf.pipeA4.bind(pdf),printed:string[]=[];
+          pdf.pipeA4=(res,name,price,draw,options)=>original(res,name,price,(doc,brand,selected)=>{const text=doc.text.bind(doc);doc.text=((value:string,...args:unknown[])=>{printed.push(String(value));return (text as (...values:unknown[])=>PDFKit.PDFDocument)(value,...args);}) as typeof doc.text;draw(doc,brand,selected);},options);
+          const controller=new PdfController(db as never,pdf);const stream=new PassThrough(),bytes:Buffer[]=[];stream.on("data",chunk=>bytes.push(chunk));const response=Object.assign(stream,{setHeader:()=>{}});
+          await controller.quotation(quote.id,mode,response as never,{user:actor} as never);await finished(stream);assert.match(Buffer.concat(bytes).toString("latin1"),/^%PDF/);const text=printed.join("|");assert.ok(text.includes("USD"));assert.ok(text.indexOf("PG ITEM A")<text.indexOf("Document no."));assert.ok(text.includes("PG PROPOSAL"));assert.ok(text.includes("PG QUOTATION TERMS"));assert.equal(text.includes("Net: 123.45"),mode==="INCLUDED");assert.ok(!text.includes("98765.43"));
+          await assert.rejects(controller.quotation(quote.id,mode,{} as never,{user:{...actor,isSuperAdmin:false,permissions:["quotation.view"],branchIds:[],defaultBranchId:null}} as never),{status:403});
+        }
+        assert.equal(JSON.stringify(await db.quotation.findUnique({where:{id:quote.id},include:{items:true}})),sourceBefore);
         await assert.rejects(cms.save(actor,slug,{version:first,content:initial}),{status:409});
-        row=await cms.transition(actor,slug,"rollback",{version:row.version,revision:first});assert.equal(row.reviewState,"DRAFT");assert.equal((row.draft as unknown as WebsiteContent).documentLayout!.palette,"classic");assert.equal((row.published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
+        row=await cms.transition(actor,slug,"rollback",{version:row.version,revision:first});assert.equal(row.reviewState,"DRAFT");assert.equal((row.draft as unknown as WebsiteContent).documentLayout!.palette,"classic");assert.equal((row.draft as unknown as WebsiteContent).documentLayout!.quotation,undefined);assert.equal((row.published as unknown as WebsiteContent).documentLayout!.palette,"ocean");
         row=await cms.transition(actor,slug,"review",{version:row.version});row=await cms.transition(actor,slug,"publish",{version:row.version});await cms.transition(actor,slug,"unpublish",{version:row.version});assert.deepEqual(await counts(),before);
       });
       await t.test("inquiry form definitions share CMS publication, permissions and restoration without lead writes",async()=>{
