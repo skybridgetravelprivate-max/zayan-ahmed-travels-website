@@ -1,5 +1,7 @@
 "use client";
 
+import { WebsiteThemeSurface } from "@/components/website/WebsiteThemeSurface";
+import type {WebsiteTheme} from "../../../backend/packages/config/website-theme.cjs";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -10,6 +12,7 @@ export function SiteChrome({
   notice,
   structuredData,
   contact,
+  theme,
 }: {
   children: ReactNode;
   header: ReactNode;
@@ -17,6 +20,7 @@ export function SiteChrome({
   notice: ReactNode;
   structuredData: ReactNode;
   contact: ReactNode;
+  theme?:WebsiteTheme;
 }) {
   const pathname = usePathname();
   const isStaffRoute =
@@ -31,7 +35,7 @@ export function SiteChrome({
   }
 
   return (
-    <div className="public-site flex min-h-screen flex-1 flex-col">
+    <WebsiteThemeSurface theme={theme} className="flex min-h-screen flex-1 flex-col">
       {structuredData}
       {notice}
       {header}
@@ -46,6 +50,6 @@ export function SiteChrome({
       </main>
       {footer}
       {contact}
-    </div>
+    </WebsiteThemeSurface>
   );
 }

@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- Full document navigation avoids the verified stale workspace router state. */
+import {getWebsiteSettings} from "@/server/website-content";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { WorkspaceTheme, WorkspaceThemeToggle } from "@/components/admin/WorkspaceTheme";
@@ -63,9 +64,10 @@ export default async function StaffWorkspaceLayout({
   } catch {
     unavailable = true;
   }
+  const websiteSettings=await getWebsiteSettings();
   const links = workspaceNavigationModules(modules, user);
   return (
-    <WorkspaceTheme initialTheme={initialTheme} className={`${typography} accounting-workspace`}>
+    <WorkspaceTheme websiteTheme={websiteSettings.theme} initialTheme={initialTheme} className={`${typography} accounting-workspace`}>
       <header className="accounting-topbar">
         <a href="/admin" className="accounting-brand" aria-label="Zayan Accounts"><svg aria-hidden="true" viewBox="0 0 32 40" width="32" height="40" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="23" height="32" rx="3"/><path d="M8 9h13M8 14h13M8 20h5M18 20h3M8 26h5M18 26h3"/></svg><span className="accounting-brand-words">Zayan<strong>Accounts</strong></span></a>
         <a href="/admin/manage" className="accounting-header-modules" aria-label="All accounting modules"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><span>Search modules</span></a>

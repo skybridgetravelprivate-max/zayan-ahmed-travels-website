@@ -1,12 +1,31 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** A real isolated viewport, using the application's own styles and renderer. */
 export function WebsitePreviewFrame({ children }: { children: ReactNode }) {
   const [width, setWidth] = useState(390);
+  const frame = useRef<HTMLIFrameElement>(null);
   const [target, setTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const node=frame.current;if(!node)return;
+    function synchronize() {
+      const doc=node!.contentDocument,root=doc?.getElementById("preview-root");
+      if(!doc||!root)return;
+      // The saved-preview iframe may load before hydration attaches its listener.
+      doc.documentElement.className=document.documentElement.className;
+      doc.body.className="bg-background font-sans text-foreground";
+      if(!doc.head.querySelector("link[data-preview-style]"))for(const link of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')){
+        const clone=doc.createElement("link");clone.rel="stylesheet";clone.href=link.href;clone.dataset.previewStyle="true";doc.head.appendChild(clone);
+      }
+      setTarget(root);
+    }
+    node.addEventListener("load",synchronize);
+    // Synchronize an external iframe document, including one loaded before hydration.
+    synchronize();
+    return ()=>node.removeEventListener("load",synchronize);
+  },[]);
   return (
     <section className="min-w-0 space-y-3" aria-label="Responsive website preview">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Preview device">
@@ -21,20 +40,7 @@ export function WebsitePreviewFrame({ children }: { children: ReactNode }) {
         <iframe title="Website design preview" sandbox="allow-same-origin" width={width} height={620}
           className="block max-w-none border-0 bg-white" style={{ width, minWidth: width }}
           srcDoc={'<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><main id="preview-root"></main></body></html>'}
-          onLoad={(e) => {
-            const doc = e.currentTarget.contentDocument;
-            if (!doc) return;
-            // Carry only the public root's font classes, not workspace theme state.
-            doc.documentElement.className = document.documentElement.className;
-            doc.body.className = "bg-background font-sans text-foreground";
-            for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) {
-              const clone = doc.createElement("link");
-              clone.rel = "stylesheet";
-              clone.href = link.href;
-              doc.head.appendChild(clone);
-            }
-            setTarget(doc.getElementById("preview-root"));
-          }} />
+          ref={frame} />
       </div>
       {target && createPortal(
         <div className="p-4" onClickCapture={(e) => {

@@ -64,7 +64,7 @@ export default async function RootLayout({
   return (
     <html lang="en" className={`${jakarta.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col bg-background font-sans text-foreground">
-        <SiteChrome
+        <SiteChrome theme={settings.theme}
           header={<Header settings={settings} />}
           footer={<Footer settings={settings} />}
           notice={<SiteNotice />}

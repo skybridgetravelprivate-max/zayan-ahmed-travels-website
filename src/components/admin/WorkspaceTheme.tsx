@@ -1,12 +1,14 @@
 "use client";
 
+import {workspaceThemeStyle,type WebsiteTheme} from "../../../backend/packages/config/website-theme.cjs";
+import type {CSSProperties} from "react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 type Theme = "light" | "dark";
 const ThemeContext = createContext<{ theme: Theme; toggle: () => void } | null>(null);
 
-export function WorkspaceTheme({ initialTheme, className, children }: {
-  initialTheme: Theme; className: string; children: ReactNode;
+export function WorkspaceTheme({ initialTheme, className, children, websiteTheme }: {
+  initialTheme: Theme; className: string; children: ReactNode; websiteTheme?:WebsiteTheme;
 }) {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   function toggle() {
@@ -16,7 +18,7 @@ export function WorkspaceTheme({ initialTheme, className, children }: {
     setTheme(next);
   }
   return <ThemeContext.Provider value={{ theme, toggle }}>
-    <div className={className} data-workspace-theme={theme}>{children}</div>
+    <div className={className} data-workspace-theme={theme} data-workspace-accent={websiteTheme?.workspaceAccent} style={workspaceThemeStyle(websiteTheme,theme==="dark") as CSSProperties}>{children}</div>
   </ThemeContext.Provider>;
 }
 

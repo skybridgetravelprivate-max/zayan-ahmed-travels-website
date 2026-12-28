@@ -23,8 +23,8 @@
   line-height: 1.5;
 }
 .accounting-topbar { position: fixed; z-index: 40; inset: 0 0 auto; height: 70px; display: flex; align-items: center; gap: 24px; background: var(--crm-surface); box-shadow: 0 2px 4px rgb(126 142 177 / 10%); }
-.accounting-brand { display: flex; flex: 0 0 260px; height: 70px; align-items: center; justify-content: center; gap: 5px; font-size: 21px; color: #4d7732; }
-.accounting-brand strong { color: #276c9a; font-weight: 600; }
+.accounting-brand { display: flex; flex: 0 0 260px; height: 70px; align-items: center; justify-content: center; gap: 5px; font-size: 21px; color: var(--workspace-brand,#4d7732); }
+.accounting-brand strong { color: var(--workspace-accent,#276c9a); font-weight: 600; }
 .accounting-topbar-title { font-size: 14px; }
 .accounting-user-name { margin-left: auto; padding-right: 24px; font-size: 13px; }
 .accounting-sidebar { position: sticky; top: 70px; min-height: calc(100vh - 70px); max-height: calc(100vh - 70px); overflow-y: auto; box-shadow: 0 2px 4px rgb(126 142 177 / 10%); }
@@ -220,7 +220,7 @@
 .accounting-lookup-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .accounting-lookup { display:grid; min-width:0; gap:8px; padding:16px; border-radius:4px; background:#f8f9fa; }
 .accounting-lookup :is(input,select) { min-width:0; width:100%; padding:6px 8px; background:var(--crm-surface); color:var(--crm-primary); }
-.accounting-action-button { display:block; min-height:36px; padding:7px 10px; background:#525ce5; color:white; text-align:center; border:1px solid #525ce5; border-radius:3px; }
+.accounting-action-button { display:block; min-height:36px; padding:7px 10px; background:var(--workspace-action,#525ce5); color:white; text-align:center; border:1px solid #525ce5; border-radius:3px; }
 .accounting-action-button:disabled { background:transparent; color:var(--crm-muted); border-color:var(--crm-border); cursor:not-allowed; }
 .accounting-cash-card { display:grid; justify-items:center; align-content:center; gap:10px; min-height:158px; padding:24px 12px; color:white; background:#525ce5; }
 .accounting-cash-in { background:#159b70; }.accounting-cash-out { background:#d93c49; }
@@ -250,3 +250,5 @@
 .accounting-cash-card p { max-width:100%; overflow-wrap:anywhere; text-align:center; }
 .accounting-workspace[data-workspace-theme='dark'] .accounting-quick-action a:not(:first-child) { color:#d5ddff; border-color:#8f9ad6; }
 .accounting-workspace[data-workspace-theme='dark'] .accounting-preview-link { color:#b8bfff; }
+
+@media print { .accounting-workspace[data-workspace-accent] { --color-zayan-blue:#111827 !important; --crm-link:#174c7e !important; --crm-focus:#974208 !important; --workspace-brand:#111827 !important; --workspace-accent:#111827 !important; --workspace-action:#174c7e !important; } }

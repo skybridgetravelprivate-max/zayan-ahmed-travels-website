@@ -1,6 +1,5 @@
-import { Header } from "@/components/layout/Header";
-import { Footer } from "@/components/layout/Footer";
-import { defaultHomepage } from "@/config/website";
+import {WebsitePreviewFrame} from "@/components/admin/WebsitePreviewFrame";
+import {WebsiteThemePreview} from "@/components/admin/WebsiteThemePreview";
 import { notFound } from "next/navigation";
 import { staffRequest } from "@/server/staff-api";
 import { parseContent } from "@/lib/website-content";
@@ -28,9 +27,8 @@ export default async function Preview({
       </p>
       {content.settings ? (
         <>
-          <Header settings={content.settings} />
-          <WebsiteView content={defaultHomepage} home />
-          <Footer settings={content.settings} />
+          <p>Saved settings preview · sample homepage and CRM accents · not published</p>
+          <WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame>
         </>
       ) : (
           <WebsiteView content={content} home={slug === "home"} privatePreview />
