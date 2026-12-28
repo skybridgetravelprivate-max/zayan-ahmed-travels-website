@@ -25,7 +25,7 @@ export default async function Preview({
         Private saved draft preview · {slug} · version {row.version} · not
         published
       </p>
-      {content.documentLayout ? <a href={"/api/v1/documents/layout-preview"+(content.documentLayout.quotation?"?template=quotation":"")} target="_blank" rel="noopener">Open saved draft PDF sample - not valid for travel or payment</a> : content.settings ? (
+      {content.documentLayout ? <><a href={"/api/v1/documents/layout-preview"+(content.documentLayout.quotation?"?template=quotation":"")} target="_blank" rel="noopener">Open saved draft PDF sample - not valid for travel or payment</a>{content.documentLayout.quotation&&<a href="/api/v1/documents/layout-preview?template=quotation&mode=EXCLUDED" target="_blank" rel="noopener">Open price-excluded draft PDF sample</a>}</> : content.settings ? (
         <>
           <p>Saved settings preview · sample homepage and CRM accents · not published</p>
           <WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame>
