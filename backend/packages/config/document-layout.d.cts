@@ -1,4 +1,6 @@
-export type DocumentLayout={quotation?:QuotationTemplate;serviceInvoice?:QuotationTemplate;receipt?:{order:Exclude<QuotationBlock,"items">[];subheading:string};palette:"classic"|"ocean"|"forest";tagline:string;agencySignature:string;customerSignature:string};
+export type ProtectedDocumentFamily="serviceInvoice"|"receipt"|"ticketInvoice"|"ticketRefund"|"receiptBatch";
+export const protectedDocumentFamilies:Record<ProtectedDocumentFamily,QuotationBlock[]>;
+export type DocumentLayout=Partial<Record<ProtectedDocumentFamily,QuotationTemplate>>&{quotation?:QuotationTemplate;palette:"classic"|"ocean"|"forest";tagline:string;agencySignature:string;customerSignature:string};
 export const documentLayoutSlug:"document-layout";
 export const defaultDocumentLayout:DocumentLayout;
 export function parseDocumentLayout(value:unknown):DocumentLayout;

@@ -28,3 +28,5 @@ test("invoice and receipt templates have independent mandatory blocks and backwa
  }
  assert.throws(()=>parseDocumentLayout({...base,receipt:{order:["details","items","totals","terms"],subheading:""}}));
 });
+
+test("all approved financial document families validate their own mandatory blocks",()=>{const {protectedDocumentFamilies}=require("./document-layout.cjs");for(const [family,order] of Object.entries(protectedDocumentFamilies)){const layout={...defaultDocumentLayout,[family]:{order,subheading:"Protected"}};assert.deepEqual(parseDocumentLayout(layout),layout);assert.throws(()=>parseDocumentLayout({...layout,[family]:{order:order.slice(1),subheading:""}}));}});

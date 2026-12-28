@@ -9,7 +9,7 @@ import {
 import type { InquiryType } from "@/lib/inquiries";
 import type { PreparedInquiry } from "@/lib/travel-inquiry";
 import { useInquiryForm } from "./InquiryFormSettings";
-import type {InquiryForm} from "../../../backend/packages/config/inquiry-forms.cjs";
+import {inquiryQuestionVisible,type InquiryForm} from "../../../backend/packages/config/inquiry-forms.cjs";
 import { submitInquiry } from "./inquiry-submit";
 
 const fieldClass =
@@ -32,6 +32,7 @@ export function ServiceInquiryForm({
 }) {
   const publishedForm=useInquiryForm(type);
   const form=formOverride??publishedForm;
+  const [questionAnswers,setQuestionAnswers]=useState<Record<string,unknown>>({});
   const baseId = useId();
   const pendingRef = useRef(false);
   const submission = useRef<Parameters<typeof submitInquiry>[0]["current"]>(null);
@@ -55,7 +56,7 @@ export function ServiceInquiryForm({
       const response = await submitInquiry(submission, JSON.stringify({
           type,
           formDefinition:JSON.stringify(form??null),
-          answers:Object.fromEntries((form?.questions??[]).map(q=>[q.id,q.kind==="checkbox"?data.get("question-"+q.id)==="on":data.get("question-"+q.id)??""])),
+          answers:Object.fromEntries((form?.questions??[]).filter(q=>inquiryQuestionVisible(q,questionAnswers)).map(q=>[q.id,q.kind==="checkbox"?data.get("question-"+q.id)==="on":data.get("question-"+q.id)??""])),
           name: data.get("name"),
           email: data.get("email"),
           phone: data.get("phone"),
@@ -120,6 +121,7 @@ export function ServiceInquiryForm({
       className="grid w-full max-w-2xl gap-4 sm:grid-cols-2"
       autoComplete="off"
       aria-busy={pending}
+      onChange={e=>{const data=new FormData(e.currentTarget);setQuestionAnswers(Object.fromEntries((form?.questions??[]).map(q=>[q.id,q.kind==="checkbox"?data.get("question-"+q.id)==="on":data.get("question-"+q.id)??""])));}}
       onSubmit={onSubmit}
     >
       {form && <h3 className="font-bold sm:col-span-2">{form.title}</h3>}
@@ -409,8 +411,8 @@ export function ServiceInquiryForm({
           </label>
         </>
       ) : null}
-      {form?.questions.map(q=><label key={type+"-"+q.id} htmlFor={baseId+"-question-"+q.id} className="block text-sm font-medium sm:col-span-2">{q.label}{q.required?" (required)":" (optional)"}
-        {q.kind==="select"?<select aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} required={q.required} className={fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}><option value="">Choose an option</option>{q.options?.map(option=><option key={option} value={option}>{option}</option>)}</select>:<input aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} type={q.kind==="checkbox"?"checkbox":q.kind==="date"?"date":"text"} inputMode={q.kind==="number"?"decimal":undefined} min={q.kind==="date"?"1900-01-01":undefined} max={q.kind==="date"?"2199-12-31":undefined} maxLength={120} required={q.required} className={q.kind==="checkbox"?"ml-3":fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}/>}
+      {form?.questions.filter(q=>inquiryQuestionVisible(q,questionAnswers)).map(q=><label key={type+"-"+q.id} htmlFor={baseId+"-question-"+q.id} className="block text-sm font-medium sm:col-span-2">{q.label}{q.required?" (required)":" (optional)"}
+        {q.kind==="select"?<select aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} required={q.required} className={fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}><option value="">Choose an option</option>{q.options?.map(option=><option key={option} value={option}>{option}</option>)}</select>:<input aria-label={q.label+(q.required?" (required)":" (optional)")} id={baseId+"-question-"+q.id} name={"question-"+q.id} type={q.kind==="checkbox"?"checkbox":q.kind==="date"?"date":"text"} inputMode={q.kind==="number"?"decimal":undefined} min={q.kind==="date"?q.minimum??"1900-01-01":undefined} max={q.kind==="date"?q.maximum??"2199-12-31":undefined} maxLength={q.maxLength??120} required={q.required} className={q.kind==="checkbox"?"ml-3":fieldClass} {...invalid(baseId,"question-"+q.id,fieldErrors)}/>}
         <FieldError id={baseId+"-question-"+q.id+"-error"} message={fieldErrors["question-"+q.id]}/>
       </label>)}
       <label
