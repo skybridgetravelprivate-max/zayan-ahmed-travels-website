@@ -43,6 +43,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/v1/reports/catalog") { json(res,200,[{key:"customer-ledger",label:"Customer ledger",group:"Accounting"},{key:"supplier-ledger",label:"Supplier ledger",group:"Accounting"},{key:"account-ledger",label:"Account ledger",group:"Accounting"}]);return; }
       if (/^\/api\/v1\/reports\/run\/(customer|supplier|account)-ledger$/.test(url.pathname)) {
         readQueries.push({kind:"ledger",method:req.method,query:Object.fromEntries(url.searchParams)});
+        if(url.searchParams.get("view")==="summary") {json(res,200,{rows:[{section:"Opening",type:"",debit:"0.00",credit:"0.00",net:"0.00",vouchers:0,lines:0,balance:"1.10"},{section:"ticket",type:"SALE",debit:"0.30",credit:"0.00",net:"0.30",vouchers:1,lines:2,balance:"1.40"},{section:"Closing",type:"",debit:"0.00",credit:"0.00",net:"0.00",vouchers:0,lines:0,balance:"1.40"}],total:3,page:1,pageSize:50,totals:{debit:"0.30",credit:"0.00",count:1},dateBasis:"Synthetic posted module/type sections; distinct journals, not line rows."});return;}
         const details=url.searchParams.get("view")==="detailed"?{travelDateUTC:"2035-02-01",ticketNumber:"SYN-TICKET-11",pnr:"SYN-PNR-11",airline:"Synthetic airline",sector:"SYN-A/SYN-B"}:{};
         json(res,200,{rows:[{entry:"Opening",debit:"0.00",credit:"0.00",balance:"0.10"},{entry:"Movement",debit:"0.20",credit:"0.00",balance:"0.30",...details},{entry:"Closing",debit:"0.00",credit:"0.00",balance:"0.30"}],total:3,page:1,pageSize:50});return;
       }
