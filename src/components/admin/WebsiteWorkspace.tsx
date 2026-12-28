@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { WebsiteSections } from "@/components/website/WebsiteView";
+import {WebsiteThemePreview} from "./WebsiteThemePreview";
 import { WebsitePreviewFrame } from "./WebsitePreviewFrame";
 import {
   categories,
@@ -844,7 +845,7 @@ export function WebsiteWorkspace({
               </div>
             </fieldset>
           </form>
-          {content.sections.some(s => s.promotion && s.visible) && <WebsitePreviewFrame>
+          {content.settings ? <><p className="text-sm text-muted">Theme preview uses a sample homepage and CRM accent samples. Publishing changes the central site settings; existing workspace light/dark preferences are retained.</p><WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame></> : content.sections.some(s => s.promotion && s.visible) && <WebsitePreviewFrame>
             <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion)} />
           </WebsitePreviewFrame>}
           <div className="flex flex-wrap gap-3">
@@ -1050,6 +1051,16 @@ function SettingsFields({
   return (
     <fieldset className="space-y-4 rounded-xl border border-line p-4">
       <legend className="font-bold">Branding & contact settings</legend>
+      <fieldset className="space-y-3 rounded border border-line p-4"><legend>Central theme settings</legend>
+      <label className="flex gap-2"><input type="checkbox" checked={!!s.theme} onChange={e=>set("theme",e.target.checked?{palette:"classic",corners:"soft",spacing:"comfortable",workspaceAccent:"classic"}:undefined)}/>Enable central theme settings</label>
+      <p className="text-sm text-muted">Approved colour combinations only. Changes remain a draft until review and publish. Disable to restore the existing appearance. Existing workspace light/dark preference and financial colours are retained. Refresh existing tabs after publishing to load the new theme.</p>
+      {s.theme && <div className="grid gap-3 sm:grid-cols-2">{([
+        ["palette","Public colour palette",[["classic","Zayan navy and orange"],["ocean","Ocean"],["forest","Forest"]]],
+        ["corners","Public corners",[["soft","Soft"],["square","Square"]]],
+        ["spacing","Public section spacing",[["comfortable","Comfortable"],["compact","Compact"]]],
+        ["workspaceAccent","CRM accent palette",[["classic","Keep existing CRM accents"],["ocean","Ocean"],["forest","Forest"]]],
+      ] as const).map(([key,label,options])=><label key={key} className="grid gap-1">{label}<select aria-label={label} className={control} value={s.theme![key]} onChange={e=>set("theme",{...s.theme!,[key]:e.target.value})}>{options.map(([value,title])=><option key={value} value={value}>{title}</option>)}</select></label>)}</div>}
+      </fieldset>
       {(
         [
           ["companyName", "Company name"],

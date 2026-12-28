@@ -42,6 +42,8 @@ async function main() {
           status: "DRAFT",
         },
       });
+    const existingTheme=await db.cmsPage.findUnique({where:{slug:"site-settings"}});
+    if(existingTheme)await db.cmsPage.update({where:{id:existingTheme.id},data:{published:Prisma.DbNull,publishedVersion:null,status:"DRAFT"}});
     const password = `Synthetic-${randomBytes(18).toString("hex")}!`;
     const hash = await bcrypt.hash(password, 10);
     const tag = randomUUID();
@@ -470,6 +472,42 @@ async function main() {
       where: { slug: "home" },
     });
     assert.equal(snapshot.status, "DRAFT");
+    await page.getByRole("button",{name:"Website settings",exact:true}).click();
+    await page.getByLabel("Enable central theme settings",{exact:true}).check();
+    await page.getByLabel("Public colour palette",{exact:true}).selectOption("ocean");
+    await page.getByLabel("Public corners",{exact:true}).selectOption("square");
+    await page.getByLabel("Public section spacing",{exact:true}).selectOption("compact");
+    await page.getByLabel("CRM accent palette",{exact:true}).selectOption("forest");
+    const themeFrame=page.frameLocator('iframe[title="Website design preview"]');
+    await themeFrame.locator('.public-site[data-website-theme="ocean"]').waitFor();
+    for(const [label,width] of [["Mobile",390],["Tablet",768],["Desktop",1280]]){
+      await page.getByRole("button",{name:label,exact:true}).click();
+      assert.equal(await themeFrame.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+    }
+    assert.equal(await themeFrame.locator('.public-site').evaluate(el=>getComputedStyle(el).getPropertyValue("--color-zayan-blue").trim()),"#075985");
+    assert.equal(await themeFrame.locator('.website-card').first().evaluate(el=>getComputedStyle(el).borderRadius),"4px");
+    await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),null);
+    await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    const themePreview=await context.newPage();await themePreview.goto(origin+"/admin/website/preview/site-settings");await themePreview.frameLocator('iframe[title="Website design preview"]').locator('.public-site[data-website-theme="ocean"]').waitFor();await themePreview.close();
+    await page.getByRole("button",{name:"Submit for review",exact:true}).click();await page.getByRole("button",{name:"Publish reviewed content",exact:true}).click();await page.getByRole("status").filter({hasText:"Page publish completed"}).waitFor();
+    const themeVersion=(await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).version;
+    await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),"ocean");
+    assert.equal(await publicHome.locator('.website-card').first().evaluate(el=>getComputedStyle(el).borderRadius),"4px");
+    const themedContact=await anonymous.newPage();await themedContact.goto(origin+"/contact");assert.equal(await themedContact.locator('.public-site').getAttribute("data-website-theme"),"ocean");await themedContact.close();
+    await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-accent"),"forest");
+    await page.getByRole("button",{name:"Dark mode",exact:true}).click();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-theme"),"dark");assert.equal(await page.locator('.accounting-workspace').evaluate(el=>getComputedStyle(el).getPropertyValue("--crm-link").trim()),"#86efac");
+    await page.emulateMedia({media:"print"});assert.equal(await page.locator('.accounting-workspace').evaluate(el=>getComputedStyle(el).getPropertyValue("--color-zayan-blue").trim()),"#111827");await page.emulateMedia({media:"screen"});
+    await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-theme"),"dark");await page.getByRole("button",{name:"Dark mode",exact:true}).click();
+    await page.getByRole("button",{name:"Website settings",exact:true}).click();await page.getByLabel("Public colour palette",{exact:true}).selectOption("forest");await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),"ocean");
+    const themeRow=await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}});
+    assert.equal((await editorContext.request.post(origin+"/api/v1/website/pages/site-settings/publish",{headers:{Origin:origin},data:{version:themeRow.version}})).status(),403);
+    await page.getByRole("listitem").filter({hasText:`v${themeVersion} ·`}).getByRole("button",{name:"Restore as draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Revision restored as a draft"}).waitFor();
+    assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).draft.settings.theme.palette,"ocean");
+    assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).reviewState,"DRAFT");
+    await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),null);
+    await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-accent"),null);
+    checks.push("Central theme real editor: 3 viewport previews, private draft/saved preview, review/publish across homepage/contact and CRM, preserved dark preference, editor denial, revision restore-to-draft, unpublish resets existing appearance; isolated data only");
     await inquiryPage.getByLabel("Destination", { exact: true }).fill("Makkah");
     await inquiryPage
       .getByLabel("Travel date", { exact: true })

@@ -452,6 +452,30 @@ test(
           assert.equal(await db.storedDocument.count(), before);
         },
       );
+      await t.test("central themes use existing draft/review/publication/revisions without financial writes",async()=>{
+        const themeSlug="synthetic-theme-"+randomUUID();
+        const settings={companyName:"Synthetic theme",tagline:"",email:"",phones:[],address:"",whatsapp:"",logo:"",logoAlt:"",nav:[],social:[],announcement:"",seoTitle:"",seoDescription:""};
+        const legacy:WebsiteContent={...draft("Synthetic central settings"),settings};
+        const counts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count()]);const before=await counts();
+        let saved=await cms.save(actor,themeSlug,{version:0,content:legacy});
+        saved=await cms.transition(editor,themeSlug,"review",{version:saved.version});saved=await cms.transition(actor,themeSlug,"publish",{version:saved.version});const legacyVersion=saved.version;
+        const themed:WebsiteContent={...legacy,settings:{...settings,theme:{palette:"ocean",corners:"square",spacing:"compact",workspaceAccent:"forest"}}};
+        saved=await cms.save(editor,themeSlug,{version:saved.version,content:themed});
+        assert.equal((await cms.publicPage(themeSlug)).content.settings!.theme,undefined);
+        await assert.rejects(cms.transition(editor,themeSlug,"publish",{version:saved.version}),{status:403});
+        await assert.rejects(cms.transition(actor,themeSlug,"publish",{version:saved.version}),{status:409});
+        saved=await cms.transition(editor,themeSlug,"review",{version:saved.version});saved=await cms.transition(actor,themeSlug,"publish",{version:saved.version});
+        assert.deepEqual((await cms.publicPage(themeSlug)).content.settings!.theme,themed.settings!.theme);
+        const bad=JSON.parse(JSON.stringify(themed));bad.settings.theme.palette="url(https://example.test)";
+        await assert.rejects(cms.save(editor,themeSlug,{version:saved.version,content:bad}),{status:400});
+        const beforeVersion=saved.version;saved=await cms.save(editor,themeSlug,{version:saved.version,content:{...themed,settings:{...settings,theme:{...themed.settings!.theme!,palette:"forest"}}}});
+        assert.equal((await cms.publicPage(themeSlug)).content.settings!.theme!.palette,"ocean");
+        await assert.rejects(cms.save(editor,themeSlug,{version:beforeVersion,content:legacy}),{status:409});
+        saved=await cms.transition(editor,themeSlug,"rollback",{version:saved.version,revision:legacyVersion});
+        assert.equal((saved.draft as unknown as WebsiteContent).settings!.theme,undefined);assert.equal(saved.reviewState,"DRAFT");assert.equal((await cms.publicPage(themeSlug)).content.settings!.theme!.palette,"ocean");
+        saved=await cms.transition(editor,themeSlug,"review",{version:saved.version});await cms.transition(actor,themeSlug,"publish",{version:saved.version});
+        assert.equal((await cms.publicPage(themeSlug)).content.settings!.theme,undefined);assert.deepEqual(await counts(),before);
+      });
     } finally {
       for (const [key, v] of previous) {
         if (v === undefined) delete process.env[key];

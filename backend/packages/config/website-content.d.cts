@@ -24,6 +24,7 @@ export type WebsiteSection = {
   };
 };
 export type WebsiteSettings = {
+  theme?: import("./website-theme.cjs").WebsiteTheme;
   companyName: string;
   tagline: string;
   email: string;

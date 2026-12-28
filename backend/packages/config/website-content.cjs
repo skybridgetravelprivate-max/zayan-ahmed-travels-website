@@ -1,4 +1,5 @@
 "use strict";
+const {parseWebsiteTheme}=require("./website-theme.cjs");
 
 const categories = [
   "page",
@@ -176,6 +177,7 @@ function parseContent(value) {
     content.searchTitle = text(c.searchTitle, 100);
   if (c.settings !== undefined) {
     const s = object(c.settings, [
+      "theme",
       "companyName",
       "tagline",
       "email",
@@ -191,6 +193,7 @@ function parseContent(value) {
       "seoDescription",
     ]);
     const settings = {
+      ...(s.theme === undefined ? {} : {theme:parseWebsiteTheme(s.theme)}),
       companyName: text(s.companyName, 180, true),
       tagline: text(s.tagline, 180),
       email: text(s.email, 180),

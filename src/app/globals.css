@@ -84,3 +84,13 @@ input[type="checkbox"] {
     scroll-snap-align: start;
   }
 }
+
+/* Central public theme uses approved tokens only; absent theme preserves legacy appearance. */
+.public-site[data-website-theme] .website-cta {background:var(--website-cta-bg);color:var(--website-cta-text);border-radius:var(--website-radius);}
+.public-site[data-website-theme] .website-cta:hover {background:var(--website-cta-hover);}
+.public-site[data-website-theme] .website-hero {background:var(--website-hero-bg);}
+.public-site[data-website-theme] :is(.website-card,.website-banner) {border-radius:var(--website-radius);}
+.public-site[data-website-theme] .website-section {padding-block:var(--website-section-space);}
+.public-site[data-website-theme] :focus-visible {outline-color:var(--color-zayan-blue);}
+
+.public-site[data-website-theme] .travel-header a[aria-current="page"] {color:var(--color-zayan-orange);}
