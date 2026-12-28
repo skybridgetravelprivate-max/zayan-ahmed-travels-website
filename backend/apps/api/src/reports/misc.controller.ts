@@ -237,6 +237,7 @@ export class PublicController {
 
   @Get("pages/:slug")
   page(@Param("slug") slug: string) {
+    if(slug==="document-layout")return null;
     return this.prisma.cmsPage.findFirst({
       where: { slug, status: "PUBLISHED" },
       select: { slug: true, title: true, body: true, status: true, updatedAt: true },

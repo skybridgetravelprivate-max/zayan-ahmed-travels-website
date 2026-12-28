@@ -1,3 +1,4 @@
+import {parseDocumentLayout,documentLayoutPalette,type DocumentLayout} from "../../../../packages/config/document-layout.cjs";
 import { Injectable } from "@nestjs/common";
 import PDFDocument from "pdfkit";
 import type { Response } from "express";
@@ -16,8 +17,11 @@ export class DocumentPdfService {
   async company() { return this.prisma.companySettings.findFirst(); }
   parseMode(raw?: string): PriceMode { return String(raw || "").toUpperCase() === "EXCLUDED" ? "EXCLUDED" : "INCLUDED"; }
 
-  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean } = {}) {
+  async pipeA4(res: Response, filename: string, mode: PriceMode, draw: (doc: PDFKit.PDFDocument, co: Brand) => void, options: { includeCompanyTerms?: boolean; download?: boolean; internalReport?: boolean; layoutOverride?:DocumentLayout } = {}) {
     const co = await this.company();
+    const layoutRow=options.layoutOverride?null:await this.prisma.cmsPage?.findUnique({where:{slug:"document-layout"},select:{status:true,published:true}});
+    const layout=options.layoutOverride?parseDocumentLayout(options.layoutOverride):layoutRow?.status==="PUBLISHED"?parseDocumentLayout((layoutRow.published as unknown as {documentLayout:unknown})?.documentLayout):undefined;
+    const palette=documentLayoutPalette(layout);
     const brand: Brand = {
       name: co?.companyName?.trim() || agencyBrand.name,
       address: co?.address?.trim() || agencyBrand.address,
@@ -29,15 +33,15 @@ export class DocumentPdfService {
     const doc = new PDFDocument({ size: "A4", margins: { top: 166, bottom: 64, left: 42, right: 42 }, bufferPages: true, info: { Title: filename, Author: brand.name } });
     const header = () => {
       doc.save();
-      doc.rect(0, 0, doc.page.width, 80).fill(blue);
-      doc.roundedRect(42, 22, 38, 38, 8).lineWidth(1).strokeColor("#e9953b").stroke();
-      doc.font("Helvetica-Bold").fontSize(15).fillColor("#f6a34b").text("ZA", 49, 33, { width: 28, lineBreak: false });
+      doc.rect(0, 0, doc.page.width, 80).fill(palette.header);
+      doc.roundedRect(42, 22, 38, 38, 8).lineWidth(1).strokeColor(palette.line).stroke();
+      doc.font("Helvetica-Bold").fontSize(15).fillColor(palette.accent).text("ZA", 49, 33, { width: 28, lineBreak: false });
       doc.fillColor("#ffffff").fontSize(14).text(brand.name, 94, 24, { width: 459, height: 32, ellipsis: true });
-      doc.font("Helvetica").fontSize(8).fillColor("#e1eaf1").text(agencyBrand.tagline, 94, 60, { width: 459 });
+      doc.font("Helvetica").fontSize(8).fillColor("#e1eaf1").text(layout?.tagline ?? agencyBrand.tagline, 94, 60, { width: 459 });
       doc.fillColor("#455668").fontSize(8).text(brand.address || "", 42, 93, { width: 511, height: 20, ellipsis: true });
       doc.fontSize(7.5).text([brand.phone, brand.email, brand.website].filter(Boolean).join("  |  "), 42, 117, { width: 511, height: 18, ellipsis: true });
       doc.fillColor(blue).fontSize(8).text(`${options.internalReport ? "INTERNAL ACCOUNTING REPORT" : mode === "EXCLUDED" ? "PRICE EXCLUDED" : "PRICE INCLUDED"}  |  Generated ${new Date().toISOString().slice(0, 10)} (UTC)`, 42, 141, { width: 511 });
-      doc.moveTo(42, 155).lineTo(553, 155).strokeColor("#e9953b").lineWidth(2).stroke();
+      doc.moveTo(42, 155).lineTo(553, 155).strokeColor(palette.line).lineWidth(2).stroke();
       doc.restore(); doc.x = 42; doc.y = 172; doc.font("Helvetica").fontSize(10).fillColor("#172536");
     };
     header(); doc.on("pageAdded", header);
@@ -54,15 +58,15 @@ export class DocumentPdfService {
       const y = doc.y;
       doc.moveTo(42, y + 25).lineTo(232, y + 25).strokeColor("#8998a6").lineWidth(0.6).stroke();
       doc.moveTo(330, y + 25).lineTo(553, y + 25).stroke();
-      doc.font("Helvetica").fontSize(8).fillColor(blue).text("Authorized agency signatory", 42, y + 32, { width: 190 });
-      doc.text("Customer / traveller acknowledgement", 330, y + 32, { width: 223 });
+      doc.font("Helvetica").fontSize(8).fillColor(blue).text(layout?.agencySignature ?? "Authorized agency signatory", 42, y + 32, { width: 190, height:22, ellipsis:true });
+      doc.text(layout?.customerSignature ?? "Customer / traveller acknowledgement", 330, y + 32, { width: 223, height:22, ellipsis:true });
       }
       const range = doc.bufferedPageRange();
       for (let i = 0; i < range.count; i++) {
         doc.switchToPage(range.start + i);
         const bottom = doc.page.margins.bottom;
         doc.page.margins.bottom = 0;
-        doc.moveTo(42, doc.page.height - 47).lineTo(553, doc.page.height - 47).strokeColor("#d9e2e9").stroke();
+        doc.moveTo(42, doc.page.height - 47).lineTo(553, doc.page.height - 47).strokeColor(layout?palette.line:"#d9e2e9").stroke();
         doc.font("Helvetica").fontSize(7).fillColor("#617182").text(`${brand.name}  |  Page ${i + 1} of ${range.count}`, 42, doc.page.height - 35, { width: 511, align: "center", lineBreak: false });
         doc.page.margins.bottom = bottom;
       }

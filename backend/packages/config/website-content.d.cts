@@ -41,6 +41,7 @@ export type WebsiteSettings = {
   seoDescription: string;
 };
 export type WebsiteContent = {
+  documentLayout?:import("./document-layout.cjs").DocumentLayout;
   schemaVersion: 1;
   category: string;
   title: string;

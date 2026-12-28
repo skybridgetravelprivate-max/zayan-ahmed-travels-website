@@ -1,3 +1,5 @@
+import {WebsiteCmsService} from "../website/website-cms.service";
+import {parseContent} from "../../../../packages/config/website-content.cjs";
 import { readInvoiceForeignRefund } from "../workflows/foreign-invoice-refunds";
 import { financialAuthority, readFinancialAction } from "../finance/financial-action-proof";
 import { SupplierForeignPartials } from "../finance/supplier-foreign-partials";
@@ -62,6 +64,20 @@ export class DocumentsController {
     private storage: StorageService,
     private audit: AuditService,
   ) {}
+
+  @Get("layout-preview")
+  @RequirePermission("settings.manage")
+  async layoutPreview(@Req() req:Request&{user:AuthUser},@Res() res:Response){
+    const row=await new WebsiteCmsService(this.prisma,this.audit).read(req.user,"document-layout");
+    const layout=parseContent(row.draft).documentLayout;
+    if(!layout)throw new NotFoundException();
+    const pdf=new DocumentPdfService(this.prisma);
+    return pdf.pipeA4(res,"sample-document-layout","INCLUDED",doc=>{
+      doc.font("Helvetica-Bold").fontSize(13).text("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT");
+      pdf.writeKV(doc,[["Document","Layout preview only"],["Reference","SYNTHETIC-SAMPLE"],["Amount","0.00 - example only"]]);
+      doc.text("No customer, booking or financial record is read or created by this preview.");
+    },{layoutOverride:layout,includeCompanyTerms:false});
+  }
 
   @Post("upload")
   @RequirePermission("document.create")

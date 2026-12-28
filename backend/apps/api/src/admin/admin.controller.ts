@@ -14,7 +14,7 @@ import type { Request } from "express";
 import { JwtAuthGuard } from "../auth/jwt.guard";
 import { PermissionGuard, RequirePermission } from "../auth/permission.guard";
 import { GlobalFinanceGuard } from "../auth/global-finance.guard";
-import { AuthUser } from "../auth/auth.types";
+import { AuthUser, can } from "../auth/auth.types";
 import { PrismaService } from "../common/prisma.service";
 import { AuditService } from "../common/audit.service";
 import { AdminService } from "./admin.service";
@@ -127,8 +127,8 @@ export class AdminController {
 
   @Get("cms/pages")
   @RequirePermission("cms.view")
-  pages() {
-    return this.prisma.cmsPage.findMany({ orderBy: { slug: "asc" } });
+  pages(@Req() req:Request&{user:AuthUser}) {
+    return this.prisma.cmsPage.findMany({ where:can(req.user,"settings.manage")?{}:{slug:{not:"document-layout"}}, orderBy: { slug: "asc" } });
   }
 
   @Post("cms/pages")
