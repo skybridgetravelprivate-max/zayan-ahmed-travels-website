@@ -45,6 +45,10 @@ export class ManagementController {
   assign(@Param("id") id: string, @Body() body: { assignedUserId?: unknown; version?: unknown }, @Req() req: Request & { user: AuthUser }) { return this.management.assign(req.user, id, body); }
   @Post("leads/:id/status")
   status(@Param("id") id: string, @Body() body: { status?: unknown; lostReason?: unknown; version?: unknown }, @Req() req: Request & { user: AuthUser }) { return this.management.leadStatus(req.user, id, body); }
+  @Get(":resource/:id/custom-fields")
+  customFields(@Param("resource") resource:string,@Param("id") id:string,@Req() req:Request&{user:AuthUser}){return this.management.customFields(req.user,resource,id);}
+  @Post(":resource/:id/custom-fields")
+  saveCustomFields(@Param("resource") resource:string,@Param("id") id:string,@Body() body:unknown,@Req() req:Request&{user:AuthUser}){return this.management.saveCustomFields(req.user,resource,id,body);}
   @Get(":resource")
   list(@Param("resource") resource: string, @Query() query: Record<string, string>, @Req() req: Request & { user: AuthUser }, @Res({ passthrough: true }) res: Response) {
     res.setHeader("Cache-Control", "private, no-store");

@@ -5,3 +5,6 @@ export function parseInquiryForms(value:unknown):InquiryForm[];
 export function validateInquiryAnswers(form:InquiryForm|undefined,body:unknown):{ok:true;notes:string}|{ok:false;status:number;error:string;fields?:Record<string,string>};
 
 export function inquiryQuestionVisible(question:InquiryQuestion,answers:Record<string,unknown>):boolean;
+
+export function parseQuestions(value:unknown,limit?:number):InquiryQuestion[];
+export function validateQuestionAnswers(questions:InquiryQuestion[],answers:unknown):ReturnType<typeof validateInquiryAnswers>;

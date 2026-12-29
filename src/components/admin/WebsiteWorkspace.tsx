@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { WebsiteSections } from "@/components/website/WebsiteView";
 import {DocumentLayoutFields} from "./DocumentLayoutFields";
+import {InternalFormFields} from "./InternalFormFields";
 import {defaultDocumentLayout} from "../../../backend/packages/config/document-layout.cjs";
 import {InquiryFormConfiguration} from "./InquiryFormConfiguration";
 import {WebsiteThemePreview} from "./WebsiteThemePreview";
@@ -397,6 +398,7 @@ export function WebsiteWorkspace({
             >
               Website settings
             </button>
+            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="internal-forms")){void load("internal-forms");return;}setSelected(null);setSlug("internal-forms");setContent({...emptyWebsitePage("Private internal forms"),internalForms:[]});setDirty(false);}}>Internal custom fields</button>}
             {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="document-layout")){void load("document-layout");return;}setSelected(null);setSlug("document-layout");setContent({...emptyWebsitePage("Private document presentation"),documentLayout:defaultDocumentLayout});setDirty(false);}}>Document presentation</button>}
           </div>
           <ul className="mt-4 space-y-2">
@@ -432,13 +434,13 @@ export function WebsiteWorkspace({
               {selected ? `Editing ${selected.slug}` : "Prepare a new draft"}
             </h2>
             <p className="mt-2 text-sm text-muted">
-              {content.documentLayout?"Private document presentation. Save a draft, check its PDF sample, then review and publish for subsequent PDF generation.":<>Use home for the homepage, site-settings for branding, or a page
+              {content.internalForms?"Private internal form definitions. Save, review and publish to apply fields on saved lead/customer records.":content.documentLayout?"Private document presentation. Save a draft, check its PDF sample, then review and publish for subsequent PDF generation.":<>Use home for the homepage, site-settings for branding, or a page
               slug such as flights, about, terms or refund-policy. Other slugs
               appear at /pages/your-slug. Travel entries are grouped by
               category.</>}
             </p>
             <fieldset disabled={busy || !canEdit} className="mt-5 space-y-5">
-              {content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
+              {content.internalForms?<InternalFormFields value={content.internalForms} onChange={internalForms=>edit({...content,internalForms})}/>:content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
               <label className="block text-sm font-semibold">
                 Page slug
                 <input

@@ -2789,3 +2789,15 @@ model ReviewedInvoiceCancellation {
   transactionId BigInt @default(dbgenerated("txid_current()"))
   createdAt DateTime @default(now()) @db.Timestamptz(6)
 }
+
+// Private metadata values; record ownership is enforced by the existing management scope.
+model CustomFieldRecord {
+ resource String
+ recordId String
+ version Int @default(1)
+ definitionVersion Int
+ values Json @default("{}")
+ updatedById String
+ updatedAt DateTime @default(now()) @updatedAt
+ @@id([resource,recordId])
+}

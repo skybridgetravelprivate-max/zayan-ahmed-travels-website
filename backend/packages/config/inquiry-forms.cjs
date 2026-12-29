@@ -12,8 +12,12 @@ function parseInquiryForms(value){
  return value.map(raw=>{
  const f=object(raw,["service","title","questions"]);
  if(!inquiryFormServices.includes(f.service)||services.has(f.service)||!Array.isArray(f.questions)||f.questions.length>4)throw new Error("Invalid or duplicate inquiry service");
- services.add(f.service);const ids=new Set(),previous=[];
- return {service:f.service,title:text(f.title,80),questions:f.questions.map(rawQuestion=>{
+ services.add(f.service);return {service:f.service,title:text(f.title,80),questions:parseQuestions(f.questions,4)};
+ });
+}
+function parseQuestions(questions,limit=16){
+ if(!Array.isArray(questions)||questions.length>limit)throw new Error("Too many custom fields");
+ const ids=new Set(),previous=[];return questions.map(rawQuestion=>{
  const q=object(rawQuestion,["id","kind","label","required","options","minimum","maximum","maxLength","showWhen"]);
  if(typeof q.id!=="string"||!/^q-[a-z0-9-]{1,32}$/.test(q.id)||ids.has(q.id)||!["text","select","checkbox","number","date"].includes(q.kind)||typeof q.required!=="boolean")throw new Error("Invalid inquiry question");
  ids.add(q.id);const result={id:q.id,kind:q.kind,label:text(q.label,60),required:q.required};
@@ -26,18 +30,20 @@ function parseInquiryForms(value){
  if(result.minimum!==undefined&&result.maximum!==undefined&&(q.kind==="number"?scaled(result.minimum)>scaled(result.maximum):result.minimum>result.maximum))throw new Error("Minimum exceeds maximum");
  if(q.showWhen!==undefined){const condition=object(q.showWhen,["questionId","equals"]),parent=previous.find(item=>item.id===condition.questionId&&!item.showWhen);if(!parent||!(parent.kind==="select"?parent.options.includes(condition.equals):parent.kind==="checkbox"&&typeof condition.equals==="boolean"))throw new Error("Conditions must use an earlier unconditional dropdown or checkbox");result.showWhen={questionId:parent.id,equals:condition.equals};}
  previous.push(result);return result;
- })};
  });
 }
+
 /** Current published definition is authoritative; browser definitions are only stale-form proofs. */
 function validateInquiryAnswers(form,body){
  const definition=JSON.stringify(form??null);
  const proof=body?.formDefinition;
  if((proof??"null")!==definition)return {ok:false,status:409,error:"This inquiry form changed. Refresh the page and review your answers before submitting."};
- const answers=body?.answers??{};
- if(!answers||typeof answers!=="object"||Array.isArray(answers)||Object.keys(answers).some(id=>!form?.questions.some(q=>q.id===id)))return {ok:false,status:400,error:"Unexpected inquiry answer."};
+ return validateQuestionAnswers(form?.questions??[],body?.answers??{});
+}
+function validateQuestionAnswers(questions,answers){
+ if(!answers||typeof answers!=="object"||Array.isArray(answers)||Object.keys(answers).some(id=>!questions.some(q=>q.id===id)))return {ok:false,status:400,error:"Unexpected inquiry answer."};
  const fields={};const lines=[];
- for(const q of form?.questions??[]){
+ for(const q of questions){
  const value=answers[q.id];const key="question-"+q.id;
  if(!inquiryQuestionVisible(q,answers)){if(value!==undefined&&value!==""&&value!==false)fields[key]="This question is hidden for the selected answers.";continue;}
  if(q.kind==="checkbox"){
@@ -58,4 +64,4 @@ function validateInquiryAnswers(form,body){
  if(Object.keys(fields).length)return {ok:false,status:400,error:"Check the additional inquiry questions.",fields};
  return {ok:true,notes:lines.length?"Additional inquiry preferences:\n"+lines.join("\n"):""};
 }
-module.exports={inquiryQuestionVisible,inquiryFormServices,parseInquiryForms,validateInquiryAnswers};
+module.exports={parseQuestions,validateQuestionAnswers,inquiryQuestionVisible,inquiryFormServices,parseInquiryForms,validateInquiryAnswers};

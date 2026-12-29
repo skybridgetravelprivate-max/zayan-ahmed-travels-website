@@ -1,3 +1,4 @@
+import {InternalFieldsService} from "./internal-fields";
 import { businessDate } from "../crm/business-day";
 import { isSerializationConflict } from "../common/serialization-conflict";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
@@ -23,6 +24,9 @@ export { parseFields } from "../resources/resource-contract";
 @Injectable()
 export class ManagementService {
   constructor(private prisma: PrismaService, private seq: SequenceService) {}
+
+  customFields(user:AuthUser,resource:string,id:string){return new InternalFieldsService(this.prisma).read(user,resource,id);}
+  saveCustomFields(user:AuthUser,resource:string,id:string,body:unknown){return new InternalFieldsService(this.prisma).save(user,resource,id,body);}
 
   historicalTickets(user: AuthUser, cursor?: string) { return historicalTickets(this.prisma, user, cursor); }
   reviewHistoricalTickets(user: AuthUser, id: string, body: unknown) { return reviewHistoricalTickets(this.prisma, user, id, body); }
