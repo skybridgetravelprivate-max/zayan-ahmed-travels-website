@@ -82,7 +82,7 @@ async function request(
   return response.json();
 }
 
-function useCatalog() {
+function useCatalog(recordResource?:string) {
   const [modules, setModules] = useState<ManagementModule[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -90,7 +90,8 @@ function useCatalog() {
     request(`${api}/modules`)
       .then((data) => {
         if (!Array.isArray(data)) throw new Error("Module catalogue is unavailable.");
-        if (active) setModules(accountingModules(data));
+        // Menu presentation must not reject an otherwise authorized direct CRM record.
+        if (active) {const visible=accountingModules(data);const direct=recordResource?data.find((item:ManagementModule)=>item.key===recordResource):undefined;if(direct&&!visible.some(item=>item.key===recordResource))visible.push(direct);setModules(visible);}
       })
       .catch((e) => {
         if (active)
@@ -99,7 +100,7 @@ function useCatalog() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [recordResource]);
   return { modules, error };
 }
 
@@ -630,7 +631,7 @@ export function ManagementWorkspace({
   issueTicket?: boolean;
   initialCreate?: boolean;
 }) {
-  const { modules, error: catalogError } = useCatalog();
+  const { modules, error: catalogError } = useCatalog(resource);
   const contract = modules?.find((m) => m.key === resource);
   const router = useRouter(),
     searchParams = useSearchParams();
