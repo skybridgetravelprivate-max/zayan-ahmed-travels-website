@@ -1,3 +1,4 @@
+import {authorizeInternalFile} from "../management/internal-field-files";
 import { NotFoundException } from "@nestjs/common";
 import { AuthUser } from "../auth/auth.types";
 import {
@@ -51,6 +52,7 @@ export async function authorizeDocumentOwner(
   type: string,
   id: string,
 ): Promise<void> {
+  if(type==="internalField"){await authorizeInternalFile(db,user,id);return;}
   const owner = Object.hasOwn(owners, type) ? owners[type] : undefined;
   if (!owner) throw new NotFoundException();
   requirePermission(user, owner.permission + ".view");

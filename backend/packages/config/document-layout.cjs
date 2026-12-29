@@ -1,6 +1,8 @@
 "use strict";
 const documentLayoutSlug="document-layout";
 const protectedDocumentFamilies={serviceInvoice:["details","items","totals","terms"],receipt:["details","totals","terms"],ticketInvoice:["details","items","totals","terms"],ticketRefund:["details","totals","terms"],receiptBatch:["details","items","totals","terms"]};
+Object.assign(protectedDocumentFamilies,{"financialAction":["details","totals","terms"],"supplierForeignPartial":["details","totals"],"invoiceForeignRefund":["details","items","terms"],"umrahBooking":["details","items","totals","terms"],"hotelVoucher":["details","terms"],"hotelReservation":["details","items","totals","terms"],"transportVoucher":["details","items","terms"],"transportBooking":["details","items","totals","terms"],"visaApplication":["details","terms"],"transportInvoice":["details","items","totals","terms"],"ticketSeatBooking":["details","items","terms"],"salarySlip":["details","totals","terms"]});
+const protectedDocumentTitles={serviceInvoice:'Service invoice',receipt:'Receipt',ticketInvoice:'Ticket invoice',ticketRefund:'Ticket refund',receiptBatch:'Receipt batch',financialAction:'Financial confirmation',supplierForeignPartial:'Supplier payment report',invoiceForeignRefund:'Foreign invoice refund',umrahBooking:'Umrah or package voucher',hotelVoucher:'Accommodation voucher',hotelReservation:'Hotel reservation',transportVoucher:'Transport voucher',transportBooking:'Transport booking',visaApplication:'Visa application',transportInvoice:'Transport invoice',ticketSeatBooking:'Group seat record',salarySlip:'Salary slip'};
 const quotationBlocks=["details","items","totals","terms"];
 const defaultQuotationTemplate={order:[...quotationBlocks],subheading:""};
 function parseQuotationTemplate(value,blocks=quotationBlocks){
@@ -18,4 +20,4 @@ function parseDocumentLayout(value){
  }if(value.quotation!==undefined)result.quotation=parseQuotationTemplate(value.quotation);for(const [family,blocks] of Object.entries(protectedDocumentFamilies))if(value[family]!==undefined)result[family]=parseQuotationTemplate(value[family],blocks);return result;
 }
 function documentLayoutPalette(value){return documentPalettes[value?.palette??"classic"]??documentPalettes.classic;}
-module.exports={protectedDocumentFamilies,documentLayoutSlug,defaultDocumentLayout,parseDocumentLayout,documentLayoutPalette,quotationBlocks,defaultQuotationTemplate,moveQuotationBlock};
+module.exports={protectedDocumentTitles,protectedDocumentFamilies,documentLayoutSlug,defaultDocumentLayout,parseDocumentLayout,documentLayoutPalette,quotationBlocks,defaultQuotationTemplate,moveQuotationBlock};

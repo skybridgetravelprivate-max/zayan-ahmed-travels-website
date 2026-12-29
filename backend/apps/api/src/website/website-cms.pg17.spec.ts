@@ -543,6 +543,39 @@ test(
         assert.equal((await pendingRead).values["q-staff"],"Updated");assert.deepEqual((await svc.read(scoped,"leads",lead.id)).values,{});
         row=await cms.transition(actor,slug,"rollback",{version:row.version,revision:initial});assert.equal(row.reviewState,"DRAFT");await cms.transition(actor,slug,"unpublish",{version:row.version});assert.equal((await svc.read(scoped,"leads",lead.id)).definitionVersion,null);
       });
+
+      await t.test("private attachments, repeating rows and steps persist only synthetic metadata with current field and branch authority",async()=>{
+        const branch=await db.branch.create({data:{code:randomUUID(),name:"Synthetic attachment branch"}}),other=await db.branch.create({data:{code:randomUUID(),name:"Synthetic other file branch"}});
+        const lead=await db.lead.create({data:{leadNumber:randomUUID(),fullName:"Synthetic attachments only",mobile:"03120000000",branchId:branch.id}}),outside=await db.lead.create({data:{leadNumber:randomUUID(),fullName:"Synthetic outside attachments",mobile:"03120000000",branchId:other.id}});
+        const svc=new InternalFieldsService(db as never),scoped={...editor,permissions:["lead.view","lead.edit","document.create","document.view","document.delete"],branchIds:[branch.id],defaultBranchId:branch.id};
+        const content:WebsiteContent={...draft("Synthetic files and steps"),body:"",summary:"",internalForms:[{resource:"leads",title:"Synthetic multi-step",steps:[{id:"s-main",title:"Main"},{id:"s-extra",title:"Extra"},{id:"s-private",title:"Private step"}],fields:[{id:"q-name",kind:"text",label:"Name detail",required:true},{id:"q-rows",kind:"repeater",label:"Guests",required:true,step:"s-extra",maxRows:2,fields:[{id:"q-passenger",kind:"text",label:"Passenger",required:true},{id:"q-age",kind:"number",label:"Age",required:false,minimum:"0",maximum:"120"}]},{id:"q-file",kind:"file",label:"Attachment",required:true,step:"s-extra"},{id:"q-secret-file",kind:"file",label:"Private attachment",required:false,adminOnly:true,step:"s-private"}]}]};
+        let current:{version:number}=await cms.read(actor,"internal-forms");current=await cms.save(actor,"internal-forms",{version:current.version,content});current=await cms.transition(actor,"internal-forms","review",{version:current.version});current=await cms.transition(actor,"internal-forms","publish",{version:current.version});
+        const core=JSON.stringify(await db.lead.findUnique({where:{id:lead.id}})),before=await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count()]);
+        const descriptor=(field:string,id=lead.id)=>"leads:"+id+":"+field;
+        const pdfFile={buffer:Buffer.from("%PDF-1.4\nSYNTHETIC PRIVATE ATTACHMENT\n%%EOF"),mimetype:"application/pdf",originalname:"synthetic-private.pdf"} as Express.Multer.File;
+        const upload=(user:AuthUser,field="q-file",id=lead.id,file=pdfFile)=>documents.upload(file,{entityType:"internalField",entityId:descriptor(field,id)},{user} as never);
+        await assert.rejects(upload(scoped,"q-file",outside.id),{status:404});await assert.rejects(upload(scoped,"q-secret-file"),{status:404});
+        await assert.rejects(upload({...scoped,permissions:["lead.view","document.create"]}),{status:403});
+        await assert.rejects(upload(actor,"q-file",lead.id,{...pdfFile,mimetype:"text/plain",originalname:"bad.txt"} as Express.Multer.File),{status:400});
+        await assert.rejects(upload(actor,"q-file",lead.id,{...pdfFile,buffer:Buffer.from("not PDF bytes")} as Express.Multer.File),{status:400});
+        const uploaded=await upload(scoped),privateFile=await upload(actor,"q-secret-file");
+        const seen=await svc.read(scoped,"leads",lead.id);assert.equal(seen.steps.length,2);assert.equal(seen.fields[0].step,"s-main");assert.equal(JSON.stringify(seen).includes("Private step"),false);assert.equal(seen.canUploadFile,true);
+        const values={"q-name":"Synthetic","q-file":uploaded.id,"q-rows":[{"q-passenger":"One","q-age":"12.50"},{"q-passenger":"Two"}]};
+        await assert.rejects(svc.save(scoped,"leads",lead.id,{version:0,definitionVersion:seen.definitionVersion,values:{...values,"q-file":privateFile.id}}),{status:400});
+        const saved=await svc.save(actor,"leads",lead.id,{version:0,definitionVersion:seen.definitionVersion,values:{...values,"q-secret-file":privateFile.id}});
+        assert.deepEqual((await svc.read(scoped,"leads",lead.id)).values,values);assert.deepEqual((await svc.read(actor,"leads",lead.id)).values["q-rows"],values["q-rows"]);
+        for(const malformed of [[{tax:"1"}],Array(3).fill({"q-passenger":"One"}),[{"q-passenger":"One","q-age":"121"}]])await assert.rejects(svc.save(scoped,"leads",lead.id,{version:saved.version,definitionVersion:seen.definitionVersion,values:{...values,"q-rows":malformed}}),{status:400});
+        let received:Buffer|undefined;const headers:Record<string,unknown>={};const response={setHeader:(key:string,value:unknown)=>{headers[key]=value;},send:(bytes:Buffer)=>{received=bytes;}};
+        await documents.download(uploaded.id,response as never,{user:scoped} as never);assert.deepEqual(received,pdfFile.buffer);assert.equal(headers["Cache-Control"],"private, no-store");
+        await assert.rejects(documents.download(privateFile.id,response as never,{user:scoped} as never),{status:404});await assert.rejects(documents.download(uploaded.id,response as never,{user:{...scoped,branchIds:[other.id],defaultBranchId:other.id}} as never),{status:404});
+        await assert.rejects(documents.delete(uploaded.id,{user:scoped} as never),{status:400});
+        const staffSave=await svc.save(scoped,"leads",lead.id,{version:saved.version,definitionVersion:seen.definitionVersion,values:{...values,"q-rows":[{"q-passenger":"Updated"}]}});assert.equal((await svc.read(actor,"leads",lead.id)).values["q-secret-file"],privateFile.id);
+        const unlinked=await upload(actor);await documents.delete(unlinked.id,{user:actor} as never);assert.equal(await db.storedDocument.findUnique({where:{id:unlinked.id}}),null);
+        await db.storedDocument.update({where:{id:uploaded.id},data:{status:"REJECTED"}});await assert.rejects(documents.download(uploaded.id,response as never,{user:scoped} as never),{status:404});await assert.rejects(svc.save(scoped,"leads",lead.id,{version:staffSave.version,definitionVersion:seen.definitionVersion,values}),{status:400});
+        await db.storedDocument.update({where:{id:uploaded.id},data:{status:"UPLOADED"}});
+        assert.equal(JSON.stringify(await db.lead.findUnique({where:{id:lead.id}})),core);assert.deepEqual(await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count()]),before);
+        await cms.transition(actor,"internal-forms","unpublish",{version:current.version});await assert.rejects(documents.download(uploaded.id,response as never,{user:actor} as never),{status:404});assert.equal((await svc.read(actor,"leads",lead.id)).definitionVersion,null);
+      });
       await t.test("inquiry form definitions share CMS publication, permissions and restoration without lead writes",async()=>{
         const slug="site-settings";
         const base:WebsiteContent={...draft("Synthetic form settings"),settings:{companyName:"Synthetic forms",tagline:"",email:"",phones:[],address:"",whatsapp:"",logo:"",logoAlt:"",nav:[],social:[],announcement:"",seoTitle:"",seoDescription:""}};

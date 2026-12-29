@@ -360,8 +360,8 @@ test("invoice and receipt mandatory section permutations preserve actual PDF dat
  const stream=new PassThrough(),chunks:Buffer[]=[];stream.on("data",chunk=>chunks.push(chunk));
  await pdf.pipeA4(Object.assign(stream,{setHeader:()=>{}}) as never,"synthetic-"+family,mode,(doc,brand,preset)=>{doc.text("Immutable document reference");drawProtectedBody(doc,preset,family,{details:()=>pdf.writeKV(doc,[["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC RECORDED ITEM"),totals:()=>pdf.customerLines(mode,[{label:"Recorded total",value:"123.45"},{label:"Supplier cost",value:"98765.43"}]).forEach(line=>doc.text(line.label+": "+line.value))},brand);},{template:family,layoutOverride:layout as never});
  await finished(stream);const text=pdfText(Buffer.concat(chunks));
- assert.ok(text.includes("SYNTHETIC CUSTOMER"));assert.ok(text.includes("SYNTHETIC FAMILY GUIDE"));assert.equal(text.split("SYNTHETIC COMPANY INSTRUCTIONS").length-1,1);
- assert.equal(text.includes("123.45"),mode==="INCLUDED");assert.ok(!text.includes("98765.43"));
+ assert.ok(text.includes("SYNTHETIC CUSTOMER"));assert.ok(text.includes("SYNTHETIC FAMILY GUIDE"));assert.equal(text.split("SYNTHETIC COMPANY INSTRUCTIONS").length-1,protectedDocumentFamilies[family].includes("terms")?1:0);
+ assert.equal(text.includes("123.45"),mode==="INCLUDED"&&protectedDocumentFamilies[family].includes("totals"));assert.ok(!text.includes("98765.43"));
  const markers={details:"SYNTHETIC CUSTOMER",items:"SYNTHETIC RECORDED ITEM",totals:"Recorded total",terms:"SYNTHETIC COMPANY INSTRUCTIONS"};const visible=order.filter(block=>block!=="totals"||mode==="INCLUDED");
  for(let i=1;i<visible.length;i++)assert.ok(text.indexOf(markers[visible[i-1] as keyof typeof markers])<text.indexOf(markers[visible[i] as keyof typeof markers]));
  }}

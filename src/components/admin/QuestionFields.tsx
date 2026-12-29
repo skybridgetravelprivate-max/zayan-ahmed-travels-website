@@ -3,13 +3,14 @@ import type {ReactNode} from "react";
 import type {InquiryQuestion} from "../../../backend/packages/config/inquiry-forms.cjs";
 const control="mt-1 w-full min-w-0 rounded border border-line bg-white px-3 py-2 text-foreground";
 const button="min-h-11 rounded-lg border border-line px-3 py-2 font-semibold text-zayan-blue disabled:opacity-50";
-export function QuestionFields({service,questions,onChange,maxQuestions=4,extra}:{service:string;questions:InquiryQuestion[];onChange:(questions:InquiryQuestion[])=>void;maxQuestions?:number;extra?:(question:InquiryQuestion,index:number)=>ReactNode}){
- const form={questions};const save=(updated:{questions:InquiryQuestion[]})=>onChange(updated.questions);return <>
+type EditableQuestion=Omit<InquiryQuestion,"kind">&{kind:InquiryQuestion["kind"]|"file"|"repeater"};
+export function QuestionFields<T extends EditableQuestion>({service,questions,onChange,maxQuestions=4,extra,extraKinds,onKindChange}:{service:string;questions:T[];onChange:(questions:T[])=>void;maxQuestions?:number;extra?:(question:T,index:number)=>ReactNode;extraKinds?:{value:"file"|"repeater";label:string}[];onKindChange?:(kind:EditableQuestion["kind"])=>Partial<T>}){
+ const form={questions};const save=(updated:{questions:T[]})=>onChange(updated.questions);return <>
  {form.questions.map((q, index) => {
-                        const change = (patch: Partial<InquiryQuestion>) => save({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, ...patch } : item.showWhen?.questionId===q.id&&(patch.kind!==undefined||patch.options!==undefined||Object.hasOwn(patch,"showWhen"))?{...item,showWhen:undefined}:item) });
+                        const change = (patch: Partial<EditableQuestion>) => save({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, ...patch } as T : item.showWhen?.questionId===q.id&&(patch.kind!==undefined||patch.options!==undefined||Object.hasOwn(patch,"showWhen"))?{...item,showWhen:undefined}:item) });
                         return <fieldset key={q.id} className="space-y-2 rounded border border-line p-3"><legend>Question {index + 1}</legend>
  <label className="block">Label<input aria-label={service + " question " + (index + 1) + " label"} className={control} maxLength={60} value={q.label} onChange={e => change({ label: e.target.value })}/></label>
- <label className="block">Answer type<select aria-label={service + " question " + (index + 1) + " type"} className={control} value={q.kind} onChange={e => change({ minimum:undefined,maximum:undefined,maxLength:undefined,kind: e.target.value as InquiryQuestion["kind"], options: e.target.value === "select" ? ["Option 1", "Option 2"] : undefined })}><option value="text">Short text</option><option value="select">Dropdown</option><option value="checkbox">Checkbox</option><option value="number">Decimal number (preference only)</option><option value="date">Calendar date</option></select></label>
+ <label className="block">Answer type<select aria-label={service + " question " + (index + 1) + " type"} className={control} value={q.kind} onChange={e => change({ minimum:undefined,maximum:undefined,maxLength:undefined,kind: e.target.value as EditableQuestion["kind"],...onKindChange?.(e.target.value as EditableQuestion["kind"]), options: e.target.value === "select" ? ["Option 1", "Option 2"] : undefined })}><option value="text">Short text</option><option value="select">Dropdown</option><option value="checkbox">Checkbox</option><option value="number">Decimal number (preference only)</option><option value="date">Calendar date</option>{extraKinds?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
  {q.kind === "select" && <label className="block">Options, one per line<textarea aria-label={service + " question " + (index + 1) + " options"} className={control} rows={4} value={q.options?.join("\n") ?? ""} onChange={e => change({ options: e.target.value.split("\n") })}/></label>}
  {q.kind==="text"&&<label className="block">Maximum answer length<input aria-label={service+" question "+(index+1)+" maximum length"} className={control} type="number" min={1} max={120} value={q.maxLength??120} onChange={e=>change({maxLength:e.target.value?Number(e.target.value):undefined})}/></label>}
  {(["number","date"].includes(q.kind))&&<div className="grid gap-2 sm:grid-cols-2">{(["minimum","maximum"] as const).map(key=><label key={key}>{key}<input aria-label={service+" question "+(index+1)+" "+key} className={control} type={q.kind==="date"?"date":"text"} inputMode={q.kind==="number"?"decimal":undefined} value={q[key]??""} onChange={e=>change({[key]:e.target.value||undefined})}/></label>)}</div>}
@@ -20,7 +21,7 @@ export function QuestionFields({service,questions,onChange,maxQuestions=4,extra}
  {extra?.(q,index)}
  </fieldset>;
                     })}
- <button className={button} type="button" disabled={form.questions.length >= maxQuestions} onClick={() => save({ ...form, questions: [...form.questions, { id: "q-" + crypto.randomUUID().slice(0, 8), kind: "text", label: "Preferred arrangement", required: false }] })}>Add {service} question</button>
+ <button className={button} type="button" disabled={form.questions.length >= maxQuestions} onClick={() => save({ ...form, questions: [...form.questions, { id: "q-" + crypto.randomUUID().slice(0, 8), kind: "text", label: "Preferred arrangement", required: false } as T] })}>Add {service} question</button>
 
 </>;
 }
