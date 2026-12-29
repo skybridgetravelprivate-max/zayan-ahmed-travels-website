@@ -1,4 +1,6 @@
-import {protectedDocumentFamilies,type ProtectedDocumentFamily} from "../../../../packages/config/document-layout.cjs";
+import {authorizeInternalFile,assertInternalFileUnused} from "../management/internal-field-files";
+import {internalFileMimes} from "../../../../packages/config/internal-forms.cjs";
+import {protectedDocumentTitles,protectedDocumentFamilies,type ProtectedDocumentFamily} from "../../../../packages/config/document-layout.cjs";
 import {WebsiteCmsService} from "../website/website-cms.service";
 import {parseContent} from "../../../../packages/config/website-content.cjs";
 import { readInvoiceForeignRefund } from "../workflows/foreign-invoice-refunds";
@@ -78,10 +80,10 @@ export class DocumentsController {
       doc.font("Helvetica-Bold").fontSize(13).text("SAMPLE - NOT VALID FOR TRAVEL OR PAYMENT");
       doc.font("Helvetica").fontSize(10);
       if(template==="quotation"){drawQuotation(doc,pdf,{number:"SYNTHETIC-QUOTE",date:"2035-01-02",currency:"PKR",customer:"SYNTHETIC CUSTOMER",items:[{description:"SYNTHETIC ITEM A",quantity:"2",selling:"50.00"},{description:"SYNTHETIC ITEM B",quantity:"1",selling:"23.45"}],totals:[{label:"Subtotal",value:"123.45"},{label:"Discount",value:"0.00"},{label:"Tax",value:"0.00"},{label:"Net",value:"123.45"}],terms:"SYNTHETIC QUOTATION TERMS"},pdf.parseMode(mode),{...brand,terms:"SYNTHETIC COMPANY TERMS"},layout);return;}
-      if(template&&Object.hasOwn(protectedDocumentFamilies,template)){doc.fontSize(16).text(({serviceInvoice:"Service Invoice",receipt:"Receipt",ticketInvoice:"Ticket Invoice",ticketRefund:"Ticket Refund",receiptBatch:"Receipt Batch"}[template as ProtectedDocumentFamily])+" SYNTHETIC-SAMPLE");drawProtectedBody(doc,layout,template as ProtectedDocumentFamily,{details:()=>pdf.writeKV(doc,[["Document no.","SYNTHETIC-SAMPLE"],["Date","2035-01-02"],["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC SERVICE x2"+(mode==="EXCLUDED"?"":" @ 50.00 = 100.00")),totals:()=>{pdf.customerLines(pdf.parseMode(mode),[{label:template==="receipt"?"Amount":"Net",value:"100.00"}]).forEach(line=>doc.text(line.label+": "+line.value));}},{...brand,terms:"SYNTHETIC COMPANY TERMS"});return;}
+      if(template&&Object.hasOwn(protectedDocumentFamilies,template)){doc.fontSize(16).text(protectedDocumentTitles[template as ProtectedDocumentFamily]+" SYNTHETIC-SAMPLE");drawProtectedBody(doc,layout,template as ProtectedDocumentFamily,{details:()=>pdf.writeKV(doc,[["Document no.","SYNTHETIC-SAMPLE"],["Date","2035-01-02"],["Customer","SYNTHETIC CUSTOMER"],["Currency","PKR"]]),items:()=>doc.text("SYNTHETIC SERVICE x2"+(mode==="EXCLUDED"?"":" @ 50.00 = 100.00")),totals:()=>{pdf.customerLines(pdf.parseMode(mode),[{label:template==="receipt"?"Amount":"Net",value:"100.00"}]).forEach(line=>doc.text(line.label+": "+line.value));}},{...brand,terms:"SYNTHETIC COMPANY TERMS"});return;}
       pdf.writeKV(doc,[["Document","Layout preview only"],["Reference","SYNTHETIC-SAMPLE"],["Amount","0.00 - example only"]]);
       doc.text("No customer, booking or financial record is read or created by this preview.");
-    },{layoutOverride:layout,includeCompanyTerms:false,template:template as "quotation"|ProtectedDocumentFamily|undefined});
+    },{layoutOverride:layout,includeCompanyTerms:false,internalReport:template==="supplierForeignPartial",template:template as "quotation"|ProtectedDocumentFamily|undefined});
   }
 
   @Post("upload")
@@ -99,6 +101,7 @@ export class DocumentsController {
     if (!file?.buffer) throw new BadRequestException("A file is required.");
     if (!q.entityType || !q.entityId)
       throw new NotFoundException("Document owner required");
+    if(q.entityType==="internalField"){await authorizeInternalFile(this.prisma,req.user,q.entityId,true);if(!internalFileMimes.includes(file.mimetype))throw new BadRequestException("Internal attachments accept PDF, JPEG or PNG only");}
     await authorizeDocumentOwner(
       this.prisma,
       req.user,
@@ -115,7 +118,7 @@ export class DocumentsController {
       file.mimetype,
     );
     try {
-      const document = await this.prisma.storedDocument.create({
+      const create=(db:Pick<PrismaService,"storedDocument">)=>db.storedDocument.create({
         data: {
           fileName: stored.fileName,
           mimeType: stored.mimeType,
@@ -137,6 +140,7 @@ export class DocumentsController {
           createdAt: true,
         },
       });
+      const document=q.entityType==="internalField"?await this.prisma.$transaction(async tx=>{await tx.$executeRaw`SELECT pg_advisory_xact_lock(820281)`;await authorizeInternalFile(tx,req.user,q.entityId!,true);return create(tx);}):await create(this.prisma);
       return document;
     } catch (metadataError) {
       let persistedDocument;
@@ -190,6 +194,7 @@ export class DocumentsController {
     const doc = await this.prisma.storedDocument.findUnique({ where: { id } });
     if (!doc) return res.status(404).send("Not found");
     await authorizeStoredDocument(this.prisma, req.user, doc);
+    if(doc.entityType==="internalField"&&!["UPLOADED","VERIFIED"].includes(doc.status))throw new NotFoundException();
     const buf = await this.storage.get(doc.storageKey);
     res.setHeader("Content-Type", doc.mimeType);
     res.setHeader("Cache-Control", "private, no-store");
@@ -213,6 +218,7 @@ export class DocumentsController {
     if (!document) throw new NotFoundException("Document not found");
     await authorizeStoredDocument(this.prisma, req.user, document);
     await this.prisma.$transaction(async (tx) => {
+      if(document.entityType==="internalField"){await tx.$executeRaw`SELECT pg_advisory_xact_lock(820281)`;await authorizeInternalFile(tx,req.user,document.entityId!,true);await assertInternalFileUnused(tx,document.entityId!,id);}
       if (document.entityType === "cmsPage") {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(820281)`;
         if (await tx.cmsMedia.findFirst({ where: { documentId: id } }))
@@ -278,14 +284,15 @@ export class PdfController {
     if (!/^fac_[a-f0-9]{64}$/.test(id)) throw new BadRequestException("Invalid financial document reference");
     const saved = await this.prisma.$transaction(tx => readFinancialAction(tx, id), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const data = saved.data, m = this.pdf.parseMode(mode), supplier = data.action === "SUPPLIER_CREDIT_RECEIPT";
-    return this.pdf.pipeA4(res, `${supplier ? "Supplier-return" : "Cancellation"}-${data.reference}`, m, doc => {
+    return this.pdf.pipeA4(res, `${supplier ? "Supplier-return" : "Cancellation"}-${data.reference}`, m, (doc,brand,layout) => {
       doc.fontSize(16).text(supplier ? "Supplier money returned" : "Invoice cancellation confirmation - CANCELLED");
-      this.pdf.writeKV(doc, [["Reference", data.reference], ["Accounting date (UTC)", data.date.slice(0,10)], ["Method", data.method]]);
+      drawProtectedBody(doc,layout,"financialAction",{details:()=>{this.pdf.writeKV(doc, [["Reference", data.reference], ["Accounting date (UTC)", data.date.slice(0,10)], ["Method", data.method]]);
       doc.text(supplier ? "Records money already received. This document does not initiate a transfer." : "The complete invoice is cancelled. Original receipt history is retained. This is not an active travel voucher.");
-      const amounts = [{ label: supplier ? "Actual received PKR" : "Actual customer refund PKR", value: data.amountPKR }];
+      },totals:()=>{const amounts = [{ label: supplier ? "Actual received PKR" : "Actual customer refund PKR", value: data.amountPKR }];
       if (!supplier) amounts.push({ label: "Uncollected balance waived PKR", value: String(data.evidence.waivedPKR) });
       this.pdf.customerLines(m, amounts).forEach(line => doc.text(`${line.label}: ${line.value}`));
-    });
+      }},brand);
+    }, {template:"financialAction"});
   }
 
   @Get("supplier-foreign-partial/:id")
@@ -295,19 +302,21 @@ export class PdfController {
     const service = new SupplierForeignPartials(this.prisma, seq, audit, new AccountingService(this.prisma, seq, audit));
     // Validate all saved source/payment/journal evidence before PDF headers or bytes.
     const value = await service.details(req.user, id);
-    return this.pdf.pipeA4(res, "Supplier-" + value.settlementNumber, "INCLUDED", doc => {
+    return this.pdf.pipeA4(res, "Supplier-" + value.settlementNumber, "INCLUDED", (doc,brand,layout) => {
       doc.fontSize(16).text("Partial supplier payment " + value.settlementNumber);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"supplierForeignPartial",{details:()=>{this.pdf.writeKV(doc, [
         ["Supplier", value.supplier], ["Original invoice", value.reference],
         ["Accounting date (UTC)", value.date.slice(0, 10)], ["Payment reference", value.paymentNo], ["Method", value.method],
+      ]);},totals:()=>{this.pdf.writeKV(doc,[
         ["Native amount paid", value.currency + " " + value.nativeAmount], ["Agreed PKR per native unit", value.calculation.cashQuotation.roe],
         ["Actual payment (PKR)", value.paidPKR], ["Original booked value cleared (PKR)", value.bookedPKR],
         ["Exchange gain (PKR)", value.gainPKR], ["Exchange loss (PKR)", value.lossPKR],
         ["Remaining native after this payment", value.currency + " " + value.remainingNativeAmount],
         ["Remaining booked PKR after this payment", value.remainingBookedPKR],
       ]);
+      }});
       doc.moveDown().fontSize(9).text("Recorded accounting payment. This document does not initiate or verify a bank transfer.");
-    }, { internalReport: true, includeCompanyTerms: false });
+    }, { template:"supplierForeignPartial", internalReport: true, includeCompanyTerms: false });
   }
 
   private writeFlightItinerary(doc: PDFKit.PDFDocument, flights: FlightLeg[]) {
@@ -322,11 +331,12 @@ export class PdfController {
   async invoiceForeignRefund(@Param("id") id:string,@Query("mode") mode:string,@Res() res:Response,@Req() req:Request & {user:AuthUser}) {
     if(!req.user.isSuperAdmin) throw new NotFoundException();
     const value=await this.prisma.$transaction(tx=>readInvoiceForeignRefund(tx,id),{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead}),m=this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res,"Refund-"+value.reference,m,doc=>{
+    return this.pdf.pipeA4(res,"Refund-"+value.reference,m,(doc,brand,layout) => {
       doc.fontSize(16).text("Refund confirmation "+value.reference);
-      this.pdf.writeKV(doc,[["Accounting date (UTC)",value.date.slice(0,10)],["Status","REFUNDED"]]);
-      if(m==="INCLUDED") {this.pdf.writeKV(doc,[["Recorded refund (PKR)",value.paidPKR],["Method",value.method]]);for(const [i,l] of value.lines.entries())this.pdf.writeKV(doc,[["Line",String(i+1)],["Native refund",l.currency+" "+l.nativeRefund],["Retained customer fee",l.currency+" "+l.customerFeeNative],["Agreed refund ROE",l.refundROE],["Recorded refund (PKR)",l.paidPKR]]);}
-    });
+      drawProtectedBody(doc,layout,"invoiceForeignRefund",{details:()=>{this.pdf.writeKV(doc,[["Accounting date (UTC)",value.date.slice(0,10)],["Status","REFUNDED"]]);
+      },items:()=>{if(m==="INCLUDED") {this.pdf.writeKV(doc,[["Recorded refund (PKR)",value.paidPKR],["Method",value.method]]);for(const [i,l] of value.lines.entries())this.pdf.writeKV(doc,[["Line",String(i+1)],["Native refund",l.currency+" "+l.nativeRefund],["Retained customer fee",l.currency+" "+l.customerFeeNative],["Agreed refund ROE",l.refundROE],["Recorded refund (PKR)",l.paidPKR]]);}
+      }},brand);
+    }, {template:"invoiceForeignRefund"});
   }
 
   private writeTransportSettlement(doc: PDFKit.PDFDocument, cancellation: TransportCancellation | null, bookingId: string, mode: "INCLUDED" | "EXCLUDED") {
@@ -377,10 +387,10 @@ export class PdfController {
     const packageVoucher = storedPackageVoucher(b.packageComponents);
     if (packageVoucher && !packageVoucher.net.equals(b.net)) throw new BadRequestException("Package totals need review");
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
+    return this.pdf.pipeA4(res, b.bookingNumber, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`${packageVoucher ? "Package Voucher" : "Umrah Booking"} ${b.bookingNumber}${b.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       if (packageVoucher) doc.fontSize(10).text("Financial voucher only. Supplier reservations and travel documents require separate confirmation.");
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"umrahBooking",{details:()=>{this.pdf.writeKV(doc, [
         ["Document no.", b.bookingNumber],
         [packageVoucher ? "Voucher date (UTC)" : "Date", packageVoucher?.date || b.createdAt.toDateString()],
         ...(packageVoucher ? [["Currency", "PKR"] as [string, string]] : []),
@@ -388,7 +398,7 @@ export class PdfController {
         ["Departure", b.departureDate?.toDateString() || "-"],
         ["Return", b.returnDate?.toDateString() || "-"],
       ]);
-      (b.passengers || []).forEach((p) =>
+      },items:()=>{(b.passengers || []).forEach((p) =>
         doc.text(`PAX: ${p.passenger?.fullName || p.passengerId}`),
       );
       for (const [index, row] of (packageVoucher?.components || []).entries()) {
@@ -397,7 +407,7 @@ export class PdfController {
         this.pdf.customerLines(m, [{ label: "Unit selling", value: row.selling }, { label: "Component total", value: row.net }]).forEach(line => doc.text(`${line.label}: ${line.value}`));
         if (m === "INCLUDED" && row.sellingQuotation) doc.text(`Unit quotation ${row.sellingQuotation.currency} ${row.sellingQuotation.amount} x ROE ${row.sellingQuotation.roe} = PKR ${row.sellingQuotation.baseAmount}; rounded per unit`);
       }
-      this.pdf
+      },totals:()=>{this.pdf
         .customerLines(m, [
           { label: "Selling", value: b.sellingPrice.toFixed(2) },
           { label: "Discount", value: b.discount.toFixed(2) },
@@ -407,7 +417,8 @@ export class PdfController {
           { label: "Balance", value: b.balance.toFixed(2) },
         ])
         .forEach((l) => doc.text(`${l.label}: ${l.value}`));
-    });
+      }},brand);
+    }, {template:"umrahBooking"});
   }
 
   @Get("umrah-voucher/:id")
@@ -436,10 +447,10 @@ export class PdfController {
     const packageRef = await packageBillingReference(this.prisma, "HOTEL", v.booking.id);
     await assertHotelInvoiceQuotation(this.prisma, v.booking);
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
+    return this.pdf.pipeA4(res, v.voucherNo, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Accommodation Voucher ${v.voucherNo}${v.booking.cancelledAt || v.booking.status === "CANCELLED" ? " - CANCELLED" : ""}`);
       if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"hotelVoucher",{details:()=>{this.pdf.writeKV(doc, [
         ["Document no.", v.voucherNo],
         ["Hotel", v.booking.hotel.name],
         [
@@ -448,7 +459,8 @@ export class PdfController {
         ],
         ["Customer / PAX", v.booking.customer?.fullName ?? "-"],
       ]);
-    });
+      }},brand);
+    }, {template:"hotelVoucher"});
   }
 
   @Get("hotel-reservation/:id")
@@ -471,16 +483,16 @@ export class PdfController {
     const packageRef = await packageBillingReference(this.prisma, "HOTEL", b.id);
     const quotation = await assertHotelInvoiceQuotation(this.prisma, b);
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, b.bookingNumber, m, (doc) => {
+    return this.pdf.pipeA4(res, b.bookingNumber, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Hotel Reservation ${b.bookingNumber}${b.cancelledAt || b.status === "CANCELLED" ? " - CANCELLED" : ""}`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"hotelReservation",{details:()=>{this.pdf.writeKV(doc, [
         ["Document no.", b.bookingNumber],
         ["Hotel", b.hotel?.name],
         ["Check-in", b.checkIn?.toDateString?.() || ""],
         ["Check-out", b.checkOut?.toDateString?.() || ""],
         ["Customer", b.customer?.fullName ?? "-"],
       ]);
-      for (const [index, segment] of b.staySegments.entries()) {
+      },items:()=>{for (const [index, segment] of b.staySegments.entries()) {
         this.pdf.writeKV(doc, [
           [`Stay ${index + 1}`, `${segment.hotel.name} | ${segment.checkIn.toISOString().slice(0, 10)} to ${segment.checkOut.toISOString().slice(0, 10)}`],
           ...(segment.confirmationNo ? [["Stated confirmation", segment.confirmationNo] as [string, string]] : []),
@@ -494,7 +506,7 @@ export class PdfController {
           ]),
         ]);
       }
-      if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
+      },totals:()=>{if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       if (!packageRef && m === "INCLUDED") for (const [index, row] of (quotation?.rows || []).entries()) if (row.nightlyPricing) {
         const original = row.nightlyPricing;
         doc.text(`Original priced stay ${index + 1}: ${original.nightly.selling.currency} ${original.nightly.selling.amount} per room/night x ${row.nights} nights x ${row.rooms} rooms = ${original.quotation.selling.amount}; ROE ${original.quotation.selling.roe}; PKR ${original.quotation.selling.baseAmount}`);
@@ -508,7 +520,8 @@ export class PdfController {
         { label: "Balance", value: b.balance.toFixed(2) },
       ]).map(line => [line.label, line.value]));
       doc.fontSize(8).text("Agency reservation record. Supplier confirmation and settlement are separate.");
-    });
+      }},brand);
+    }, {template:"hotelReservation"});
   }
 
   @Get("transport-voucher/:id")
@@ -528,15 +541,16 @@ export class PdfController {
     const packageRef = await packageBillingReference(this.prisma, "TRANSPORT", v.booking.id);
     const cancellation = v.booking.invoiceId && (v.booking.status.toUpperCase() === "CANCELLED" || v.booking.foreignPricing != null) ? (await transportInvoiceDetails(this.prisma, req.user, v.booking.invoiceId)).cancellation : null;
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, v.voucherNo, m, (doc) => {
+    return this.pdf.pipeA4(res, v.voucherNo, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Transport Voucher ${v.voucherNo}${cancellation ? " - CANCELLED" : ""}`);
       if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"transportVoucher",{details:()=>{this.pdf.writeKV(doc, [
         ["Document no.", v.voucherNo],
         ["Route", `${v.booking.pickup} -> ${v.booking.dropoff}`],
       ]);
-      this.writeFlightItinerary(doc, itinerary);
-    });
+      },items:()=>{this.writeFlightItinerary(doc, itinerary);
+      }},brand);
+    }, {template:"transportVoucher"});
   }
 
   @Get("transport-booking/:id")
@@ -557,9 +571,9 @@ export class PdfController {
     const quotation = readTransportQuotation(booking);
     const cancellation = booking.invoiceId ? (await transportInvoiceDetails(this.prisma, req.user, booking.invoiceId)).cancellation : null;
     const priceMode = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, booking.bookingNumber, priceMode, (doc) => {
+    return this.pdf.pipeA4(res, booking.bookingNumber, priceMode, (doc,brand,layout) => {
       doc.fontSize(16).text(`Transport Booking ${booking.bookingNumber}${cancellation ? " - CANCELLED" : ""}`);
-      this.pdf.writeKV(doc, [
+      drawProtectedBody(doc,layout,"transportBooking",{details:()=>{this.pdf.writeKV(doc, [
         ["Reference", booking.bookingNumber],
         ["Customer", booking.customer?.fullName || "-"],
         ["Pickup", booking.pickup || "-"],
@@ -568,8 +582,8 @@ export class PdfController {
         ["Passengers", String(booking.paxCount)],
         ["Status", booking.status],
       ]);
-      this.writeFlightItinerary(doc, itinerary);
-      this.writeTransportSettlement(doc,cancellation,booking.id,priceMode);
+      },items:()=>{this.writeFlightItinerary(doc, itinerary);
+      },totals:()=>{this.writeTransportSettlement(doc,cancellation,booking.id,priceMode);
       if (quotation && priceMode === "INCLUDED") this.pdf.writeKV(doc, [[cancellation ? "Original selling quotation" : "Selling quotation", `${quotation.selling.currency} ${quotation.selling.amount}`], ["Selling ROE (PKR per unit)", quotation.selling.roe]]);
       if (packageRef) doc.text(`Billed through package ${packageRef}. Prices and receipts are recorded on the package invoice.`);
       this.pdf
@@ -578,7 +592,8 @@ export class PdfController {
           { label: cancellation ? "Original received" : "Paid", value: String(booking.paid) },
         ])
         .forEach((line) => doc.text(`${line.label}: ${line.value}`));
-    });
+      }},brand);
+    }, {template:"transportBooking"});
   }
 
   @Get("ticket-invoice/:id")
@@ -778,21 +793,22 @@ export class PdfController {
       res,
       application.applicationNo,
       "EXCLUDED",
-      (doc) => {
+      (doc,brand,layout) => {
         doc.fontSize(16).text(`Visa Application ${application.applicationNo}`);
-        this.pdf.writeKV(doc, [
+        drawProtectedBody(doc,layout,"visaApplication",{details:()=>{this.pdf.writeKV(doc, [
           ["Reference", application.applicationNo],
           ["Customer", application.customer?.fullName || "-"],
           ["Destination", application.country],
           ["Category", application.category],
           ["Status", application.status],
         ]);
+        }},brand);
         doc
           .fontSize(9)
           .text(
             "Application record only. This is not a visa or a guarantee of approval.",
           );
-      },
+      },{template:"visaApplication"},
     );
   }
 
@@ -805,14 +821,14 @@ export class PdfController {
     const itineraries = new Map(invoice.bookings.map(row => [row.id, storedFlightLegs(row.flightItinerary)]));
     const customers = await this.prisma.customer.findMany({ where: { id: { in: [...new Set(invoice.bookings.map(row => row.customerId).filter((v): v is string => !!v))] } }, select: { id: true, fullName: true } });
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, invoice.invoiceNumber, m, doc => {
+    return this.pdf.pipeA4(res, invoice.invoiceNumber, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Transport Invoice ${invoice.invoiceNumber}${invoice.cancellation ? " - CANCELLED" : ""}`);
-      this.pdf.writeKV(doc, [["Entry date (UTC)", invoice.date.toISOString().slice(0, 10)], ["Currency", "PKR"]]);
+      drawProtectedBody(doc,layout,"transportInvoice",{details:()=>{this.pdf.writeKV(doc, [["Entry date (UTC)", invoice.date.toISOString().slice(0, 10)], ["Currency", "PKR"]]);
       if (invoice.cancellation) {
         this.pdf.writeKV(doc, [["Cancellation reason", invoice.cancellation.reason], ["Recorded cancellation (UTC)", invoice.cancellation.cancelledAt]]);
         doc.text(invoice.cancellation.settlement ? "Customer refunds shown below are agency ledger records. Supplier reservations and external payment processing are separate." : "Recorded sale and cost entries cancelled. No automatic cash refund or supplier reservation cancellation is confirmed by this document.");
       }
-      for (const row of invoice.bookings) {
+      },items:()=>{for (const row of invoice.bookings) {
         this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Customer", customers.find(customer => customer.id === row.customerId)?.fullName || "-"], ["Trip (UTC)", row.tripDate.toISOString().slice(0, 16).replace("T", " ")], ["Route", `${row.pickup || "-"} -> ${row.dropoff || "-"}`], ["Passengers", String(row.paxCount)], ["Vehicle", row.vehicleType || "-"], ["Driver", row.driverName || "-"], ["Driver contact", row.driverContact || "-"]]);
         this.writeFlightItinerary(doc, itineraries.get(row.id) || []);
         this.writeTransportSettlement(doc,invoice.cancellation,row.id,m);
@@ -821,7 +837,7 @@ export class PdfController {
         if (packageRefs.get(row.id)) doc.text(`Billed through package ${packageRefs.get(row.id)}. Prices and receipts are recorded on the package invoice.`);
         this.pdf.customerLines(packageRefs.get(row.id) ? "EXCLUDED" : m, [{ label: invoice.cancellation ? "Original selling" : "Selling", value: row.sellingPrice.toFixed(2) }, { label: invoice.cancellation ? "Original received" : "Paid", value: row.paid.toFixed(2) }, { label: "Balance", value: invoice.cancellation ? "0.00" : row.sellingPrice.minus(row.paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
       }
-      // Display aggregates may exceed one booking's Decimal(18,2) storage limit.
+      },totals:()=>{// Display aggregates may exceed one booking's Decimal(18,2) storage limit.
       const DisplayDecimal = Prisma.Decimal.clone({ precision: 50 });
       const selling = invoice.bookings.reduce((sum, row) => sum.plus(row.sellingPrice.toString()), new DisplayDecimal(0));
       const paid = invoice.bookings.reduce((sum, row) => sum.plus(row.paid.toString()), new DisplayDecimal(0));
@@ -829,7 +845,8 @@ export class PdfController {
       if (hasPackageBookings) doc.text("This document includes package-billed operational bookings; refer to their package invoices for complete totals.");
       this.pdf.customerLines(hasPackageBookings ? "EXCLUDED" : m, [{ label: invoice.cancellation ? "Original invoice total" : "Invoice total", value: selling.toFixed(2) }, { label: invoice.cancellation ? "Original received total" : "Invoice paid", value: paid.toFixed(2) }, { label: "Invoice balance", value: invoice.cancellation ? "0.00" : selling.minus(paid).toFixed(2) }]).forEach(value => doc.text(`${value.label}: ${value.value}`));
       if (invoice.notes) doc.text(invoice.notes);
-    });
+      }},brand);
+    }, {template:"transportInvoice"});
   }
 
   @Get("ticket-seat-booking/:id")
@@ -837,15 +854,16 @@ export class PdfController {
   async ticketSeatBooking(@Param("id") id: string, @Res() res: Response, @Req() req: Request & { user: AuthUser }) {
     const row = await ticketSeatBookingDetails(this.prisma, req.user, id);
     const flights = groupFlightSnapshot(row.flightItinerary);
-    return this.pdf.pipeA4(res, row.bookingNumber, "EXCLUDED", doc => {
+    return this.pdf.pipeA4(res, row.bookingNumber, "EXCLUDED", (doc,brand,layout) => {
       doc.fontSize(16).text(`Group Seat Record ${row.bookingNumber} - ${row.status}`);
       doc.text("Recorded agency seat allocation only. This is not an issued ticket, payment receipt or airline/supplier confirmation.");
-      this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Status", row.status], ["Customer", row.customer.fullName], ["Group", row.group.groupNumber], ["Sector", row.group.sector || "-"], ["Departure (UTC)", row.group.departureDate?.toISOString().slice(0, 10) || "Not recorded"], ["Seats", String(row.seats)], ["Created (UTC)", row.createdAt.toISOString()], ["Updated (UTC)", row.updatedAt.toISOString()]]);
+      drawProtectedBody(doc,layout,"ticketSeatBooking",{details:()=>{this.pdf.writeKV(doc, [["Booking", row.bookingNumber], ["Status", row.status], ["Customer", row.customer.fullName], ["Group", row.group.groupNumber], ["Sector", row.group.sector || "-"], ["Departure (UTC)", row.group.departureDate?.toISOString().slice(0, 10) || "Not recorded"], ["Seats", String(row.seats)], ["Created (UTC)", row.createdAt.toISOString()], ["Updated (UTC)", row.updatedAt.toISOString()]]);
       if (row.status === "HELD") doc.text("Held until manually confirmed or released. No automatic expiry is recorded.");
       if (row.status === "RELEASED") doc.text("These seats have been released. This record is retained for history only.");
-      if (flights.length) { doc.text("Itinerary recorded at reservation (UTC)"); this.writeFlightItinerary(doc, flights); }
+      },items:()=>{if (flights.length) { doc.text("Itinerary recorded at reservation (UTC)"); this.writeFlightItinerary(doc, flights); }
       if (row.notes) doc.text(row.notes);
-    });
+      }},brand);
+    }, {template:"ticketSeatBooking"});
   }
 
   @Get("salary-slip/:id")
@@ -862,13 +880,14 @@ export class PdfController {
     });
     if (!s) return res.status(404).send("Not found");
     const m = this.pdf.parseMode(mode);
-    return this.pdf.pipeA4(res, s.slipNo, m, (doc) => {
+    return this.pdf.pipeA4(res, s.slipNo, m, (doc,brand,layout) => {
       doc.fontSize(16).text(`Salary Slip ${s.slipNo}`);
-      doc.text(s.employee.fullName);
-      this.pdf
+      drawProtectedBody(doc,layout,"salarySlip",{details:()=>{doc.text(s.employee.fullName);
+      },totals:()=>{this.pdf
         .customerLines(m, [{ label: "Net", value: String(s.net) }])
         .forEach((l) => doc.text(`${l.label}: ${l.value}`));
-    });
+      }},brand);
+    }, {template:"salarySlip"});
   }
 
   @Get("invoice/:bookingId")

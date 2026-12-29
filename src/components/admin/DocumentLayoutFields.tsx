@@ -1,6 +1,6 @@
 "use client";
 import { useRef, type DragEvent } from "react";
-import { protectedDocumentFamilies, type ProtectedDocumentFamily, defaultQuotationTemplate, moveQuotationBlock, type QuotationBlock, documentLayoutPalette, type DocumentLayout } from "../../../backend/packages/config/document-layout.cjs";
+import { protectedDocumentTitles, protectedDocumentFamilies, type ProtectedDocumentFamily, defaultQuotationTemplate, moveQuotationBlock, type QuotationBlock, documentLayoutPalette, type DocumentLayout } from "../../../backend/packages/config/document-layout.cjs";
 export function DocumentLayoutFields({ value, onChange }: {
     value: DocumentLayout;
     onChange: (value: DocumentLayout) => void;
@@ -35,7 +35,7 @@ export function DocumentLayoutFields({ value, onChange }: {
 }
 
 function ProtectedFamilyFields({family,value,onChange}:{family:ProtectedDocumentFamily;value:DocumentLayout;onChange:(v:DocumentLayout)=>void}){
- const title={serviceInvoice:"Service invoice",receipt:"Receipt",ticketInvoice:"Ticket invoice",ticketRefund:"Ticket refund",receiptBatch:"Receipt batch"}[family];const template=value[family];
+ const title=protectedDocumentTitles[family];const template=value[family];
  const dragging=useRef<QuotationBlock|null>(null);
  const blocks:QuotationBlock[]=protectedDocumentFamilies[family];
  const change=(order:QuotationBlock[],subheading=template?.subheading??"")=>onChange({...value,[family]:{order,subheading}});

@@ -119,7 +119,7 @@ export function drawQuotation(doc:PDFKit.PDFDocument,pdf:Pick<DocumentPdfService
 }
 
 /** Mandatory server-owned sections; no arbitrary field/source/formula selection. */
-export function drawProtectedBody(doc:PDFKit.PDFDocument,layout:DocumentLayout|undefined,family:ProtectedDocumentFamily,sections:{details:()=>void;items?:()=>void;totals:()=>void},brand?:Brand){
+export function drawProtectedBody(doc:PDFKit.PDFDocument,layout:DocumentLayout|undefined,family:ProtectedDocumentFamily,sections:{details:()=>void;items?:()=>void;totals?:()=>void},brand?:Brand){
  const template=layout?.[family];
  if(template?.subheading)doc.fontSize(10).text(template.subheading);
  for(const block of template?.order??protectedDocumentFamilies[family]){
