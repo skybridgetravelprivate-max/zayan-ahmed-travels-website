@@ -72,6 +72,7 @@ jobs:
           node --test backend/packages/config/website-theme.spec.cjs
           node --test backend/packages/config/inquiry-forms.spec.cjs
           node --test backend/packages/config/document-layout.spec.cjs
+          node --test backend/packages/config/internal-forms.spec.cjs
           npm run test:website-presentation
           node --import ./backend/node_modules/tsx/dist/loader.mjs --test scripts/security-headers.spec.ts
           npm run test:receipt-retry
