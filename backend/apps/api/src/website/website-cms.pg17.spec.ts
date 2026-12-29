@@ -567,7 +567,7 @@ test(
         for(const malformed of [[{tax:"1"}],Array(3).fill({"q-passenger":"One"}),[{"q-passenger":"One","q-age":"121"}]])await assert.rejects(svc.save(scoped,"leads",lead.id,{version:saved.version,definitionVersion:seen.definitionVersion,values:{...values,"q-rows":malformed}}),{status:400});
         let received:Buffer|undefined;const headers:Record<string,unknown>={};const response={setHeader:(key:string,value:unknown)=>{headers[key]=value;},send:(bytes:Buffer)=>{received=bytes;}};
         await documents.download(uploaded.id,response as never,{user:scoped} as never);assert.deepEqual(received,pdfFile.buffer);assert.equal(headers["Cache-Control"],"private, no-store");
-        await assert.rejects(documents.download(privateFile.id,response as never,{user:scoped} as never),{status:404});await assert.rejects(documents.download(uploaded.id,response as never,{user:{...scoped,branchIds:[other.id]}} as never),{status:404});
+        await assert.rejects(documents.download(privateFile.id,response as never,{user:scoped} as never),{status:404});await assert.rejects(documents.download(uploaded.id,response as never,{user:{...scoped,branchIds:[other.id],defaultBranchId:other.id}} as never),{status:404});
         await assert.rejects(documents.delete(uploaded.id,{user:scoped} as never),{status:400});
         const staffSave=await svc.save(scoped,"leads",lead.id,{version:saved.version,definitionVersion:seen.definitionVersion,values:{...values,"q-rows":[{"q-passenger":"Updated"}]}});assert.equal((await svc.read(actor,"leads",lead.id)).values["q-secret-file"],privateFile.id);
         const unlinked=await upload(actor);await documents.delete(unlinked.id,{user:actor} as never);assert.equal(await db.storedDocument.findUnique({where:{id:unlinked.id}}),null);
