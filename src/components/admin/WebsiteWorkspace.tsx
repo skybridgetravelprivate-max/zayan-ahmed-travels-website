@@ -1,5 +1,6 @@
 "use client";
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
+import {draftFileLimit,exportWebsiteDraft,importWebsiteDraft,createDraftHistory,editDraftHistory,moveDraftHistory} from "@/lib/website-draft.cjs";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent } from "react";
@@ -106,7 +107,8 @@ export function WebsiteWorkspace({
 }) {
   const [pages, setPages] = useState<PageRow[]>([]);
   const [selected, setSelected] = useState<PageRow | null>(null);
-  const [content, setContent] = useState<WebsiteContent>(defaultHomepage);
+  const [draftHistory,setDraftHistory]=useState(()=>createDraftHistory(defaultHomepage));
+  const content=draftHistory.present;
   const [slug, setSlug] = useState("home");
   const [media, setMedia] = useState<Media[]>([]);
   const [alt, setAlt] = useState("");
@@ -137,10 +139,11 @@ export function WebsiteWorkspace({
       active = false;
     };
   }, []);
-  function edit(next: WebsiteContent) {
-    setContent(next);
-    setDirty(true);
-  }
+  function resetContent(next:WebsiteContent){setDraftHistory(createDraftHistory(next));}
+  function edit(next:WebsiteContent){setDraftHistory(history=>editDraftHistory(history,next));setDirty(true);}
+  function moveDraft(direction:"undo"|"redo"){if(busy||!canEdit)return;const next=moveDraftHistory(draftHistory,direction);if(next===draftHistory)return;setDraftHistory(next);setDirty(true);setNotice("Local draft "+direction+" completed. Saved and published content is unchanged.");}
+  function exportDraft(){try{const json=exportWebsiteDraft(content,slug),url=URL.createObjectURL(new Blob([json],{type:"application/json"}));const link=document.createElement("a");link.href=url;link.download="zat-studio-"+slug+"-draft.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice("Draft JSON exported. It contains configuration only, not CRM records or stored files.");}catch(error){setNotice(error instanceof Error?error.message:"Draft export failed");}}
+  async function importDraft(file:File){if(busy||!canEdit)return;await run(async()=>{if(file.size>draftFileLimit)throw new Error("Use a JSON draft up to 256 KB");const loaded=await file.text(),next=importWebsiteDraft(loaded,slug);if(dirty&&!window.confirm("Replace the current unsaved draft? Undo can restore it before saving."))return;edit(next);setNotice("JSON imported into the local draft only. Review, save and submit for review before publishing.");});}
   async function run(action: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true;
@@ -166,7 +169,7 @@ export function WebsiteWorkspace({
       setHistoryEnd(false);
       setSelected(row);
       setSlug(key);
-      setContent(parseContent(row.draft));
+      resetContent(parseContent(row.draft));
       setDirty(false);
     });
   }
@@ -177,7 +180,7 @@ export function WebsiteWorkspace({
         version: selected?.version ?? 0,
         content,
       });
-      setSelected(await request(`${api}/pages/${row.slug}`));
+      const saved=await request(`${api}/pages/${row.slug}`);setSelected(saved);resetContent(parseContent(saved.draft));
       setDirty(false);
       await refresh();
       setNotice("Draft saved. Published content is unchanged.");
@@ -205,7 +208,7 @@ export function WebsiteWorkspace({
       });
       const row = await request(`${api}/pages/${slug}`);
       setSelected(row);
-      setContent(parseContent(row.draft));
+      resetContent(parseContent(row.draft));
       setDirty(false);
       await refresh();
       setNotice(
@@ -257,7 +260,7 @@ export function WebsiteWorkspace({
       return;
     setSelected(null);
     setSlug("new-page");
-    setContent(emptyWebsitePage());
+    resetContent(emptyWebsitePage());
     setDirty(false);
     setNotice("");
   }
@@ -371,7 +374,7 @@ export function WebsiteWorkspace({
                 }
                 setSelected(null);
                 setSlug("home");
-                setContent(defaultHomepage);
+                resetContent(defaultHomepage);
                 setDirty(false);
               }}
             >
@@ -389,7 +392,7 @@ export function WebsiteWorkspace({
                 }
                 setSelected(null);
                 setSlug("site-settings");
-                setContent({
+                resetContent({
                   ...emptyWebsitePage("Website settings"),
                   settings: defaultWebsiteSettings,
                 });
@@ -398,8 +401,8 @@ export function WebsiteWorkspace({
             >
               Website settings
             </button>
-            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="internal-forms")){void load("internal-forms");return;}setSelected(null);setSlug("internal-forms");setContent({...emptyWebsitePage("Private internal forms"),internalForms:[]});setDirty(false);}}>Internal custom fields</button>}
-            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="document-layout")){void load("document-layout");return;}setSelected(null);setSlug("document-layout");setContent({...emptyWebsitePage("Private document presentation"),documentLayout:defaultDocumentLayout});setDirty(false);}}>Document presentation</button>}
+            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="internal-forms")){void load("internal-forms");return;}setSelected(null);setSlug("internal-forms");resetContent({...emptyWebsitePage("Private internal forms"),internalForms:[]});setDirty(false);}}>Internal custom fields</button>}
+            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="document-layout")){void load("document-layout");return;}setSelected(null);setSlug("document-layout");resetContent({...emptyWebsitePage("Private document presentation"),documentLayout:defaultDocumentLayout});setDirty(false);}}>Document presentation</button>}
           </div>
           <ul className="mt-4 space-y-2">
             {pages.map((p) => (
@@ -439,6 +442,13 @@ export function WebsiteWorkspace({
               appear at /pages/your-slug. Travel entries are grouped by
               category.</>}
             </p>
+            <div role="group" aria-label="Draft tools" className="mt-4 flex flex-wrap gap-3">
+              <button type="button" className={button} disabled={busy||!canEdit||!draftHistory.past.length} onClick={()=>moveDraft("undo")}>Undo draft edit</button>
+              <button type="button" className={button} disabled={busy||!canEdit||!draftHistory.future.length} onClick={()=>moveDraft("redo")}>Redo draft edit</button>
+              <button type="button" className={button} disabled={busy} onClick={exportDraft}>Export draft JSON</button>
+              {canEdit&&<label className={button}>Import draft JSON<input aria-label="Import draft JSON" className="mt-2 block max-w-full" type="file" accept="application/json,.json" disabled={busy} onChange={event=>{const file=event.target.files?.[0];event.target.value="";if(file)void importDraft(file);}}/></label>}
+            </div>
+            <p className="mt-2 text-sm text-muted">Undo/redo keeps up to 20 unsaved edits on this page and resets on save, load or revision restore. Import/export transfers configuration, not CRM records or file bytes. Imports stay local until saved; publishing still requires review and permission. Image references must exist in the target media library.</p>
             <fieldset disabled={busy || !canEdit} className="mt-5 space-y-5">
               {content.internalForms?<InternalFormFields value={content.internalForms} onChange={internalForms=>edit({...content,internalForms})}/>:content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
               <label className="block text-sm font-semibold">

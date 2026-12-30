@@ -342,8 +342,18 @@ async function main() {
       assert.equal(await previewFrame.locator("html").evaluate(el => el.scrollWidth <= el.clientWidth), true);
     }
     checks.push("Umrah banner form, exact promotional price, colour, alignment, native drag-to-first and 390/768/1280 iframe viewport previews");
+
+    const transferBefore=JSON.stringify(await db.cmsPage.findUnique({where:{slug:"home"}})),transferFinance=await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]);
+    const downloadPromise=page.waitForEvent("download");await page.getByRole("button",{name:"Export draft JSON",exact:true}).click();const draftDownload=await downloadPromise,exportPath=await draftDownload.path();assert.ok(exportPath);const draftJson=JSON.parse(fs.readFileSync(exportPath,"utf8"));assert.equal(draftJson.format,"zat-studio-draft");assert.equal(draftJson.kind,"page");assert.deepEqual(Object.keys(draftJson).sort(),["content","format","kind","version"]);
+    const titleField=page.getByLabel("Page / SEO title",{exact:true}),originalDraftTitle=await titleField.inputValue();await titleField.fill("SYNTHETIC UNDO TITLE");await page.getByRole("button",{name:"Undo draft edit",exact:true}).click();assert.equal(await titleField.inputValue(),originalDraftTitle);await page.getByRole("button",{name:"Redo draft edit",exact:true}).click();assert.equal(await titleField.inputValue(),"SYNTHETIC UNDO TITLE");await page.getByRole("button",{name:"Undo draft edit",exact:true}).click();
+    await page.getByLabel("Import draft JSON",{exact:true}).setInputFiles({name:"invalid-synthetic.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...draftJson,kind:"internal-forms"}))});await page.getByRole("status").filter({hasText:"different editor type"}).waitFor();assert.equal(await titleField.inputValue(),originalDraftTitle);
+    page.once("dialog",dialog=>dialog.accept());await page.getByLabel("Import draft JSON",{exact:true}).setInputFiles({name:"synthetic-draft.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({...draftJson,content:{...draftJson.content,title:"SYNTHETIC IMPORTED DRAFT"}}))});await page.getByRole("status").filter({hasText:"JSON imported into the local draft only"}).waitFor();assert.equal(await titleField.inputValue(),"SYNTHETIC IMPORTED DRAFT");
+    assert.equal(JSON.stringify(await db.cmsPage.findUnique({where:{slug:"home"}})),transferBefore);assert.deepEqual(await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]),transferFinance);
+    await page.getByRole("button",{name:"Undo draft edit",exact:true}).click();assert.equal(await titleField.inputValue(),originalDraftTitle);await page.getByRole("button",{name:"Redo draft edit",exact:true}).click();assert.equal(await titleField.inputValue(),"SYNTHETIC IMPORTED DRAFT");await page.getByRole("button",{name:"Undo draft edit",exact:true}).click();
+    checks.push("Draft configuration export/download and strict JSON import; cross-editor denial, real local undo/redo, unchanged database/version/financial/lead/document counts until explicit save; existing reviewed publication retained");
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Draft saved" }).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Undo draft edit",exact:true}).isEnabled(),false);assert.equal(await page.getByRole("button",{name:"Redo draft edit",exact:true}).isEnabled(),false);
     const publicPage = await anonymous.newPage();
     await publicPage.goto(origin);
     await publicPage
