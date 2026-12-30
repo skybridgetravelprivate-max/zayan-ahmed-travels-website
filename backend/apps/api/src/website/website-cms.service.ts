@@ -207,6 +207,7 @@ export class WebsiteCmsService {
       const data: Prisma.CmsPageUpdateInput = { version: { increment: 1 } };
       if (action === "review") data.reviewState = "REVIEW";
       if (action === "publish") {
+        if(c.studioBuilders?.workflows.some(w=>w.trigger&&w.trigger.kind!=="manual")&&!["lead.view","lead.edit","followup.view","followup.create"].every(p=>can(user,p)))throw new ForbiddenException("Automatic workflow publishers require lead and follow-up permissions");
         if (old.reviewState !== "REVIEW")
           throw new ConflictException(
             "Submit the saved draft for review first",

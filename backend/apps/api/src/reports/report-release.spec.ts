@@ -1,3 +1,4 @@
+import {transformReport} from "./studio-query";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
@@ -108,3 +109,5 @@ test("approval report publishes its existing UTC booking-creation date basis and
   assert.equal(result.dateBasis, "booking.createdAt (UTC)"); assert.equal(result.totals.sale, "99999999999999.99");
   assert.equal((queries[0] as { where: { createdAt: { lte: Date } } }).where.createdAt.lte.toISOString(), "2050-01-31T23:59:59.999Z");
 });
+
+test("saved query uses complete bounded rows and exact decimals without mutating source",()=>{const rows=[{account:"A",debit:"9007199254740993.01",credit:"0"},{account:"A",debit:"0.09",credit:"0"},{account:"B",debit:"2",credit:"0"}],snapshot=JSON.stringify(rows);const query={filters:[],groupBy:"account",metrics:[{column:"debit",operation:"sum" as const},{column:"credit",operation:"count" as const}],sort:"sum_debit",direction:"desc" as const,limit:1};const result=transformReport(rows,query);assert.deepEqual(result.rows,[{group:"A",sum_debit:"9007199254740993.1",count_credit:"2"}]);assert.equal(result.truncated,true);assert.equal(result.outputRows,2);assert.equal(JSON.stringify(rows),snapshot);assert.throws(()=>transformReport(Array(5001).fill(rows[0]),query));assert.throws(()=>transformReport(rows,{...query,filters:[{column:"missing",op:"eq",value:""}]}));assert.throws(()=>transformReport(rows,{...query,metrics:[{column:"account",operation:"sum"}]}));assert.deepEqual(transformReport(rows,{filters:[{column:"debit",op:"gte",value:"2"}],groupBy:"",metrics:[],sort:"debit",direction:"asc",limit:20}).rows,[rows[2],rows[0]]);});
