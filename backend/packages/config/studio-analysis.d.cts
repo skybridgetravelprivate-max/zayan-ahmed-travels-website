@@ -1,0 +1,7 @@
+export type StudioQuery={filters:{column:string;op:"eq"|"contains"|"gte"|"lte";value:string}[];groupBy:string;metrics:{column:string;operation:"sum"|"count"}[];sort:string;direction:"asc"|"desc";limit:number};
+export type StudioChart={type:"bar"|"line"|"donut";x:string;y:string;dashboard:boolean};
+export type StudioTrigger={kind:"manual"|"lead-created"|"lead-status-changed"}|{kind:"daily";hourUtc:number};
+export const dashboardReports:string[];
+export function parseQuery(v:unknown):StudioQuery;
+export function parseChart(v:unknown):StudioChart;
+export function parseTrigger(v:unknown):StudioTrigger;

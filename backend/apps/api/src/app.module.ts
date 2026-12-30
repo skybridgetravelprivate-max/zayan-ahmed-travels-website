@@ -1,3 +1,4 @@
+import {StudioAutomationService} from "./management/studio-automation";
 import { AgencyDocumentsController } from "./agency/agency-documents.controller";
 import { AgencyReviewController } from "./agency/agency-review.controller";
 import { AgencyController } from "./agency/agency.controller";
@@ -113,6 +114,7 @@ import { WebsiteCustomerRecoveryController } from "./website/website-customer-re
     HealthController,
   ],
   providers: [
+    StudioAutomationService,
     AgencyService,
     WebsiteCmsService,
     ManagementService,

@@ -1,3 +1,4 @@
+import {StudioAutomationService} from "./studio-automation";
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { AuthUser } from "../auth/auth.types";
@@ -8,7 +9,9 @@ import { ManagementOriginGuard } from "./management.guard";
 @Controller("v1/management")
 @UseGuards(JwtAuthGuard, ManagementOriginGuard)
 export class ManagementController {
-  constructor(private management: ManagementService) {}
+  constructor(private management: ManagementService, private automation:StudioAutomationService) {}
+  @Post("studio-automation/check")
+  checkAutomation(@Req() req:Request&{user:AuthUser}){return this.automation.check(req.user);}
   @Get("studio-builders")
   studioBuilders(@Req() req:Request&{user:AuthUser},@Res({passthrough:true}) res:Response){res.setHeader("Cache-Control","private, no-store");return this.management.studioBuilders(req.user);}
   @Post("studio-workflows")

@@ -1,3 +1,4 @@
+import {runStudioQuery} from "./studio-query";
 import { GlobalFinanceGuard } from "../auth/global-finance.guard";
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Request, Response } from "express";
@@ -29,6 +30,10 @@ export class ReportsController {
   catalog() {
     return this.reports.catalog();
   }
+
+  @Get("studio/:id")
+  @RequirePermission("report.view")
+  async studio(@Param("id") id:string,@Query() query:Record<string,string>,@Res() res:Response){res.setHeader("Cache-Control","private, no-store");const data=await runStudioQuery(this.prisma,this.reports,id,query);if(query.format==="csv"){res.setHeader("Content-Type","text/csv");res.setHeader("Content-Disposition",`attachment; filename="studio-${id}.csv"`);return res.send(reportCsv(data.rows));}return res.json(data);}
 
   @Get("run/:key")
   @RequirePermission("report.view")

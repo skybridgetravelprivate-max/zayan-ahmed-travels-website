@@ -1,4 +1,5 @@
 "use client";
+import {StudioQueryView} from "./StudioQueryView";
 import {useStudioBuilders} from "./useStudioBuilders";
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import { quotationCurrencies } from "../../../backend/packages/config/foreign-pricing.cjs";
@@ -115,6 +116,7 @@ export function AccountingReports({ initialReport = "", initialAccountId = "", i
   return <section className="space-y-4">
     <header><h1>Reports</h1><p className="text-muted">Posted accounting and service reports across all branches. Super Admin access only.</p></header>
     {studio.config.reports.length>0&&<label className="grid gap-1">Saved report view<select aria-label="Saved report view" className={control} value={presetId} onChange={e=>{const view=studio.config.reports.find(p=>p.id===e.target.value);setPresetId(e.target.value);clearReport();if(view){setSelected(view.report);setFrom("");setTo("");}}}><option value="">Native report</option>{studio.config.reports.filter(p=>catalog.some(r=>r.key===p.report)).map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select><span className="text-sm text-muted">Display columns only; CSV/PDF exports and totals keep the original report contract.</span></label>}
+    {preset&&(preset.query||preset.chart)&&applied?.key===preset.report&&<StudioQueryView key={preset.id+applied.query} id={preset.id} query={applied.query}/>}
     <form onSubmit={submit} onChange={clearReport} onInvalidCapture={clearReport} className="flex flex-wrap items-end gap-3 rounded border border-line bg-white p-4">
       <label className="grid gap-1">Report<select className={control} value={selected} onChange={e => { setPresetId(""); setSelected(e.target.value); setFrom(""); setTo(""); }} disabled={loading || !catalog.length}>{[...new Set(catalog.map(r => r.group))].map(group => <optgroup key={group} label={group}>{catalog.filter(r => r.group === group).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}</select></label>
       {(selected.endsWith("account-ledger") || selected === "foreign-valuation") && <ReferenceInput field={{ name: "accountId", label: selected === "foreign-valuation" ? "Monetary account (asset or liability)" : "Ledger account", reference: "chart-of-accounts", type: "String", required: true, nullable: false }} value={initialAccountId} disabled={loading} />}
