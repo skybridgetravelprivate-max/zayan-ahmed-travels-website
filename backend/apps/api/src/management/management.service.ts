@@ -1,3 +1,4 @@
+import {StudioBuildersService} from "./studio-builders";
 import {InternalFieldsService} from "./internal-fields";
 import { businessDate } from "../crm/business-day";
 import { isSerializationConflict } from "../common/serialization-conflict";
@@ -24,6 +25,10 @@ export { parseFields } from "../resources/resource-contract";
 @Injectable()
 export class ManagementService {
   constructor(private prisma: PrismaService, private seq: SequenceService) {}
+
+  studioBuilders(user:AuthUser){return new StudioBuildersService(this.prisma).read(user);}
+  executeStudioWorkflow(user:AuthUser,body:unknown){return new StudioBuildersService(this.prisma).execute(user,body);}
+  studioWorkflowHistory(user:AuthUser,id:string){return new StudioBuildersService(this.prisma).history(user,id);}
 
   customFields(user:AuthUser,resource:string,id:string){return new InternalFieldsService(this.prisma).read(user,resource,id);}
   saveCustomFields(user:AuthUser,resource:string,id:string,body:unknown){return new InternalFieldsService(this.prisma).save(user,resource,id,body);}

@@ -1,0 +1,9 @@
+export type DashboardBlock="overview"|"balances"|"vouchers"|"previews";
+export type ReportPreset={id:string;title:string;report:string;columns:string[]};
+export type StudioWorkflow={id:string;title:string;statuses:string[];steps:{subject:string;days:number;type:"CALL"|"WHATSAPP"|"EMAIL"|"MEETING"|"OTHER"}[]};
+export type StudioBuilders={dashboard:{order:DashboardBlock[];hidden:DashboardBlock[]};reports:ReportPreset[];workflows:StudioWorkflow[]};
+export const studioBuildersSlug:"studio-builders";
+export const dashboardBlocks:DashboardBlock[];
+export const workflowStatuses:string[];
+export const defaultStudioBuilders:StudioBuilders;
+export function parseStudioBuilders(value:unknown):StudioBuilders;

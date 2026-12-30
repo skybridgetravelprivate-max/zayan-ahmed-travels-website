@@ -1,6 +1,8 @@
 "use client";
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import {draftFileLimit,exportWebsiteDraft,importWebsiteDraft,createDraftHistory,editDraftHistory,moveDraftHistory} from "@/lib/website-draft.cjs";
+import {StudioBuilderFields} from "./StudioBuilderFields";
+import {defaultStudioBuilders} from "../../../backend/packages/config/studio-builders.cjs";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent } from "react";
@@ -401,6 +403,7 @@ export function WebsiteWorkspace({
             >
               Website settings
             </button>
+            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="studio-builders")){void load("studio-builders");return;}setSelected(null);setSlug("studio-builders");resetContent({...emptyWebsitePage("Private Studio builders"),studioBuilders:defaultStudioBuilders});setDirty(false);}}>Studio builders</button>}
             {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="internal-forms")){void load("internal-forms");return;}setSelected(null);setSlug("internal-forms");resetContent({...emptyWebsitePage("Private internal forms"),internalForms:[]});setDirty(false);}}>Internal custom fields</button>}
             {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="document-layout")){void load("document-layout");return;}setSelected(null);setSlug("document-layout");resetContent({...emptyWebsitePage("Private document presentation"),documentLayout:defaultDocumentLayout});setDirty(false);}}>Document presentation</button>}
           </div>
@@ -450,7 +453,7 @@ export function WebsiteWorkspace({
             </div>
             <p className="mt-2 text-sm text-muted">Undo/redo keeps up to 20 unsaved edits on this page and resets on save, load or revision restore. Import/export transfers configuration, not CRM records or file bytes. Imports stay local until saved; publishing still requires review and permission. Image references must exist in the target media library.</p>
             <fieldset disabled={busy || !canEdit} className="mt-5 space-y-5">
-              {content.internalForms?<InternalFormFields value={content.internalForms} onChange={internalForms=>edit({...content,internalForms})}/>:content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
+              {content.studioBuilders?<StudioBuilderFields value={content.studioBuilders} onChange={studioBuilders=>edit({...content,studioBuilders})}/>:content.internalForms?<InternalFormFields value={content.internalForms} onChange={internalForms=>edit({...content,internalForms})}/>:content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
               <label className="block text-sm font-semibold">
                 Page slug
                 <input
