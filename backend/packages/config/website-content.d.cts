@@ -41,6 +41,7 @@ export type WebsiteSettings = {
   seoDescription: string;
 };
 export type WebsiteContent = {
+  library?:import("./website-library.cjs").WebsiteTemplate[];
   studioBuilders?:import("./studio-builders.cjs").StudioBuilders;
   internalForms?:import("./internal-forms.cjs").InternalForm[];
   documentLayout?:import("./document-layout.cjs").DocumentLayout;
