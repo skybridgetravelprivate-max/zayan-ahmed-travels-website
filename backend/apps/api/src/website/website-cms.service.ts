@@ -17,8 +17,8 @@ import {
 
 export const CMS_LOCK = 820281;
 export const DOCUMENT_LAYOUT_SLUG="document-layout";
-function documentAccess(user:AuthUser,slug:string){if([DOCUMENT_LAYOUT_SLUG,"internal-forms"].includes(slug)&&!can(user,"settings.manage"))throw new ForbiddenException();}
-function documentScope(slug:string,c:WebsiteContent){if((slug===DOCUMENT_LAYOUT_SLUG)!==!!c.documentLayout)throw new BadRequestException("Document layouts belong only to document-layout");if((slug==="internal-forms")!==(c.internalForms!==undefined))throw new BadRequestException("Internal forms belong only to internal-forms");}
+function documentAccess(user:AuthUser,slug:string){if([DOCUMENT_LAYOUT_SLUG,"internal-forms","studio-builders"].includes(slug)&&!can(user,"settings.manage"))throw new ForbiddenException();}
+function documentScope(slug:string,c:WebsiteContent){if((slug==="studio-builders")!==(c.studioBuilders!==undefined))throw new BadRequestException("Studio builders belong only to studio-builders");if((slug===DOCUMENT_LAYOUT_SLUG)!==!!c.documentLayout)throw new BadRequestException("Document layouts belong only to document-layout");if((slug==="internal-forms")!==(c.internalForms!==undefined))throw new BadRequestException("Internal forms belong only to internal-forms");}
 export function cmsSlug(value: string) {
   if (typeof value !== "string" || !/^[a-z][a-z0-9-]{0,79}$/.test(value))
     throw new BadRequestException("Invalid page slug");
@@ -56,7 +56,7 @@ export class WebsiteCmsService {
   async list(user: AuthUser) {
     this.view(user);
     return this.prisma.cmsPage.findMany({
-      where:can(user,"settings.manage")?{}:{slug:{notIn:[DOCUMENT_LAYOUT_SLUG,"internal-forms"]}},
+      where:can(user,"settings.manage")?{}:{slug:{notIn:[DOCUMENT_LAYOUT_SLUG,"internal-forms","studio-builders"]}},
       orderBy: { slug: "asc" },
       take: 500,
       select: {
@@ -248,7 +248,7 @@ export class WebsiteCmsService {
     });
   }
   async publicPage(slug: string) {
-    if([DOCUMENT_LAYOUT_SLUG,"internal-forms"].includes(slug))throw new NotFoundException();
+    if([DOCUMENT_LAYOUT_SLUG,"internal-forms","studio-builders"].includes(slug))throw new NotFoundException();
     const row = await this.prisma.cmsPage.findUnique({
       where: { slug: cmsSlug(slug) },
       select: {
@@ -268,7 +268,7 @@ export class WebsiteCmsService {
   }
   async publicPages() {
     const rows = await this.prisma.cmsPage.findMany({
-      where: { status: "PUBLISHED", slug: { notIn: ["site-settings",DOCUMENT_LAYOUT_SLUG,"internal-forms"] } },
+      where: { status: "PUBLISHED", slug: { notIn: ["site-settings",DOCUMENT_LAYOUT_SLUG,"internal-forms","studio-builders"] } },
       orderBy: { slug: "asc" },
       take: 500,
       select: { slug: true, published: true, publishedVersion: true },

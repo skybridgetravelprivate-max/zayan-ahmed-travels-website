@@ -1,4 +1,5 @@
 "use client";
+import {StudioWorkflowRunner} from "./StudioWorkflowRunner";
 import {InternalFieldValues} from "./InternalFieldValues";
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import { canonicalMoney } from "@/lib/staff-management";
@@ -1495,6 +1496,7 @@ export function ManagementWorkspace({
           <h2 className="mt-5 text-xl font-semibold">{rowLabel(row)}</h2>
           <RecordSummary fields={contract.fields} row={row} />
           {["leads","customers"].includes(resource)&&<InternalFieldValues key={resource+":"+row.id} resource={resource} id={row.id}/>}
+          {resource==="leads"&&<StudioWorkflowRunner key={"workflow:"+row.id} leadId={row.id}/>}
           {["leads", "customers"].includes(resource) && (
             <CrmRelatedWork
               key={`${row.id}:${revision}`}

@@ -1,4 +1,5 @@
 "use strict";
+const {parseStudioBuilders}=require("./studio-builders.cjs");
 const {parseWebsiteTheme}=require("./website-theme.cjs");
 const {parseInquiryForms}=require("./inquiry-forms.cjs");
 const {parseInternalForms}=require("./internal-forms.cjs");
@@ -97,6 +98,7 @@ function parseContent(value) {
   const c = object(value, [
     "documentLayout",
     "internalForms",
+    "studioBuilders",
     "schemaVersion",
     "category",
     "title",
@@ -180,12 +182,13 @@ function parseContent(value) {
   }
   if (c.searchTitle !== undefined)
     content.searchTitle = text(c.searchTitle, 100);
+  if(c.studioBuilders!==undefined){if(c.internalForms!==undefined||c.documentLayout!==undefined||c.settings!==undefined||c.sections.length||c.image||c.body||c.actionHref||c.category!=="page")throw new Error("Studio builders are private configuration only");content.studioBuilders=parseStudioBuilders(c.studioBuilders);}
   if(c.internalForms!==undefined){
-    if(c.documentLayout!==undefined||c.settings!==undefined||c.sections.length||c.image||c.body||c.actionHref||c.category!=="page")throw new Error("Internal forms cannot contain website content or document layouts");
+    if(c.studioBuilders!==undefined||c.documentLayout!==undefined||c.settings!==undefined||c.sections.length||c.image||c.body||c.actionHref||c.category!=="page")throw new Error("Internal forms cannot contain website content or document layouts");
     content.internalForms=parseInternalForms(c.internalForms);
   }
   if(c.documentLayout!==undefined){
-    if(c.settings!==undefined||c.sections.length||c.image||c.body||c.actionHref||c.category!=="page")throw new Error("Document layout cannot contain website content or media");
+    if(c.studioBuilders!==undefined||c.settings!==undefined||c.sections.length||c.image||c.body||c.actionHref||c.category!=="page")throw new Error("Document layout cannot contain website content or media");
     content.documentLayout=parseDocumentLayout(c.documentLayout);
   }
   if (c.settings !== undefined) {

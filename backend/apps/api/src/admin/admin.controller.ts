@@ -128,7 +128,7 @@ export class AdminController {
   @Get("cms/pages")
   @RequirePermission("cms.view")
   pages(@Req() req:Request&{user:AuthUser}) {
-    return this.prisma.cmsPage.findMany({ where:can(req.user,"settings.manage")?{}:{slug:{notIn:["document-layout","internal-forms"]}}, orderBy: { slug: "asc" } });
+    return this.prisma.cmsPage.findMany({ where:can(req.user,"settings.manage")?{}:{slug:{notIn:["document-layout","internal-forms","studio-builders"]}}, orderBy: { slug: "asc" } });
   }
 
   @Post("cms/pages")

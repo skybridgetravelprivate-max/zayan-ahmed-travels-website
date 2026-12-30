@@ -9,6 +9,12 @@ import { ManagementOriginGuard } from "./management.guard";
 @UseGuards(JwtAuthGuard, ManagementOriginGuard)
 export class ManagementController {
   constructor(private management: ManagementService) {}
+  @Get("studio-builders")
+  studioBuilders(@Req() req:Request&{user:AuthUser},@Res({passthrough:true}) res:Response){res.setHeader("Cache-Control","private, no-store");return this.management.studioBuilders(req.user);}
+  @Post("studio-workflows")
+  studioWorkflow(@Body() body:unknown,@Req() req:Request&{user:AuthUser},@Res({passthrough:true}) res:Response){res.setHeader("Cache-Control","private, no-store");return this.management.executeStudioWorkflow(req.user,body);}
+  @Get("studio-workflows/:id/history")
+  studioWorkflowHistory(@Param("id") id:string,@Req() req:Request&{user:AuthUser},@Res({passthrough:true}) res:Response){res.setHeader("Cache-Control","private, no-store");return this.management.studioWorkflowHistory(req.user,id);}
   @Get("historical-tickets")
   historicalTickets(@Query("cursor") cursor: string | undefined, @Req() req: Request & { user: AuthUser }) {
     return this.management.historicalTickets(req.user, cursor);

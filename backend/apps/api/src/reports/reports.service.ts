@@ -1,3 +1,4 @@
+import {reportCatalog as CATALOG} from "../../../../packages/config/report-catalog.cjs";
 import { consultantActivity, consultantActivityBasis } from "./consultant-activity";
 import { foreignLedger, foreignReportBasis } from "./foreign-ledger";
 import { foreignControls, foreignControlBasis, foreignControlKeys } from "./foreign-controls";
@@ -31,48 +32,7 @@ function inRange(d: Date | null | undefined, from?: string, to?: string) {
   return true;
 }
 
-const CATALOG = [
-  { key: "foreign-cash-flow", label: "Foreign quoted cash movements", group: "Foreign accounting" },
-  { key: "foreign-bank-flow", label: "Foreign quoted bank movements", group: "Foreign accounting" },
-  { key: "foreign-valuation", label: "Foreign closing-rate valuation worksheet", group: "Foreign accounting" },
-  ...["account-ledger", "customer-ledger", "supplier-ledger", "trial-balance", "profit-loss"].map(kind => ({ key: `foreign-${kind}`, label: `Foreign ${kind.replaceAll("-", " ")}`, group: "Foreign accounting" })),
-  { key: "consultant-activity", label: "Consultant ledger activity", group: "Views/Analysis" },
-  { key: "gds-tickets", label: "GDS ticket sales", group: "Views/Analysis" },
-  { key: "recovery", label: "Invoice recovery / age", group: "Financial" },
-  { key: "customer-invoices", label: "Combined customer invoices", group: "Financial" },
-  { key: "voucher-activity", label: "Voucher activity", group: "Views/Analysis" },
-  { key: "ksa-arrival", label: "Arrival Intimation", group: "KSA Intimation" },
-  { key: "ksa-departure", label: "Departure Intimation", group: "KSA Intimation" },
-  { key: "makkah-checkin", label: "Makkah Checkin", group: "KSA Intimation" },
-  { key: "makkah-checkout", label: "Makkah Checkout", group: "KSA Intimation" },
-  { key: "madinah-checkin", label: "Madinah Checkin", group: "KSA Intimation" },
-  { key: "madinah-checkout", label: "Madinah Checkout", group: "KSA Intimation" },
-  { key: "approval-booking", label: "Approval Summary (Booking)", group: "Views/Analysis" },
-  { key: "approval-pax", label: "Approval Summary (PAX)", group: "Views/Analysis" },
-  { key: "airline-ledger", label: "Airline ledger summary", group: "Views/Analysis" },
-  { key: "daily-sale", label: "Daily Sale", group: "Views/Analysis" },
-  { key: "occ-makkah", label: "Makkah Hotels Summary", group: "Hotel Occupancy" },
-  { key: "occ-madinah", label: "Medina Hotel Summary", group: "Hotel Occupancy" },
-  { key: "hotel-detail", label: "Single Hotel Detail", group: "Hotel Occupancy" },
-  { key: "hotel-detail-2", label: "Single Hotel Detail 2", group: "Hotel Occupancy" },
-  { key: "hotel-detail-3", label: "Single Hotel Detail 3", group: "Hotel Occupancy" },
-  { key: "hotel-full", label: "Single Hotel Full Detail", group: "Hotel Occupancy" },
-  { key: "receivables", label: "Accounts Receivable", group: "Financial" },
-  { key: "receivables-summary", label: "Accounts Receivable Summary", group: "Financial" },
-  { key: "trial-balance", label: "Trial Balance", group: "Financial" },
-  { key: "head-wise-trial-balance", label: "Head-wise trial balance", group: "Financial" },
-  { key: "period-trial-balance", label: "Period trial balance", group: "Financial" },
-  { key: "monthly-profit-loss", label: "Monthly profit/loss", group: "Financial" },
-  { key: "profit-loss", label: "Profit/Loss", group: "Financial" },
-  { key: "balance-sheet", label: "Balance sheet", group: "Financial" },
-  { key: "daily-cash-flow", label: "Daily cash flow", group: "Financial" },
-  { key: "daily-bank-flow", label: "Daily bank flow", group: "Financial" },
-  { key: "account-ledger", label: "Account ledger", group: "Financial" },
-  { key: "customer-ledger", label: "Customer ledger", group: "Financial" },
-  { key: "supplier-ledger", label: "Supplier ledger", group: "Financial" },
-  { key: "upcoming-flights", label: "Upcoming ticket departures", group: "Scheduled services" },
-  { key: "nearby-transport", label: "Upcoming transport", group: "Scheduled services" },
-];
+
 
 @Injectable()
 export class ReportsService {
