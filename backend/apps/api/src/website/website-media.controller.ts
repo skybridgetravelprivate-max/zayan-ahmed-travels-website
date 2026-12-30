@@ -163,7 +163,7 @@ export class PublicWebsiteController {
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new NotFoundException();
     const refs = await this.db.cmsPage.findMany({
-      where: { status: "PUBLISHED" },
+      where: { status: "PUBLISHED",slug:{notIn:["document-layout","internal-forms","studio-builders","studio-library"]} },
       select: { published: true },
     });
     if (

@@ -1,6 +1,8 @@
 "use client";
 import { htmlPatterns } from "@/lib/html-patterns.cjs";
 import {draftFileLimit,exportWebsiteDraft,importWebsiteDraft,createDraftHistory,editDraftHistory,moveDraftHistory} from "@/lib/website-draft.cjs";
+import {WebsiteLibraryFields} from "./WebsiteLibraryFields";
+import {applySection,publicContent,type WebsiteTemplate} from "../../../backend/packages/config/website-library.cjs";
 import {StudioBuilderFields} from "./StudioBuilderFields";
 import {defaultStudioBuilders} from "../../../backend/packages/config/studio-builders.cjs";
 import Image from "next/image";
@@ -34,6 +36,7 @@ type PageRow = {
   reviewState: string;
   status: string;
   draft: WebsiteContent;
+  published?:WebsiteContent|null;
   revisions?: { version: number; action: string; createdAt: string }[];
 };
 type Media = { id: string; alt: string; documentId: string };
@@ -112,6 +115,7 @@ export function WebsiteWorkspace({
   const [draftHistory,setDraftHistory]=useState(()=>createDraftHistory(defaultHomepage));
   const content=draftHistory.present;
   const [slug, setSlug] = useState("home");
+  const [templates,setTemplates]=useState<WebsiteTemplate[]>([]);
   const [media, setMedia] = useState<Media[]>([]);
   const [alt, setAlt] = useState("");
   const [notice, setNotice] = useState("");
@@ -141,6 +145,10 @@ export function WebsiteWorkspace({
       active = false;
     };
   }, []);
+  useEffect(()=>{if(!canDesignDocuments||!pages.some(p=>p.slug==="studio-library"))return;let active=true;request(api+"/pages/studio-library").then(row=>{const parsed=row.status==="PUBLISHED"&&row.published?parseContent(row.published).library??[]:[];if(active)setTemplates(parsed);}).catch(()=>{if(active)setTemplates([]);});return()=>{active=false;};},[pages,canDesignDocuments]);
+  function duplicatePage(){try{const copy=publicContent(parseContent(content));if(dirty&&!window.confirm("Copy the current unsaved configuration into a new page draft? The original page stays unchanged."))return;setSelected(null);setSlug("page-"+crypto.randomUUID().slice(0,8));resetContent(JSON.parse(JSON.stringify(copy)));setDirty(true);setNotice("Independent page draft prepared. Choose its URL and save; no page has been published.");}catch(e){setNotice(e instanceof Error?e.message:"Page copy unavailable");}}
+  async function copyToLibrary(sectionId?:string){if(!canDesignDocuments||!canEdit)return;await run(async()=>{const source=publicContent(parseContent(content)),section=sectionId?source.sections.find(s=>s.id===sectionId):null;if(sectionId&&!section)throw Error("Choose an existing section");const snapshot=section?{...emptyWebsitePage(section.title),sections:[section]}:source;if(!window.confirm("Copy this configuration to a private library draft and switch editors? The original page is not saved or changed."))return;const row=pages.some(p=>p.slug==="studio-library")?await request(api+"/pages/studio-library"):null;const library=row?parseContent(row.draft):{...emptyWebsitePage("Reusable website templates"),library:[]};const next=parseContent({...library,library:[...(library.library??[]),{id:"t-"+crypto.randomUUID().slice(0,8),name:section?section.title:source.title,kind:section?"section":"page",content:snapshot}]});setSelected(row);setSlug("studio-library");resetContent(next);setDirty(true);setNotice("Template added to local library draft. Save, review and publish before applying it.");});}
+  async function applyTemplate(id:string,kind:"page"|"section"){if(!id)return;await run(async()=>{const row=await request(api+"/pages/studio-library");const template=row.status==="PUBLISHED"&&row.published?parseContent(row.published).library?.find(t=>t.id===id&&t.kind===kind):null;if(!template)throw Error("Template is not currently published. Reload the library.");if(kind==="page"){if(dirty&&!window.confirm("Replace the current local draft with an independent template copy? Saved pages stay unchanged."))return;setSelected(null);setSlug("page-"+crypto.randomUUID().slice(0,8));resetContent(JSON.parse(JSON.stringify(template.content)));setDirty(true);}else edit(applySection(content,template,"section-"+crypto.randomUUID().slice(0,8)));setNotice("Published template copied into the local draft only. Review its content, links and media before saving.");});}
   function resetContent(next:WebsiteContent){setDraftHistory(createDraftHistory(next));}
   function edit(next:WebsiteContent){setDraftHistory(history=>editDraftHistory(history,next));setDirty(true);}
   function moveDraft(direction:"undo"|"redo"){if(busy||!canEdit)return;const next=moveDraftHistory(draftHistory,direction);if(next===draftHistory)return;setDraftHistory(next);setDirty(true);setNotice("Local draft "+direction+" completed. Saved and published content is unchanged.");}
@@ -198,7 +206,7 @@ export function WebsiteWorkspace({
       ["publish", "unpublish"].includes(action) &&
       !window.confirm(
         action === "publish"
-          ? "Publish this reviewed content to the public website? Verify all claims, prices, image rights and contact details first."
+          ? content.library?"Publish this reviewed private template library for authorized designers? No website page will be published.":"Publish this reviewed content to the public website? Verify all claims, prices, image rights and contact details first."
           : "Remove this page's published content from the public website?",
       )
     )
@@ -403,6 +411,7 @@ export function WebsiteWorkspace({
             >
               Website settings
             </button>
+            {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="studio-library")){void load("studio-library");return;}setSelected(null);setSlug("studio-library");resetContent({...emptyWebsitePage("Reusable website templates"),library:[]});setDirty(false);}}>Reusable templates</button>}
             {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="studio-builders")){void load("studio-builders");return;}setSelected(null);setSlug("studio-builders");resetContent({...emptyWebsitePage("Private Studio builders"),studioBuilders:defaultStudioBuilders});setDirty(false);}}>Studio builders</button>}
             {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="internal-forms")){void load("internal-forms");return;}setSelected(null);setSlug("internal-forms");resetContent({...emptyWebsitePage("Private internal forms"),internalForms:[]});setDirty(false);}}>Internal custom fields</button>}
             {canDesignDocuments&&<button type="button" className={button} disabled={busy} onClick={()=>{if(dirty&&!window.confirm("Discard unsaved edits?"))return;if(pages.some(p=>p.slug==="document-layout")){void load("document-layout");return;}setSelected(null);setSlug("document-layout");resetContent({...emptyWebsitePage("Private document presentation"),documentLayout:defaultDocumentLayout});setDirty(false);}}>Document presentation</button>}
@@ -440,12 +449,16 @@ export function WebsiteWorkspace({
               {selected ? `Editing ${selected.slug}` : "Prepare a new draft"}
             </h2>
             <p className="mt-2 text-sm text-muted">
-              {content.internalForms?"Private internal form definitions. Save, review and publish to apply fields on saved lead/customer records.":content.documentLayout?"Private document presentation. Save a draft, check its PDF sample, then review and publish for subsequent PDF generation.":<>Use home for the homepage, site-settings for branding, or a page
+              {content.library?"Private reusable templates. Publishing makes copies available to authorized designers, without publishing any website page.":content.studioBuilders?"Private Studio builders. Reviewed publication configures internal workflows, queries and dashboards.":content.internalForms?"Private internal form definitions. Save, review and publish to apply fields on saved lead/customer records.":content.documentLayout?"Private document presentation. Save a draft, check its PDF sample, then review and publish for subsequent PDF generation.":<>Use home for the homepage, site-settings for branding, or a page
               slug such as flights, about, terms or refund-policy. Other slugs
               appear at /pages/your-slug. Travel entries are grouped by
               category.</>}
             </p>
             <div role="group" aria-label="Draft tools" className="mt-4 flex flex-wrap gap-3">
+              {canEdit&&!content.settings&&!content.documentLayout&&!content.internalForms&&!content.studioBuilders&&!content.library&&<button type="button" className={button} disabled={busy} onClick={duplicatePage}>Duplicate page draft</button>}
+              {canDesignDocuments&&canEdit&&!content.settings&&!content.documentLayout&&!content.internalForms&&!content.studioBuilders&&!content.library&&<><button type="button" className={button} disabled={busy} onClick={()=>void copyToLibrary()}>Copy page to template library</button><label>Copy section to library<select aria-label="Copy section to template library" value="" disabled={busy} onChange={e=>{if(e.target.value)void copyToLibrary(e.target.value);}}><option value="">Choose section</option>{content.sections.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select></label></>}
+              {canDesignDocuments&&canEdit&&templates.length>0&&<label>Published page template<select aria-label="Apply published page template" value="" disabled={busy} onChange={e=>void applyTemplate(e.target.value,"page")}><option value="">Choose page template</option>{templates.filter(t=>t.kind==="page").map(t=><option value={t.id} key={t.id}>{t.name}</option>)}</select></label>}
+              {canDesignDocuments&&canEdit&&!content.settings&&!content.documentLayout&&!content.internalForms&&!content.studioBuilders&&!content.library&&templates.some(t=>t.kind==="section")&&<label>Published section template<select aria-label="Insert published section template" value="" disabled={busy||content.sections.length>=16} onChange={e=>void applyTemplate(e.target.value,"section")}><option value="">Choose section template</option>{templates.filter(t=>t.kind==="section").map(t=><option value={t.id} key={t.id}>{t.name}</option>)}</select></label>}
               <button type="button" className={button} disabled={busy||!canEdit||!draftHistory.past.length} onClick={()=>moveDraft("undo")}>Undo draft edit</button>
               <button type="button" className={button} disabled={busy||!canEdit||!draftHistory.future.length} onClick={()=>moveDraft("redo")}>Redo draft edit</button>
               <button type="button" className={button} disabled={busy} onClick={exportDraft}>Export draft JSON</button>
@@ -453,7 +466,7 @@ export function WebsiteWorkspace({
             </div>
             <p className="mt-2 text-sm text-muted">Undo/redo keeps up to 20 unsaved edits on this page and resets on save, load or revision restore. Import/export transfers configuration, not CRM records or file bytes. Imports stay local until saved; publishing still requires review and permission. Image references must exist in the target media library.</p>
             <fieldset disabled={busy || !canEdit} className="mt-5 space-y-5">
-              {content.studioBuilders?<StudioBuilderFields value={content.studioBuilders} onChange={studioBuilders=>edit({...content,studioBuilders})}/>:content.internalForms?<InternalFormFields value={content.internalForms} onChange={internalForms=>edit({...content,internalForms})}/>:content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
+              {content.library?<WebsiteLibraryFields value={content.library} onChange={library=>edit({...content,library})}/>:content.studioBuilders?<StudioBuilderFields value={content.studioBuilders} onChange={studioBuilders=>edit({...content,studioBuilders})}/>:content.internalForms?<InternalFormFields value={content.internalForms} onChange={internalForms=>edit({...content,internalForms})}/>:content.documentLayout?<DocumentLayoutFields value={content.documentLayout} onChange={documentLayout=>edit({...content,documentLayout})}/>:<>
               <label className="block text-sm font-semibold">
                 Page slug
                 <input
