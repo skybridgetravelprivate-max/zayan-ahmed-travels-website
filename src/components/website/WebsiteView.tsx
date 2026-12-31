@@ -51,7 +51,14 @@ export function WebsiteSections({
             </div>
             {s.id === "packages" && packageContent}
             {s.layout === "testimonials" && testimonialContent}
-            {s.layout === "faq" ? (
+            {s.layout === "gallery" ? (
+              <div className="website-card-grid" role="group" aria-label={`${s.title} images`}>
+                {s.cards.map((c,i)=><figure key={`${s.id}-${i}`} className="website-card min-w-0">
+                  {c.image && <a href={websiteImageUrl(c.image,privatePreview)} target="_blank" rel="noopener" aria-label={`Open image: ${c.imageAlt}`} className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-zayan-blue"><Image unoptimized src={websiteImageUrl(c.image,privatePreview)} alt={c.imageAlt} width={640} height={400} loading="lazy" className="aspect-[8/5] h-auto w-full bg-sky-50 object-contain" /></a>}
+                  <figcaption className="space-y-2 break-words p-5"><h3 className="text-lg font-bold text-zayan-blue">{c.title}</h3>{c.text&&<p className="whitespace-pre-wrap text-sm leading-7 text-muted">{c.text}</p>}{c.href&&<Link prefetch={false} href={c.href} className="inline-flex min-h-11 items-center text-sm font-bold text-zayan-blue underline underline-offset-4">{c.label} →</Link>}</figcaption>
+                </figure>)}
+              </div>
+            ) : s.layout === "faq" ? (
               <div className="space-y-3">
                 {s.cards.map((c, i) => <details key={`${s.id}-${i}`} className="rounded-xl border border-line bg-white p-5">
                   <summary className="min-h-11 cursor-pointer break-words text-lg font-bold text-zayan-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-zayan-blue">{c.title}</summary>
