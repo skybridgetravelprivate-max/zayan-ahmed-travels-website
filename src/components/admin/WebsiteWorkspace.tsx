@@ -1069,7 +1069,10 @@ function SettingsFields({
         ["corners","Public corners",[["soft","Soft"],["square","Square"]]],
         ["spacing","Public section spacing",[["comfortable","Comfortable"],["compact","Compact"]]],
         ["workspaceAccent","CRM accent palette",[["classic","Keep existing CRM accents"],["ocean","Ocean"],["forest","Forest"]]],
-      ] as const).map(([key,label,options])=><label key={key} className="grid gap-1">{label}<select aria-label={label} className={control} value={s.theme![key]} onChange={e=>set("theme",{...s.theme!,[key]:e.target.value})}>{options.map(([value,title])=><option key={value} value={value}>{title}</option>)}</select></label>)}</div>}
+        ["fontFamily","Public font family",[["","Keep existing typography"],["brand","Existing brand font"],["system","System sans serif"],["serif","Classic serif"]]],
+        ["textSize","Public reading text size",[["","Keep existing text sizes"],["standard","Standard · 16px at default zoom"],["large","Large · 18px at default zoom"]]],
+        ["cardShadow","Public card shadows",[["","Keep existing card shadows"],["none","Flat · no shadow"],["soft","Soft shadow"],["raised","Raised shadow"]]],
+      ] as const).map(([key,label,options])=><label key={key} className="grid gap-1">{label}<select aria-label={label} className={control} value={s.theme![key]??""} onChange={e=>set("theme",{...s.theme!,[key]:e.target.value||undefined})}>{options.map(([value,title])=><option key={value} value={value}>{title}</option>)}</select></label>)}</div>}
       </fieldset>
       {(
         [

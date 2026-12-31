@@ -663,7 +663,7 @@ test(
         const existingTheme=await db.cmsPage.findUnique({where:{slug:themeSlug}});
         let saved=await cms.save(actor,themeSlug,{version:existingTheme?.version ?? 0,content:legacy});
         saved=await cms.transition(editor,themeSlug,"review",{version:saved.version});saved=await cms.transition(actor,themeSlug,"publish",{version:saved.version});const legacyVersion=saved.version;
-        const themed:WebsiteContent={...legacy,settings:{...settings,theme:{palette:"ocean",corners:"square",spacing:"compact",workspaceAccent:"forest"}}};
+        const themed:WebsiteContent={...legacy,settings:{...settings,theme:{palette:"ocean",corners:"square",spacing:"compact",workspaceAccent:"forest",fontFamily:"serif",textSize:"large",cardShadow:"none"}}};
         saved=await cms.save(editor,themeSlug,{version:saved.version,content:themed});
         assert.equal((await cms.publicPage(themeSlug)).content.settings!.theme,undefined);
         await assert.rejects(cms.transition(editor,themeSlug,"publish",{version:saved.version}),{status:403});
@@ -672,6 +672,7 @@ test(
         assert.deepEqual((await cms.publicPage(themeSlug)).content.settings!.theme,themed.settings!.theme);
         const bad=JSON.parse(JSON.stringify(themed));bad.settings.theme.palette="url(https://example.test)";
         await assert.rejects(cms.save(editor,themeSlug,{version:saved.version,content:bad}),{status:400});
+        for(const key of ["fontFamily","textSize","cardShadow"]){const invalid=JSON.parse(JSON.stringify(themed));invalid.settings.theme[key]="url(https://example.test/untrusted)";await assert.rejects(cms.save(editor,themeSlug,{version:saved.version,content:invalid}),{status:400});}
         const beforeVersion=saved.version;saved=await cms.save(editor,themeSlug,{version:saved.version,content:{...themed,settings:{...settings,theme:{...themed.settings!.theme!,palette:"forest"}}}});
         assert.equal((await cms.publicPage(themeSlug)).content.settings!.theme!.palette,"ocean");
         await assert.rejects(cms.save(editor,themeSlug,{version:beforeVersion,content:legacy}),{status:409});

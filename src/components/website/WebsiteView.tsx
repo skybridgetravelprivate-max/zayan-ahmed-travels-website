@@ -277,7 +277,7 @@ export function WebsiteView({
         </div>
       )}
       {content.body && (
-        <div className="mx-auto max-w-4xl whitespace-pre-wrap px-5 py-10 text-base leading-8">
+        <div className="website-body mx-auto max-w-4xl whitespace-pre-wrap px-5 py-10 text-base leading-8">
           {content.body}
         </div>
       )}
