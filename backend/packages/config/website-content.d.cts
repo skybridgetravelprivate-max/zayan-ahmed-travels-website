@@ -11,7 +11,7 @@ export type WebsiteSection = {
   title: string;
   description: string;
   visible: boolean;
-  layout: "cards" | "banner" | "testimonials";
+  layout: "cards" | "banner" | "testimonials" | "faq";
   cards: WebsiteCard[];
   promotion?: {
     badge: string;

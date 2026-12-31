@@ -51,7 +51,18 @@ export function WebsiteSections({
             </div>
             {s.id === "packages" && packageContent}
             {s.layout === "testimonials" && testimonialContent}
-            {s.cards.length ? (
+            {s.layout === "faq" ? (
+              <div className="space-y-3">
+                {s.cards.map((c, i) => <details key={`${s.id}-${i}`} className="rounded-xl border border-line bg-white p-5">
+                  <summary className="min-h-11 cursor-pointer break-words text-lg font-bold text-zayan-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-zayan-blue">{c.title}</summary>
+                  <div className="mt-3 space-y-3">
+                    {c.image && <Image unoptimized src={websiteImageUrl(c.image, privatePreview)} alt={c.imageAlt} width={640} height={400} loading="lazy" className="h-auto w-full max-w-xl rounded-lg" />}
+                    <p className="whitespace-pre-wrap break-words text-sm leading-7 text-muted">{c.text}</p>
+                    {c.href && <Link prefetch={false} href={c.href} className="inline-flex min-h-11 items-center text-sm font-bold text-zayan-blue underline underline-offset-4">{c.label} →</Link>}
+                  </div>
+                </details>)}
+              </div>
+            ) : s.cards.length ? (
               <div
                 className={`website-card-grid ${s.id === "services" ? "website-services" : s.id === "destinations" ? "website-destinations" : ""}`}
               >

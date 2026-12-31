@@ -134,7 +134,7 @@ function parseContent(value) {
       if (
         !/^[a-z][a-z0-9-]{0,45}$/.test(s.id) ||
         typeof s.visible !== "boolean" ||
-        !["cards", "banner", "testimonials"].includes(s.layout)
+        !["cards", "banner", "testimonials", "faq"].includes(s.layout)
       )
         throw new Error("Invalid section");
       const section = {
@@ -147,7 +147,7 @@ function parseContent(value) {
           object(card, ["title", "text", "image", "imageAlt", "href", "label"]);
           const item = {
             title: text(card.title, 140, true),
-            text: text(card.text, 1500),
+            text: text(card.text, 1500, s.layout === "faq"),
             image: image(card.image),
             imageAlt: text(card.imageAlt, 200),
             href: href(card.href),
