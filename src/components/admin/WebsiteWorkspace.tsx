@@ -5,7 +5,7 @@ import {WebsiteLibraryFields} from "./WebsiteLibraryFields";
 import {applySection,publicContent,templateName,type WebsiteTemplate} from "../../../backend/packages/config/website-library.cjs";
 import {StudioBuilderFields} from "./StudioBuilderFields";
 import {defaultStudioBuilders} from "../../../backend/packages/config/studio-builders.cjs";
-import Image from "next/image";
+import {WebsiteMediaTools} from "./WebsiteMediaTools";
 import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { WebsiteSections } from "@/components/website/WebsiteView";
@@ -1034,40 +1034,8 @@ export function WebsiteWorkspace({
                 </button>
               </div>
             )}
-            <ul className="mt-5 grid gap-4 sm:grid-cols-2">
-              {media.map((m) => (
-                <li key={m.id} className="rounded-lg border border-line p-3">
-                  <Image
-                    unoptimized
-                    src={`${api}/media/${m.id}/preview`}
-                    alt={m.alt}
-                    width={240}
-                    height={140}
-                    className="h-32 w-full object-contain"
-                    loading="lazy"
-                  />
-                  <p className="mt-2 text-sm">{m.alt}</p>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      className={`${button} mt-3`}
-                      disabled={busy}
-                      onClick={() =>
-                        run(async () => {
-                          await request(`${api}/media/${m.id}`, "DELETE");
-                          await refresh();
-                          setNotice(
-                            "Library entry removed; private object retained.",
-                          );
-                        })
-                      }
-                    >
-                      Remove unused entry
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <WebsiteMediaTools items={media} canEdit={canEdit} onRefresh={refresh}/>
+
           </section>
         </div>
       </div>

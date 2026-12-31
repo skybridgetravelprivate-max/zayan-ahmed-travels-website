@@ -1,3 +1,4 @@
+import {websiteMediaUsage} from "./website-media-usage";
 import {
   parseContent,
   mediaIds,
@@ -10,6 +11,9 @@ import {
   Get,
   NotFoundException,
   Param,
+  Patch,
+  Query,
+  ConflictException,
   Post,
   Req,
   Res,
@@ -37,14 +41,20 @@ export class WebsiteMediaController {
     if (!can(user, edit ? "cms.edit" : "cms.view"))
       throw new ForbiddenException();
   }
-  @Get() async list(@Req() req: Request & { user: AuthUser }) {
+  @Get() async list(@Req() req: Request & { user: AuthUser },@Query("q") q?:string,@Query("after") after?:string) {
     this.check(req.user);
+    if(q!==undefined&&(typeof q!=="string"||q.length>80||/[\u0000-\u001f]/.test(q))||after!==undefined&&(typeof after!=="string"||!/^[A-Za-z0-9_-]{1,80}$/.test(after)))throw new BadRequestException("Use a search up to 80 characters and valid cursor");
     return this.db.cmsMedia.findMany({
-      take: 500,
+      where:{...(q?.trim()?{OR:[{alt:{contains:q.trim(),mode:"insensitive" as const}},{id:{contains:q.trim()}}]}:{}),...(after?{id:{lt:after}}:{})},
+      take: q===undefined?500:50,
       orderBy: { id: "desc" },
       select: { id: true, alt: true, documentId: true },
     });
   }
+  @Get(":id/usage")
+  usage(@Param("id") id:string,@Req() req:Request&{user:AuthUser}){this.check(req.user);return websiteMediaUsage(this.db,req.user,id);}
+  @Patch(":id")
+  async updateAlt(@Param("id") id:string,@Body() body:unknown,@Req() req:Request&{user:AuthUser}){this.check(req.user,true);if(!/^[A-Za-z0-9_-]{1,80}$/.test(id)||!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["alt","expectedAlt"].includes(k)))throw new BadRequestException("Invalid image description");const input=body as {alt:string;expectedAlt:string|null};if(typeof input.alt!=="string"||!input.alt.trim()||input.alt.length>200||/[\u0000-\u001f]/.test(input.alt)||input.expectedAlt!==null&&typeof input.expectedAlt!=="string"||typeof input.expectedAlt==="string"&&input.expectedAlt.length>200)throw new BadRequestException("Use alternative text up to 200 characters and the current value");return this.db.$transaction(async tx=>{await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CMS_LOCK})`;const old=await tx.cmsMedia.findUnique({where:{id}});if(!old)throw new NotFoundException();if(old.alt!==input.expectedAlt)throw new ConflictException("Image description changed; reload before saving");const row=await tx.cmsMedia.update({where:{id},data:{alt:input.alt.trim()}});await this.audit.log({userId:req.user.id,action:"cms.media.alt",entity:"CmsMedia",entityId:id,before:{alt:old.alt},after:{alt:row.alt},db:tx});return row;});}
   @Post() async add(
     @Body() body: { documentId?: unknown; alt?: unknown },
     @Req() req: Request & { user: AuthUser },
