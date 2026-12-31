@@ -10,4 +10,8 @@ function parseStudioBuilders(value){const v=object(value,["dashboard","reports",
 function workflowMatches(plan,lead){return plan.enabled!==false&&plan.statuses.includes(lead.status)&&(plan.assignment===undefined||plan.assignment==="any"||(plan.assignment==="assigned"?!!lead.assignedUserId:!lead.assignedUserId));}
 /** Operational pause and explicit "any" do not change existing execution/cursor identities. */
 function workflowExecutionShape(plan){return {id:plan.id,statuses:[...plan.statuses].sort(),steps:plan.steps,...(plan.assignment&&plan.assignment!=="any"?{assignment:plan.assignment}:{})};}
-module.exports={studioBuildersSlug,dashboardBlocks,workflowStatuses,defaultStudioBuilders,parseStudioBuilders,workflowMatches,workflowExecutionShape};
+function moveWorkflowStep(steps,from,to){
+ if(!Array.isArray(steps)||steps.length>5||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=steps.length||to>=steps.length)throw new Error("Choose existing workflow steps");
+ const result=[...steps];result.splice(to,0,result.splice(from,1)[0]);return result;
+}
+module.exports={moveWorkflowStep,studioBuildersSlug,dashboardBlocks,workflowStatuses,defaultStudioBuilders,parseStudioBuilders,workflowMatches,workflowExecutionShape};
