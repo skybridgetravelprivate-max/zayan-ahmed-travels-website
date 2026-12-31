@@ -1,6 +1,13 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");const {draftFileLimit,draftHistoryLimit,exportWebsiteDraft,importWebsiteDraft,createDraftHistory,editDraftHistory,moveDraftHistory}=require("./website-draft.cjs");
 const page=title=>({schemaVersion:1,category:"page",title,summary:"",body:"",eyebrow:"",image:"",imageAlt:"",actionLabel:"",actionHref:"",sections:[]});
+test("gallery image requirements and immutable card ordering share existing drafts and templates",()=>{
+ const {parseContent,mediaIds,moveWebsiteCard}=require("../../backend/packages/config/website-content.cjs");const cards=["First","Second","Third"].map(title=>({title,text:"Plain caption <b>text</b>",image:"/api/public/website/media/synthetic-gallery",imageAlt:title+" photograph",href:"",label:""})),source={...page("Gallery"),sections:[{id:"photos",title:"Photos",description:"",visible:true,layout:"gallery",cards}]},before=JSON.stringify(source);
+ assert.deepEqual(parseContent(source),source);assert.deepEqual(mediaIds(source),["synthetic-gallery"]);assert.deepEqual(importWebsiteDraft(exportWebsiteDraft(source,"gallery"),"gallery"),source);
+ assert.deepEqual(moveWebsiteCard(cards,2,0).map(c=>c.title),["Third","First","Second"]);assert.equal(JSON.stringify(source),before);for(const [from,to]of [[-1,1],[0,3],[0,0],[0.5,1],[0,NaN]])assert.equal(moveWebsiteCard(cards,from,to),cards);
+ const library={...page("Library"),library:[{id:"t-gallery",name:"Gallery",kind:"section",content:source}]};assert.deepEqual(parseContent(library),library);
+ for(const patch of [{image:""},{imageAlt:""},{image:"https://example.test/photo.png"},{href:"/admin",label:"Private"}])assert.throws(()=>parseContent({...source,sections:[{...source.sections[0],cards:[{...cards[0],...patch}]}]}));assert.throws(()=>parseContent({...source,sections:[{...source.sections[0],cards:Array(13).fill(cards[0])}]}));
+});
 test("FAQ sections use bounded existing content, transfer and reusable-template contracts",()=>{
  const {parseContent}=require("../../backend/packages/config/website-content.cjs"),{applySection}=require("../../backend/packages/config/website-library.cjs");
  const question={title:"Can I request a written quotation?",text:"Yes. Contact the travel desk.\nPrices require confirmation.",image:"",imageAlt:"",href:"/contact",label:"Contact the desk"},section={id:"questions",title:"Frequently asked questions",description:"Travel information",visible:true,layout:"faq",cards:[question]},source={...page("FAQ page"),sections:[section]};

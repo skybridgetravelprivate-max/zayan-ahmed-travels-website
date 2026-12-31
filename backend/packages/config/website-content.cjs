@@ -95,6 +95,10 @@ function websiteImageUrl(src, privatePreview = false) {
   const match = /^\/api\/public\/website\/media\/([A-Za-z0-9_-]{1,80})$/.exec(src);
   return privatePreview && match ? `/api/v1/website/media/${match[1]}/preview` : src;
 }
+function moveWebsiteCard(cards, from, to) {
+  if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=cards.length||to>=cards.length||from===to)return cards;
+  const next=[...cards], [item]=next.splice(from,1);next.splice(to,0,item);return next;
+}
 function parseContent(value) {
   const c = object(value, [
     "documentLayout",
@@ -134,7 +138,7 @@ function parseContent(value) {
       if (
         !/^[a-z][a-z0-9-]{0,45}$/.test(s.id) ||
         typeof s.visible !== "boolean" ||
-        !["cards", "banner", "testimonials", "faq"].includes(s.layout)
+        !["cards", "banner", "testimonials", "faq", "gallery"].includes(s.layout)
       )
         throw new Error("Invalid section");
       const section = {
@@ -155,6 +159,8 @@ function parseContent(value) {
           };
           if (item.image && !item.imageAlt)
             throw new Error("Image alternative text is required");
+          if (s.layout === "gallery" && !item.image)
+            throw new Error("Choose an approved image for each gallery item");
           if (!!item.href !== !!item.label)
             throw new Error("Link text and destination are both required");
           return item;
@@ -269,4 +275,4 @@ function mediaIds(content) {
     ),
   ];
 }
-module.exports = { parseContent, mediaIds, categories, moveWebsiteSection, websiteImageUrl };
+module.exports = { parseContent, mediaIds, categories, moveWebsiteSection, moveWebsiteCard, websiteImageUrl };

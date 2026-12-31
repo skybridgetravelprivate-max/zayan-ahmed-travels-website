@@ -11,7 +11,7 @@ export type WebsiteSection = {
   title: string;
   description: string;
   visible: boolean;
-  layout: "cards" | "banner" | "testimonials" | "faq";
+  layout: "cards" | "banner" | "testimonials" | "faq" | "gallery";
   cards: WebsiteCard[];
   promotion?: {
     badge: string;
@@ -64,4 +64,5 @@ export function parseContent(value: unknown): WebsiteContent;
 export function mediaIds(value: WebsiteContent): string[];
 export const categories: string[];
 export function moveWebsiteSection(sections: WebsiteSection[], fromId: string, toId: string): WebsiteSection[];
+export function moveWebsiteCard(cards: WebsiteCard[], from: number, to: number): WebsiteCard[];
 export function websiteImageUrl(src: string, privatePreview?: boolean): string;

@@ -19,6 +19,7 @@ import {
   categories,
   parseContent,
   moveWebsiteSection,
+  moveWebsiteCard,
   type WebsiteContent,
   type WebsiteSection,
 } from "@/lib/website-content";
@@ -684,6 +685,7 @@ export function WebsiteWorkspace({
                       <option value="banner">Banner</option>
                       <option value="testimonials">Testimonials</option>
                       <option value="faq">Frequently asked questions</option>
+                      <option value="gallery">Image gallery</option>
                     </select>
                   </label>
                   {s.promotion && <div className="grid gap-4 sm:grid-cols-2">
@@ -723,7 +725,7 @@ export function WebsiteWorkspace({
                       className="space-y-3 rounded-lg border border-line bg-white p-4"
                     >
                       <Text
-                        label={s.layout === "faq" ? `Question ${j + 1}` : `Card ${j + 1} title`}
+                        label={s.layout === "faq" ? `Question ${j + 1}` : s.layout === "gallery" ? `Caption ${j + 1}` : `Card ${j + 1} title`}
                         value={c.title}
                         onChange={(v) =>
                           section(i, {
@@ -734,7 +736,7 @@ export function WebsiteWorkspace({
                         }
                       />
                       <Text
-                        label={s.layout === "faq" ? `Answer ${j + 1}` : "Card text"}
+                        label={s.layout === "faq" ? `Answer ${j + 1}` : s.layout === "gallery" ? `Gallery description ${j + 1}` : "Card text"}
                         value={c.text}
                         multiline
                         onChange={(v) =>
@@ -770,6 +772,7 @@ export function WebsiteWorkspace({
                       <label className="block text-sm font-semibold">
                         Card image
                         <select
+                          aria-label={s.layout === "gallery" ? `Gallery image ${j + 1}` : undefined}
                           className={control}
                           value={c.image}
                           onChange={(e) =>
@@ -813,6 +816,10 @@ export function WebsiteWorkspace({
                           })
                         }
                       />
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className={button} disabled={!!s.promotion||j===0} aria-label={`Move item ${j+1} up in ${s.id}`} onClick={()=>section(i,{cards:moveWebsiteCard(s.cards,j,j-1)})}>Move item up</button>
+                        <button type="button" className={button} disabled={!!s.promotion||j===s.cards.length-1} aria-label={`Move item ${j+1} down in ${s.id}`} onClick={()=>section(i,{cards:moveWebsiteCard(s.cards,j,j+1)})}>Move item down</button>
+                      </div>
                       <button
                         type="button"
                         className={button}
@@ -836,7 +843,7 @@ export function WebsiteWorkspace({
                         cards: [
                           ...s.cards,
                           {
-                            title: s.layout === "faq" ? "New question" : "New card",
+                            title: s.layout === "faq" ? "New question" : s.layout === "gallery" ? "New caption" : "New card",
                             text: "",
                             image: "",
                             imageAlt: "",
@@ -847,7 +854,7 @@ export function WebsiteWorkspace({
                       })
                     }
                   >
-                    {s.layout === "faq" ? "Add question" : "Add card"}
+                    {s.layout === "faq" ? "Add question" : s.layout === "gallery" ? "Add gallery image" : "Add card"}
                   </button>
                 </fieldset>
               ))}
@@ -876,6 +883,8 @@ export function WebsiteWorkspace({
               </button>
               <button type="button" className={button} disabled={content.sections.length >= 16}
                 onClick={() => edit({...content, sections:[...content.sections,{id:`faq-${Date.now()}`,title:"Frequently asked questions",description:"",visible:true,layout:"faq",cards:[{title:"New question",text:"",image:"",imageAlt:"",href:"",label:""}]}]})}>Add FAQ section</button>
+              <button type="button" className={button} disabled={content.sections.length >= 16}
+                onClick={()=>edit({...content,sections:[...content.sections,{id:`gallery-${Date.now()}`,title:"Image gallery",description:"",visible:true,layout:"gallery",cards:[{title:"New caption",text:"",image:"",imageAlt:"",href:"",label:""}]}]})}>Add gallery section</button>
               </>}
               <div>
                 <button className="website-cta" type="submit">
@@ -886,8 +895,8 @@ export function WebsiteWorkspace({
           </form>
           {content.documentLayout&&selected&&<a className={button} href={"/api/v1/documents/layout-preview"+(content.documentLayout.quotation?"?template=quotation":"")} target="_blank" rel="noopener">Open saved draft PDF sample</a>}
           {content.documentLayout?.quotation&&selected&&<a className={button} href="/api/v1/documents/layout-preview?template=quotation&mode=EXCLUDED" target="_blank" rel="noopener">Open price-excluded draft PDF sample</a>}
-          {content.settings ? <><p className="text-sm text-muted">Theme preview uses a sample homepage and CRM accent samples. Publishing changes the central site settings; existing workspace light/dark preferences are retained.</p><WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame></> : content.sections.some(s => (s.promotion || s.layout === "faq") && s.visible) && <WebsitePreviewFrame>
-            <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion || s.layout === "faq")} />
+          {content.settings ? <><p className="text-sm text-muted">Theme preview uses a sample homepage and CRM accent samples. Publishing changes the central site settings; existing workspace light/dark preferences are retained.</p><WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame></> : content.sections.some(s => (s.promotion || s.layout === "faq" || s.layout === "gallery") && s.visible) && <WebsitePreviewFrame>
+            <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion || s.layout === "faq" || s.layout === "gallery")} />
           </WebsitePreviewFrame>}
           <div className="flex flex-wrap gap-3">
             {selected && (
