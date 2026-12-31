@@ -485,12 +485,14 @@ async function main() {
       where: { slug: "home" },
     });
     assert.equal(snapshot.status, "DRAFT");
+    const appearanceCounts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.lead.count(),db.storedDocument.count()]),beforeAppearance=await appearanceCounts();
     await page.getByRole("button",{name:"Website settings",exact:true}).click();
     await page.getByLabel("Enable central theme settings",{exact:true}).check();
     await page.getByLabel("Public colour palette",{exact:true}).selectOption("ocean");
     await page.getByLabel("Public corners",{exact:true}).selectOption("square");
     await page.getByLabel("Public section spacing",{exact:true}).selectOption("compact");
     await page.getByLabel("CRM accent palette",{exact:true}).selectOption("forest");
+    await page.getByLabel("Public font family",{exact:true}).selectOption("serif");await page.getByLabel("Public reading text size",{exact:true}).selectOption("large");await page.getByLabel("Public card shadows",{exact:true}).selectOption("none");
     const themeFrame=page.frameLocator('iframe[title="Website design preview"]');
     await themeFrame.locator('.public-site[data-website-theme="ocean"]').waitFor();
     for(const [label,width] of [["Mobile",390],["Tablet",768],["Desktop",1280]]){
@@ -499,30 +501,35 @@ async function main() {
     }
     assert.equal(await themeFrame.locator('.public-site').evaluate(el=>getComputedStyle(el).getPropertyValue("--color-zayan-blue").trim()),"#075985");
     assert.equal(await themeFrame.locator('.website-card').first().evaluate(el=>getComputedStyle(el).borderRadius),"4px");
+    assert.match(await themeFrame.locator('.public-site').evaluate(el=>getComputedStyle(el).fontFamily),/Georgia/);assert.equal(await themeFrame.locator('.travel-hero-description').evaluate(el=>getComputedStyle(el).fontSize),"18px");assert.equal(await themeFrame.locator('.website-card').first().evaluate(el=>getComputedStyle(el).boxShadow),"none");
     await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),null);
     await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
     const themePreview=await context.newPage();await themePreview.goto(origin+"/admin/website/preview/site-settings");await themePreview.frameLocator('iframe[title="Website design preview"]').locator('.public-site[data-website-theme="ocean"]').waitFor().catch(async error=>{console.error(JSON.stringify({stage:"saved-theme-preview",path:new URL(themePreview.url()).pathname,headings:await themePreview.locator("h1,h2").allTextContents(),frames:await themePreview.locator("iframe").count(),alerts:await themePreview.getByRole("alert").allTextContents()}));throw error;});await themePreview.close();
     await page.getByRole("button",{name:"Submit for review",exact:true}).click();await page.getByRole("button",{name:"Publish reviewed content",exact:true}).click();await page.getByRole("status").filter({hasText:"Page publish completed"}).waitFor();
     const themeVersion=(await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).version;
     await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),"ocean");
+    assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-font"),"serif");assert.match(await publicHome.locator('.public-site').evaluate(el=>getComputedStyle(el).fontFamily),/Georgia/);assert.equal(await publicHome.locator('.travel-hero-description').evaluate(el=>getComputedStyle(el).fontSize),"18px");assert.equal(await publicHome.locator('.website-card').first().evaluate(el=>getComputedStyle(el).boxShadow),"none");
+    if(process.env.ZAT_AXE_SCRIPT){await publicHome.addScriptTag({path:process.env.ZAT_AXE_SCRIPT});const appearanceAxe=await publicHome.evaluate(async()=>window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21aa"]}}));assert.deepEqual(appearanceAxe.violations.map(v=>v.id),[]);}
     assert.equal(await publicHome.locator('.website-card').first().evaluate(el=>getComputedStyle(el).borderRadius),"4px");
     assert.equal(await publicHome.locator(".website-hero").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(12, 74, 110)");
     assert.equal(await publicHome.locator(".travel-hero-title").evaluate(el=>getComputedStyle(el).color),"rgb(165, 243, 252)");
     assert.equal(await publicHome.locator("footer").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(12, 74, 110)");
-    const themedContact=await anonymous.newPage();await themedContact.goto(origin+"/contact");assert.equal(await themedContact.locator('.public-site').getAttribute("data-website-theme"),"ocean");await themedContact.close();
+    const themedContact=await anonymous.newPage();await themedContact.goto(origin+"/contact");assert.equal(await themedContact.locator('.public-site').getAttribute("data-website-theme"),"ocean");assert.equal(await themedContact.locator('.public-site').getAttribute("data-website-font"),"serif");await themedContact.close();
     await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-accent"),"forest");
     await page.getByRole("button",{name:"Dark mode",exact:true}).click();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-theme"),"dark");assert.equal(await page.locator('.accounting-workspace').evaluate(el=>getComputedStyle(el).getPropertyValue("--crm-link").trim()),"#86efac");
     await page.emulateMedia({media:"print"});assert.equal(await page.locator('.accounting-workspace').evaluate(el=>getComputedStyle(el).getPropertyValue("--color-zayan-blue").trim()),"#111827");await page.emulateMedia({media:"screen"});
     await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-theme"),"dark");await page.getByRole("button",{name:"Dark mode",exact:true}).click();
-    await page.getByRole("button",{name:"Website settings",exact:true}).click();await page.getByLabel("Public colour palette",{exact:true}).selectOption("forest");await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();
+    await page.getByRole("button",{name:"Website settings",exact:true}).click();await page.getByLabel("Public colour palette",{exact:true}).selectOption("forest");await page.getByLabel("Public font family",{exact:true}).selectOption("");await page.getByLabel("Public reading text size",{exact:true}).selectOption("");await page.getByLabel("Public card shadows",{exact:true}).selectOption("");await page.getByRole("button",{name:"Save draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Draft saved"}).waitFor();assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).draft.settings.theme.fontFamily,undefined);
     await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),"ocean");
     const themeRow=await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}});
     assert.equal((await editorContext.request.post(origin+"/api/v1/website/pages/site-settings/publish",{headers:{Origin:origin},data:{version:themeRow.version}})).status(),403);
     await page.getByRole("listitem").filter({hasText:`v${themeVersion} ·`}).getByRole("button",{name:"Restore as draft",exact:true}).click();await page.getByRole("status").filter({hasText:"Revision restored as a draft"}).waitFor();
     assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).draft.settings.theme.palette,"ocean");
+    assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).draft.settings.theme.fontFamily,"serif");
     assert.equal((await db.cmsPage.findUniqueOrThrow({where:{slug:"site-settings"}})).reviewState,"DRAFT");
     await page.getByRole("button",{name:"Unpublish",exact:true}).click();await page.getByRole("status").filter({hasText:"Page unpublish completed"}).waitFor();await publicHome.reload();assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-theme"),null);
     await page.reload();assert.equal(await page.locator('.accounting-workspace').getAttribute("data-workspace-accent"),null);
+    assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-font"),null);assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-text"),null);assert.equal(await publicHome.locator('.public-site').getAttribute("data-website-shadow"),null);assert.deepEqual(await appearanceCounts(),beforeAppearance);
     checks.push("Central theme real editor: 3 viewport previews, private draft/saved preview, review/publish across homepage/contact and CRM, preserved dark preference, editor denial, revision restore-to-draft, unpublish resets existing appearance; isolated data only");
     // The same CMS lifecycle configures only additional inquiry preferences.
     const financialCounts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count()]);const beforeFormFinancial=await financialCounts();const beforeFormLeads=await db.lead.count();
