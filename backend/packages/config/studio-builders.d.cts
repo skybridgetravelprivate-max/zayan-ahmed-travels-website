@@ -9,3 +9,5 @@ export const defaultStudioBuilders:StudioBuilders;
 export function parseStudioBuilders(value:unknown):StudioBuilders;
 export function workflowMatches(plan:StudioWorkflow,lead:{status:string;assignedUserId:string|null}):boolean;
 export function workflowExecutionShape(plan:StudioWorkflow):Pick<StudioWorkflow,"id"|"statuses"|"steps"|"assignment">;
+
+export function moveWorkflowStep(steps:StudioWorkflow["steps"],from:number,to:number):StudioWorkflow["steps"];
