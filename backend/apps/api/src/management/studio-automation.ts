@@ -1,3 +1,4 @@
+import {workflowExecutionShape} from "../../../../packages/config/studio-builders.cjs";
 import {Injectable,OnModuleInit,OnModuleDestroy,Logger} from "@nestjs/common";
 import {createHash} from "node:crypto";
 import {Prisma} from "@prisma/client";
@@ -16,15 +17,15 @@ export class StudioAutomationService implements OnModuleInit,OnModuleDestroy{
  onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
  async check(user:AuthUser){requirePermission(user,"settings.manage");requirePermission(user,"cms.publish");return this.tick();}
  /** At most 20 atomic candidates per poll, no historical daily replay; rest resume next poll. */
- async tick(now=new Date()){if(this.running)return {processed:0,busy:true,failed:0};this.running=true;let processed=0,failed=0;try{const selected=await studioDefinition(this.db);for(const plan of selected.config.workflows){if(!plan.trigger||plan.trigger.kind==="manual")continue;for(let n=0;n<20&&processed<20;n++){try{if(!await this.one(plan.id,now))break;processed++;}catch{failed++;break;}}if(processed>=20)break;}return {processed,failed,busy:false};}finally{this.running=false;}}
+ async tick(now=new Date()){if(this.running)return {processed:0,busy:true,failed:0};this.running=true;let processed=0,failed=0;try{const selected=await studioDefinition(this.db);for(const plan of selected.config.workflows){if(plan.enabled===false||!plan.trigger||plan.trigger.kind==="manual")continue;for(let n=0;n<20&&processed<20;n++){try{if(!await this.one(plan.id,now))break;processed++;}catch{failed++;break;}}if(processed>=20)break;}return {processed,failed,busy:false};}finally{this.running=false;}}
  private async one(workflowId:string,now:Date){return this.db.$transaction(async tx=>{
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CMS_LOCK})`;const selected=await studioDefinition(tx);const plan=selected.config.workflows.find(w=>w.id===workflowId);if(!selected.version||!selected.publisherId||!selected.publishedAt||!plan?.trigger||plan.trigger.kind==="manual")return false;
-  const user=await automationPublisher(tx as PrismaService,selected.publisherId),trigger=plan.trigger,hash=createHash("sha256").update(JSON.stringify({id:plan.id,statuses:[...plan.statuses].sort(),steps:plan.steps,trigger})).digest("hex"),key="studio.automation."+hash;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CMS_LOCK})`;const selected=await studioDefinition(tx);const plan=selected.config.workflows.find(w=>w.id===workflowId);if(!selected.version||!selected.publisherId||!selected.publishedAt||!plan?.trigger||plan.enabled===false||plan.trigger.kind==="manual")return false;
+  const user=await automationPublisher(tx as PrismaService,selected.publisherId),trigger=plan.trigger,hash=createHash("sha256").update(JSON.stringify({...workflowExecutionShape(plan),trigger})).digest("hex"),key="studio.automation."+hash;
   const old=await tx.systemSetting.findUnique({where:{key},select:{value:true}});let cursor=(old?.value??{time:selected.publishedAt.toISOString(),id:""}) as Cursor;if(typeof cursor.time!=="string"||!Number.isFinite(Date.parse(cursor.time))||typeof cursor.id!=="string"||cursor.id.length>100)throw Error("Invalid automation cursor");
   let leadId:string|undefined,eventKey:string|undefined,at=now,next:Cursor;
   if(trigger.kind==="daily"){
    const slot=new Date(now);slot.setUTCHours(trigger.hourUtc,0,0,0);if(now<slot||!old&&slot<selected.publishedAt)return false;const day=slot.toISOString().slice(0,10);if(cursor.day!==day)cursor={time:slot.toISOString(),id:"",day};if(cursor.done)return false;
-   const lead=await tx.lead.findFirst({where:{AND:resourceScope(user,"leads"),archivedAt:null,status:{in:plan.statuses as Prisma.EnumLeadStatusFilter["in"]},createdAt:{lte:slot},id:{gt:cursor.id}},orderBy:{id:"asc"},select:{id:true}});
+   const lead=await tx.lead.findFirst({where:{AND:resourceScope(user,"leads"),archivedAt:null,...(plan.assignment==="assigned"?{assignedUserId:{not:null}}:plan.assignment==="unassigned"?{assignedUserId:null}:{}),status:{in:plan.statuses as Prisma.EnumLeadStatusFilter["in"]},createdAt:{lte:slot},id:{gt:cursor.id}},orderBy:{id:"asc"},select:{id:true}});
    if(!lead){await tx.systemSetting.upsert({where:{key},create:{key,value:{...cursor,done:true}},update:{value:{...cursor,done:true}}});return false;}leadId=lead.id;eventKey="daily:"+day;at=slot;next={...cursor,id:lead.id};
   }else if(trigger.kind==="lead-created"){
    const time=new Date(cursor.time);const lead=await tx.lead.findFirst({where:{AND:[resourceScope(user,"leads"),{OR:[{createdAt:{gt:time}},{createdAt:time,id:{gt:cursor.id}}]}],archivedAt:null,createdAt:{lte:now}},orderBy:[{createdAt:"asc"},{id:"asc"}],select:{id:true,createdAt:true}});if(!lead)return false;leadId=lead.id;eventKey="created:"+lead.id;at=lead.createdAt;next={time:at.toISOString(),id:lead.id};
