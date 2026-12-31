@@ -875,7 +875,7 @@ export function WebsiteWorkspace({
                 Add section
               </button>
               <button type="button" className={button} disabled={content.sections.length >= 16}
-                onClick={() => edit({...content, sections:[...content.sections,{id:`faq-${Date.now()}`,title:"Frequently asked questions",description:"",visible:true,layout:"faq",cards:[{title:"New question",text:"Add an answer before saving.",image:"",imageAlt:"",href:"",label:""}]}]})}>Add FAQ section</button>
+                onClick={() => edit({...content, sections:[...content.sections,{id:`faq-${Date.now()}`,title:"Frequently asked questions",description:"",visible:true,layout:"faq",cards:[{title:"New question",text:"",image:"",imageAlt:"",href:"",label:""}]}]})}>Add FAQ section</button>
               </>}
               <div>
                 <button className="website-cta" type="submit">
@@ -886,10 +886,9 @@ export function WebsiteWorkspace({
           </form>
           {content.documentLayout&&selected&&<a className={button} href={"/api/v1/documents/layout-preview"+(content.documentLayout.quotation?"?template=quotation":"")} target="_blank" rel="noopener">Open saved draft PDF sample</a>}
           {content.documentLayout?.quotation&&selected&&<a className={button} href="/api/v1/documents/layout-preview?template=quotation&mode=EXCLUDED" target="_blank" rel="noopener">Open price-excluded draft PDF sample</a>}
-          {content.settings ? <><p className="text-sm text-muted">Theme preview uses a sample homepage and CRM accent samples. Publishing changes the central site settings; existing workspace light/dark preferences are retained.</p><WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame></> : content.sections.some(s => s.promotion && s.visible) && <WebsitePreviewFrame>
-            <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion)} />
+          {content.settings ? <><p className="text-sm text-muted">Theme preview uses a sample homepage and CRM accent samples. Publishing changes the central site settings; existing workspace light/dark preferences are retained.</p><WebsitePreviewFrame><WebsiteThemePreview settings={content.settings}/></WebsitePreviewFrame></> : content.sections.some(s => (s.promotion || s.layout === "faq") && s.visible) && <WebsitePreviewFrame>
+            <WebsiteSections privatePreview sections={content.sections.filter(s => s.promotion || s.layout === "faq")} />
           </WebsitePreviewFrame>}
-          {!content.settings && content.sections.some(s => s.layout === "faq" && s.visible) && <WebsitePreviewFrame><WebsiteSections privatePreview sections={content.sections.filter(s => s.layout === "faq")} /></WebsitePreviewFrame>}
           <div className="flex flex-wrap gap-3">
             {selected && (
               <>
