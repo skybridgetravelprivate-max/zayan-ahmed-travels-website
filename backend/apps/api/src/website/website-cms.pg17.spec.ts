@@ -619,7 +619,7 @@ test(
       await t.test("reviewed saved queries preserve maximum precision and carried chart/CSV totals without business writes",async()=>{
         const counts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.storedDocument.count(),db.lead.count(),db.followUp.count()]),before=await counts(),precision=Prisma.Decimal.precision;
         const maximum="999999999999999999999999999999.999999999999",rows=Array.from({length:5000},(_,i)=>({account:i<2000?"A":"B",amount:maximum})),snapshot=JSON.stringify(rows),totals={basis:"Synthetic native rows, not financial postings"};
-        const total=(n:number)=>{const digits=(BigInt(maximum.replace(".",""))*BigInt(n)).toString();return digits.slice(0,-12)+"."+digits.slice(-12);};
+        const total=(n:number)=>{const digits=(BigInt(maximum.replace(".",""))*BigInt(n)).toString();return (digits.slice(0,-12)+"."+digits.slice(-12)).replace(/0+$/,"").replace(/\.$/,"");};
         // Native report rows are deliberately injected: the database fixtures here
         // exercise the real reviewed definition, controller and CSV/chart boundary.
         const syntheticNative={async run(){return {rows,total:rows.length,totals};}};
