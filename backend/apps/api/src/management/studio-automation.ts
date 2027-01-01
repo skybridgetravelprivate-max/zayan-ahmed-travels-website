@@ -16,8 +16,14 @@ export class StudioAutomationService implements OnModuleInit,OnModuleDestroy{
  onModuleInit(){if(process.env.STUDIO_AUTOMATION_ENABLED==="false")return;this.timer=setInterval(()=>{void this.tick().catch(()=>this.logger.warn("Automation poll failed; retained cursor will retry."));},60000);this.timer.unref();}
  onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
  async check(user:AuthUser){requirePermission(user,"settings.manage");requirePermission(user,"cms.publish");return this.tick();}
- /** At most 20 atomic candidates per poll, no historical daily replay; rest resume next poll. */
- async tick(now=new Date()){if(this.running)return {processed:0,busy:true,failed:0};this.running=true;let processed=0,failed=0;try{const selected=await studioDefinition(this.db);for(const plan of selected.config.workflows){if(plan.enabled===false||!plan.trigger||plan.trigger.kind==="manual")continue;for(let n=0;n<20&&processed<20;n++){try{if(!await this.one(plan.id,now))break;processed++;}catch{failed++;break;}}if(processed>=20)break;}return {processed,failed,busy:false};}finally{this.running=false;}}
+ /** At most 20 atomic candidates per poll, one turn per active plan per round. Failed/drained plans leave this poll; retained cursors resume next poll. */
+ async tick(now=new Date()){
+  if(this.running)return {processed:0,busy:true,failed:0};this.running=true;let processed=0,failed=0;
+  try{const selected=await studioDefinition(this.db);let active=selected.config.workflows.filter(plan=>plan.enabled!==false&&plan.trigger&&plan.trigger.kind!=="manual").map(plan=>plan.id);
+   while(active.length&&processed<20){const next:string[]=[];for(const id of active){if(processed>=20)break;try{if(await this.one(id,now)){processed++;next.push(id);}}catch{failed++;}}active=next;}
+   return {processed,failed,busy:false};
+  }finally{this.running=false;}
+ }
  private async one(workflowId:string,now:Date){return this.db.$transaction(async tx=>{
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CMS_LOCK})`;const selected=await studioDefinition(tx);const plan=selected.config.workflows.find(w=>w.id===workflowId);if(!selected.version||!selected.publisherId||!selected.publishedAt||!plan?.trigger||plan.enabled===false||plan.trigger.kind==="manual")return false;
   const user=await automationPublisher(tx as PrismaService,selected.publisherId),trigger=plan.trigger,hash=createHash("sha256").update(JSON.stringify({...workflowExecutionShape(plan),trigger})).digest("hex"),key="studio.automation."+hash;
