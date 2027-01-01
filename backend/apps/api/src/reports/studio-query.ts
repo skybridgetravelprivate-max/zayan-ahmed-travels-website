@@ -1,4 +1,4 @@
-import {BadRequestException,NotFoundException} from "@nestjs/common";
+import {BadRequestException,ConflictException,NotFoundException} from "@nestjs/common";
 import {Prisma} from "@prisma/client";
 import {PrismaService} from "../common/prisma.service";
 import {ReportsService} from "./reports.service";
@@ -19,9 +19,10 @@ export function transformReport(input:Record<string,unknown>[],q:StudioQuery){
 }
 export async function runStudioQuery(db:PrismaService,reports:ReportsService,id:string,query:Record<string,string>){
  if(!/^r-[a-z0-9-]{1,32}$/.test(id))throw new NotFoundException();
+ const {definitionVersion,...nativeQuery}=query;if(definitionVersion!==undefined&&(typeof definitionVersion!=="string"||!/^[1-9]\d{0,15}$/.test(definitionVersion)||!Number.isSafeInteger(Number(definitionVersion))))throw new BadRequestException("Use a valid saved query definition version");
  const page=await db.cmsPage.findUnique({where:{slug:"studio-builders"},select:{status:true,published:true,publishedVersion:true}});
- const preset=page?.status==="PUBLISHED"&&page.published?parseContent(page.published).studioBuilders?.reports.find(r=>r.id===id):undefined;if(!preset)throw new NotFoundException();
- const native=await reports.run(preset.report,{...query,format:"csv",page:"1",pageSize:"5000"});if(native.total>5000)throw new BadRequestException("Saved query exceeds 5000 source rows; narrow native filters");
+ const preset=page?.status==="PUBLISHED"&&page.published?parseContent(page.published).studioBuilders?.reports.find(r=>r.id===id):undefined;if(!preset)throw new NotFoundException();if(definitionVersion!==undefined&&Number(definitionVersion)!==page!.publishedVersion)throw new ConflictException("Saved query definition changed. Run the saved query again before exporting.");
+ const native=await reports.run(preset.report,{...nativeQuery,format:"csv",page:"1",pageSize:"5000"});if(native.total>5000)throw new BadRequestException("Saved query exceeds 5000 source rows; narrow native filters");
  const transformed=transformReport(native.rows,preset.query??{filters:[],groupBy:"",metrics:[],sort:"",direction:"asc",limit:500});
  if(preset.chart&&transformed.rows.length&&transformed.rows.some(row=>!Object.hasOwn(row,preset.chart!.x)||!Object.hasOwn(row,preset.chart!.y)))throw new BadRequestException("Chart axes are not in saved query output");
  if(preset.chart)for(const row of transformed.rows){const value=decimal(row[preset.chart.y]);if(preset.chart.type==="donut"&&value.lt(0))throw new BadRequestException("Donut charts require nonnegative values; use a bar or line chart for signed amounts");}
