@@ -252,3 +252,15 @@
 .accounting-workspace[data-workspace-theme='dark'] .accounting-preview-link { color:#b8bfff; }
 
 @media print { .accounting-workspace[data-workspace-accent] { --color-zayan-blue:#111827 !important; --crm-link:#174c7e !important; --crm-focus:#974208 !important; --workspace-brand:#111827 !important; --workspace-accent:#111827 !important; --workspace-action:#174c7e !important; } }
+
+/* Saved-query printing keeps the displayed version and exact bounded table. */
+@media print {
+  .studio-query-analysis { break-before: page; break-inside: auto; background: white !important; color: #111827 !important; box-shadow: none !important; }
+  .studio-query-analysis :is(button, a) { display: none !important; }
+  .studio-query-analysis .overflow-x-auto { overflow: visible !important; }
+  .studio-query-analysis table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  .studio-query-analysis :is(th, td) { overflow-wrap: anywhere; padding: 4px; border: 1px solid #64748b; }
+  .studio-query-analysis thead { display: table-header-group; }
+  .studio-query-analysis :is(tr, figure) { break-inside: avoid; }
+  .studio-query-analysis svg { min-width: 0; max-width: 100%; }
+}
