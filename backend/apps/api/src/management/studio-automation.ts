@@ -1,3 +1,4 @@
+import {scheduledSlot} from "../../../../packages/config/studio-analysis.cjs";
 import {workflowExecutionShape} from "../../../../packages/config/studio-builders.cjs";
 import {Injectable,OnModuleInit,OnModuleDestroy,Logger} from "@nestjs/common";
 import {createHash} from "node:crypto";
@@ -29,10 +30,10 @@ export class StudioAutomationService implements OnModuleInit,OnModuleDestroy{
   const user=await automationPublisher(tx as PrismaService,selected.publisherId),trigger=plan.trigger,hash=createHash("sha256").update(JSON.stringify({...workflowExecutionShape(plan),trigger})).digest("hex"),key="studio.automation."+hash;
   const old=await tx.systemSetting.findUnique({where:{key},select:{value:true}});let cursor=(old?.value??{time:selected.publishedAt.toISOString(),id:""}) as Cursor;if(typeof cursor.time!=="string"||!Number.isFinite(Date.parse(cursor.time))||typeof cursor.id!=="string"||cursor.id.length>100)throw Error("Invalid automation cursor");
   let leadId:string|undefined,eventKey:string|undefined,at=now,next:Cursor;
-  if(trigger.kind==="daily"){
-   const slot=new Date(now);slot.setUTCHours(trigger.hourUtc,0,0,0);if(now<slot||!old&&slot<selected.publishedAt)return false;const day=slot.toISOString().slice(0,10);if(cursor.day!==day)cursor={time:slot.toISOString(),id:"",day};if(cursor.done)return false;
+  if(trigger.kind==="daily"||trigger.kind==="weekly"){
+   const slot=scheduledSlot(trigger,now);if(now<slot||!old&&slot<selected.publishedAt)return false;const day=slot.toISOString().slice(0,10);if(cursor.day!==day)cursor={time:slot.toISOString(),id:"",day};if(cursor.done)return false;
    const lead=await tx.lead.findFirst({where:{AND:resourceScope(user,"leads"),archivedAt:null,...(plan.assignment==="assigned"?{assignedUserId:{not:null}}:plan.assignment==="unassigned"?{assignedUserId:null}:{}),status:{in:plan.statuses as Prisma.EnumLeadStatusFilter["in"]},...(plan.priorities?.length?{priority:{in:plan.priorities as Prisma.EnumPriorityFilter["in"]}}:{}),createdAt:{lte:slot},id:{gt:cursor.id}},orderBy:{id:"asc"},select:{id:true}});
-   if(!lead){await tx.systemSetting.upsert({where:{key},create:{key,value:{...cursor,done:true}},update:{value:{...cursor,done:true}}});return false;}leadId=lead.id;eventKey="daily:"+day;at=slot;next={...cursor,id:lead.id};
+   if(!lead){await tx.systemSetting.upsert({where:{key},create:{key,value:{...cursor,done:true}},update:{value:{...cursor,done:true}}});return false;}leadId=lead.id;eventKey=trigger.kind+":"+day;at=slot;next={...cursor,id:lead.id};
   }else if(trigger.kind==="lead-created"){
    const time=new Date(cursor.time);const lead=await tx.lead.findFirst({where:{AND:[resourceScope(user,"leads"),{OR:[{createdAt:{gt:time}},{createdAt:time,id:{gt:cursor.id}}]}],archivedAt:null,createdAt:{lte:now}},orderBy:[{createdAt:"asc"},{id:"asc"}],select:{id:true,createdAt:true}});if(!lead)return false;leadId=lead.id;eventKey="created:"+lead.id;at=lead.createdAt;next={time:at.toISOString(),id:lead.id};
   }else{
