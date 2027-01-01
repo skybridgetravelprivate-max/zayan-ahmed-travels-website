@@ -1,6 +1,7 @@
 import {StudioBuildersService} from "../management/studio-builders";
 import {StudioAutomationService} from "../management/studio-automation";
 import {runStudioQuery} from "../reports/studio-query";
+import {ReportsController} from "../reports/misc.controller";
 import {ReportsService} from "../reports/reports.service";
 import {AccountingService} from "../finance/accounting.service";
 import {defaultStudioBuilders,workflowExecutionShape} from "../../../../packages/config/studio-builders.cjs";
@@ -613,6 +614,27 @@ test(
         let queryRow=await cms.save(actor,"studio-builders",{version:row.version,content:matching});queryRow=await cms.transition(actor,"studio-builders","review",{version:queryRow.version});queryRow=await cms.transition(actor,"studio-builders","publish",{version:queryRow.version});const anyVersion=queryRow.publishedVersion!,anyQuery=await runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01"});assert.equal(anyQuery.matchedRows,2);assert.equal(anyQuery.rows.length,2);assert.deepEqual(anyQuery.nativeTotals,matchingBaseline.nativeTotals);assert.equal(anyQuery.rows.every(r=>r.sum_debit==="0"&&r.min_debit==="0"&&r.max_debit==="0"),true);assert.equal((await runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01",definitionVersion:String(anyVersion)})).matchedRows,2);
         const allMatching:WebsiteContent={...matching,studioBuilders:{...matching.studioBuilders!,reports:matching.studioBuilders!.reports.map(r=>({...r,query:{...r.query!,match:"all"}}))}};queryRow=await cms.save(actor,"studio-builders",{version:queryRow.version,content:allMatching});assert.equal((await runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01"})).matchedRows,2);queryRow=await cms.transition(actor,"studio-builders","review",{version:queryRow.version});queryRow=await cms.transition(actor,"studio-builders","publish",{version:queryRow.version});const allVersion=queryRow.publishedVersion!;await assert.rejects(runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01",definitionVersion:String(anyVersion)}),{status:409});for(const definitionVersion of ["0","01","-1","1.5","NaN","9007199254740992"])await assert.rejects(runStudioQuery(db as never,reports,"r-exact",{definitionVersion}),{status:400});assert.equal((await runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01",definitionVersion:String(allVersion)})).matchedRows,0);queryRow=await cms.transition(actor,"studio-builders","rollback",{version:queryRow.version,revision:anyVersion});assert.equal((await runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01"})).matchedRows,0);queryRow=await cms.transition(actor,"studio-builders","review",{version:queryRow.version});queryRow=await cms.transition(actor,"studio-builders","publish",{version:queryRow.version});assert.equal((await runStudioQuery(db as never,reports,"r-exact",{to:"2035-01-01"})).matchedRows,2);assert.deepEqual(await Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count()]),financial);
         await cms.transition(actor,"studio-builders","unpublish",{version:queryRow.version});assert.equal((await a.tick(now)).processed,0);await assert.rejects(runStudioQuery(db as never,reports,"r-exact",{}),{status:404});await assert.rejects(runStudioQuery(db as never,reports,"r-exact",{definitionVersion:String(queryRow.publishedVersion)}),{status:404});
+      });
+
+      await t.test("reviewed saved queries preserve maximum precision and carried chart/CSV totals without business writes",async()=>{
+        const counts=()=>Promise.all([db.journalEntry.count(),db.receipt.count(),db.payment.count(),db.storedDocument.count(),db.lead.count(),db.followUp.count()]),before=await counts(),precision=Prisma.Decimal.precision;
+        const maximum="999999999999999999999999999999.999999999999",rows=Array.from({length:5000},(_,i)=>({account:i<2000?"A":"B",amount:maximum})),snapshot=JSON.stringify(rows),totals={basis:"Synthetic native rows, not financial postings"};
+        const total=(n:number)=>{const digits=(BigInt(maximum.replace(".",""))*BigInt(n)).toString();return (digits.slice(0,-12)+"."+digits.slice(-12)).replace(/0+$/,"").replace(/\.$/,"");};
+        // Native report rows are deliberately injected: the database fixtures here
+        // exercise the real reviewed definition, controller and CSV/chart boundary.
+        const syntheticNative={async run(){return {rows,total:rows.length,totals};}};
+        let row:{version:number;publishedVersion:number|null}=await cms.read(actor,"studio-builders");
+        for(const type of ["bar","line","donut"] as const){
+          const content:WebsiteContent={...draft("Synthetic exact report"),body:"",studioBuilders:{...defaultStudioBuilders,reports:[{id:"r-precision",title:"Precision acceptance",report:"trial-balance",columns:[],query:{filters:[],groupBy:"account",metrics:[{column:"amount",operation:"sum"}],sort:"sum_amount",direction:"desc",limit:20},chart:{type,x:"group",y:"sum_amount",dashboard:true}}]}};
+          row=await cms.save(actor,"studio-builders",{version:row.version,content});row=await cms.transition(actor,"studio-builders","review",{version:row.version});row=await cms.transition(actor,"studio-builders","publish",{version:row.version});
+          const auditCount=await db.auditLog.count(),query={definitionVersion:String(row.publishedVersion)},result=await runStudioQuery(db as never,syntheticNative as never,"r-precision",query);
+          assert.deepEqual(result.rows,[{group:"B",sum_amount:total(3000)},{group:"A",sum_amount:total(2000)}]);assert.deepEqual(result.nativeTotals,totals);assert.equal(result.chart?.type,type);assert.equal(result.sourceRows,5000);assert.equal(result.truncated,false);
+          let csv="";const headers:Record<string,string>={};await new ReportsController(db as never,syntheticNative as never).studio("r-precision",{...query,format:"csv"},{setHeader(k:string,v:string){headers[k]=v;},send(value:string){csv=value;}} as never);
+          assert.equal(headers["Cache-Control"],"private, no-store");assert.equal(headers["Content-Type"],"text/csv");assert.ok(csv.includes(total(3000)));assert.ok(csv.includes(total(2000)));assert.equal(await db.auditLog.count(),auditCount);assert.deepEqual(await counts(),before);
+        }
+        await assert.rejects(runStudioQuery(db as never,{run:async()=>({rows:[...rows,rows[0]],total:5001,totals})} as never,"r-precision",{}),/5000/);
+        await assert.rejects(runStudioQuery(db as never,{run:async()=>({rows:[{account:"A",amount:"1000000000000000000000000000000"}],total:1,totals})} as never,"r-precision",{}),{status:400});
+        assert.equal(JSON.stringify(rows),snapshot);assert.equal(Prisma.Decimal.precision,precision);assert.deepEqual(await counts(),before);await cms.transition(actor,"studio-builders","unpublish",{version:row.version});
       });
 
       await t.test("reviewed per-plan pause preserves cursors, assignment conditions and completed history across resume",async()=>{

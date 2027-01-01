@@ -10,7 +10,7 @@ import { consultantActivity } from "./consultant-activity";
 
 test("consultant report rejects invalid date/reference inputs before querying private ledger data", async () => {
   const db = { $queryRaw: () => assert.fail("Invalid filters queried ledger") };
-  for (const q of [{}, { from: "2035-01-01", to: "2035-02-30" }, { from: "2035-02-01", to: "2035-01-01" }, { from: "2035-01-01", to: "2036-02-01" }, { from: "2035-01-01", to: "2035-01-01", consultantId: "bad/id" }]) await assert.rejects(consultantActivity(db as never, q), { status: 400 });
+  for (const q of [{}, { from: "2035-01-01", to: "2035-02-30" }, { from: "2035-02-01", to: "2035-01-01" }, { from: "2035-01-01", to: "2036-02-01" }, { from: "2035-01-01", to: "2035-01-01", consultantId: "bad/id" }] as Record<string,string>[]) await assert.rejects(consultantActivity(db as never, q), { status: 400 });
 });
 
 test("consultant grouped totals retain cents beyond a single database amount's magnitude", async () => {
@@ -73,7 +73,7 @@ test("oversized CSV rejects explicitly; invalid dates/report names/pagination ca
   const service = new ReportsService({} as never, {} as never);
   Object.assign(service, { receivables: async () => Array.from({ length: 50001 }, () => ({})) });
   await assert.rejects(service.run("receivables", { format: "csv" }), /50000/);
-  for (const q of [{ from: "2026-02-30" }, { from: "2026-12-10", to: "2026-01-01" }, { page: "NaN" }]) await assert.rejects(service.run("receivables", q));
+  for (const q of [{ from: "2026-02-30" }, { from: "2026-12-10", to: "2026-01-01" }, { page: "NaN" }] as Record<string,string>[]) await assert.rejects(service.run("receivables", q));
   await assert.rejects(service.run("unknown", {}));
 });
 
@@ -119,6 +119,18 @@ test("saved query AND/OR selection preserves exact grouped values, row counts an
 
 test("grouped minima and maxima retain signed exact observed values rather than a zero seed",()=>{
  const rows=[{account:"A",amount:"9007199254740993.01"},{account:"A",amount:"9007199254740993.02"},{account:"B",amount:"-0.000000000009"},{account:"B",amount:"-0.000000000001"},{account:"C",amount:"0"}],before=JSON.stringify(rows),q={filters:[],groupBy:"account",metrics:[{column:"amount",operation:"min" as const},{column:"amount",operation:"max" as const},{column:"amount",operation:"count" as const}],sort:"group",direction:"asc" as const,limit:20};const result=transformReport(rows,q);assert.deepEqual(result.rows,[{group:"A",min_amount:"9007199254740993.01",max_amount:"9007199254740993.02",count_amount:"2"},{group:"B",min_amount:"-0.000000000009",max_amount:"-0.000000000001",count_amount:"2"},{group:"C",min_amount:"0",max_amount:"0",count_amount:"1"}]);assert.equal(JSON.stringify(rows),before);const huge="999999999999999999999999999999.999999999999",small="999999999999999999999999999999.999999999998";assert.deepEqual(transformReport([{account:"Huge",amount:huge},{account:"Huge",amount:small}],{...q,metrics:q.metrics.slice(0,2)}).rows,[{group:"Huge",min_amount:small,max_amount:huge}]);assert.deepEqual(transformReport([],q).rows,[]);assert.equal(transformReport(rows,{...q,sort:"max_amount",direction:"desc"}).rows[0].group,"A");assert.equal(transformReport(rows,{...q,limit:1}).truncated,true);for(const operation of ["min","max"] as const){assert.throws(()=>transformReport([{account:"Bad",amount:"text"}],{...q,metrics:[{column:"amount",operation}]}));assert.throws(()=>transformReport(rows,{...q,metrics:[{column:"missing",operation}]}));}assert.deepEqual(transformReport(rows,{...q,filters:[{column:"account",op:"eq",value:"A"}]}).rows,[result.rows[0]]);
+});
+
+test("saved query sums preserve the full bounded precision, signed cancellation and numeric carry sorting",()=>{
+ const precision=Prisma.Decimal.precision,q={filters:[],groupBy:"account",metrics:[{column:"amount",operation:"sum" as const}],sort:"sum_amount",direction:"asc" as const,limit:20};
+ const value="123456789012345678901234567890.123456789012",rows=[{account:"A",amount:value},{account:"A",amount:"0.000000000001"},{account:"B",amount:value},{account:"B",amount:"-"+value},{account:"B",amount:"-0.000000000001"}],before=JSON.stringify(rows);
+ assert.deepEqual(transformReport(rows,q).rows,[{group:"B",sum_amount:"-0.000000000001"},{group:"A",sum_amount:"123456789012345678901234567890.123456789013"}]);assert.equal(JSON.stringify(rows),before);
+ const maximum="999999999999999999999999999999.999999999999",scaled=BigInt(maximum.replace(".",""))*5000n,digits=scaled.toString(),expected=(digits.slice(0,-12)+"."+digits.slice(-12)).replace(/0+$/,"").replace(/\.$/,"");
+ assert.deepEqual(transformReport(Array.from({length:5000},()=>({account:"A",amount:maximum})),q).rows,[{group:"A",sum_amount:expected}]);
+ const carried=[{account:"A",amount:maximum},{account:"A",amount:"0.000000000001"},{account:"B",amount:maximum},{account:"B",amount:maximum}];assert.deepEqual(transformReport(carried,q).rows,[{group:"A",sum_amount:"1000000000000000000000000000000"},{group:"B",sum_amount:"1999999999999999999999999999999.999999999998"}]);assert.deepEqual(transformReport(carried,{...q,direction:"desc"}).rows.map(r=>r.group),["B","A"]);
+ const numericCarry=[...Array.from({length:2},()=>({account:"A",amount:maximum})),...Array.from({length:11},()=>({account:"B",amount:maximum}))];assert.deepEqual(transformReport(numericCarry,q).rows.map(r=>r.group),["A","B"]);assert.deepEqual(transformReport(numericCarry,{...q,direction:"desc"}).rows.map(r=>r.group),["B","A"]);
+ for(const amount of ["1000000000000000000000000000000","0.0000000000001","Infinity"])assert.throws(()=>transformReport([{account:"A",amount}],q));assert.throws(()=>transformReport(Array(5001).fill(rows[0]),q));assert.equal(Prisma.Decimal.precision,precision);
+ assert.ok(reportCsv(transformReport(rows,q).rows).includes("123456789012345678901234567890.123456789013"));
 });
 
 test("saved query exports bind published definitions and strip version from native filters",async()=>{
