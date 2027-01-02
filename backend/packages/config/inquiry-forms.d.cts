@@ -8,3 +8,5 @@ export function inquiryQuestionVisible(question:Pick<InquiryQuestion,"showWhen">
 
 export function parseQuestions(value:unknown,limit?:number):InquiryQuestion[];
 export function validateQuestionAnswers(questions:InquiryQuestion[],answers:unknown):ReturnType<typeof validateInquiryAnswers>;
+
+export function moveInquiryQuestion<T extends {id:string;showWhen?:{questionId:string}}>(questions:T[],from:number,to:number):T[];

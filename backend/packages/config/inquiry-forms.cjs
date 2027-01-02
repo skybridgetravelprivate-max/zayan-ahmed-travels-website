@@ -64,4 +64,10 @@ function validateQuestionAnswers(questions,answers){
  if(Object.keys(fields).length)return {ok:false,status:400,error:"Check the additional inquiry questions.",fields};
  return {ok:true,notes:lines.length?"Additional inquiry preferences:\n"+lines.join("\n"):""};
 }
-module.exports={parseQuestions,validateQuestionAnswers,inquiryQuestionVisible,inquiryFormServices,parseInquiryForms,validateInquiryAnswers};
+/** Reorder existing questions without changing IDs, values or complex-field metadata. */
+function moveInquiryQuestion(questions,from,to){
+ if(!Array.isArray(questions)||questions.length>16||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=questions.length||to>=questions.length)throw new Error("Choose existing questions");
+ const next=[...questions];next.splice(to,0,next.splice(from,1)[0]);const ids=new Set();
+ for(const q of next){if(!q||typeof q.id!=="string"||ids.has(q.id))throw new Error("Choose distinct existing questions");if(q.showWhen&&!ids.has(q.showWhen.questionId))throw new Error("A conditional question must stay after its controlling question");ids.add(q.id);}return next;
+}
+module.exports={moveInquiryQuestion,parseQuestions,validateQuestionAnswers,inquiryQuestionVisible,inquiryFormServices,parseInquiryForms,validateInquiryAnswers};
