@@ -184,6 +184,14 @@ export function WebsiteWorkspace({
       setDirty(false);
     });
   }
+  async function refreshConfirmed(row:PageRow,message:string){
+    setSelected(row);setSlug(row.slug);resetContent(parseContent(row.draft));setDirty(false);
+    try{
+      const current=await request(`${api}/pages/${row.slug}`);setSelected(current);resetContent(parseContent(current.draft));await refresh();setNotice(message);
+    }catch{
+      setNotice(message+" Refresh was unavailable. The action is confirmed; reload the page for current lists and history. Do not repeat this action.");
+    }
+  }
   async function save() {
     await run(async () => {
       parseContent(content);
@@ -191,10 +199,7 @@ export function WebsiteWorkspace({
         version: selected?.version ?? 0,
         content,
       });
-      const saved=await request(`${api}/pages/${row.slug}`);setSelected(saved);resetContent(parseContent(saved.draft));
-      setDirty(false);
-      await refresh();
-      setNotice("Draft saved. Published content is unchanged.");
+      await refreshConfirmed(row,"Draft saved. Published content is unchanged.");
     });
   }
   async function transition(action: string, revision?: number) {
@@ -213,20 +218,13 @@ export function WebsiteWorkspace({
     )
       return;
     await run(async () => {
-      await request(`${api}/pages/${slug}/${action}`, "POST", {
+      const confirmed=await request(`${api}/pages/${slug}/${action}`, "POST", {
         version: selected.version,
         revision,
       });
-      const row = await request(`${api}/pages/${slug}`);
-      setSelected(row);
-      resetContent(parseContent(row.draft));
-      setDirty(false);
-      await refresh();
-      setNotice(
-        action === "rollback"
-          ? "Revision restored as a draft. Submit for review before publishing."
-          : `Page ${action} completed.`,
-      );
+      await refreshConfirmed(confirmed,action === "rollback"
+        ? "Revision restored as a draft. Submit for review before publishing."
+        : `Page ${action} completed.`);
     });
   }
   function section(index: number, patch: Partial<WebsiteSection>) {
