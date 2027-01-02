@@ -1,7 +1,7 @@
 export type DashboardBlock="overview"|"balances"|"vouchers"|"previews";
 export type ReportPreset={id:string;title:string;report:string;columns:string[];query?:import("./studio-analysis.cjs").StudioQuery;chart?:import("./studio-analysis.cjs").StudioChart};
 export type StudioWorkflow={id:string;title:string;statuses:string[];priorities?:string[];enabled?:boolean;assignment?:"any"|"assigned"|"unassigned";trigger?:import("./studio-analysis.cjs").StudioTrigger;steps:{subject:string;days:number;type:"CALL"|"WHATSAPP"|"EMAIL"|"MEETING"|"OTHER"}[]};
-export type StudioBuilders={dashboard:{order:DashboardBlock[];hidden:DashboardBlock[]};reports:ReportPreset[];workflows:StudioWorkflow[]};
+export type StudioBuilders={modules?:{workflows:boolean;reports:boolean;dashboardCharts:boolean};dashboard:{order:DashboardBlock[];hidden:DashboardBlock[]};reports:ReportPreset[];workflows:StudioWorkflow[]};
 export const studioBuildersSlug:"studio-builders";
 export const dashboardBlocks:DashboardBlock[];
 export const workflowStatuses:string[];
