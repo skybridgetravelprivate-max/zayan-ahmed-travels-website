@@ -13,6 +13,11 @@ function parseInternalForms(value){
  return {resource:raw.resource,title:raw.title.trim(),fields,...(steps?{steps}:{})};});
 }
 function visibleInternalFields(form,isAdmin){return form.fields.filter(f=>!f.adminOnly||isAdmin);}
+/** Preserve stable field/step bindings; never move a dependent field ahead of its controller. */
+function moveInternalFormStep(form,from,to){
+ parseInternalForms([form]);const steps=form.steps;if(!steps||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=steps.length||to>=steps.length)throw new Error("Choose existing form steps");if(from===to)return form;
+ const order=[...steps];order.splice(to,0,order.splice(from,1)[0]);const fields=order[0].id===steps[0].id?form.fields:form.fields.map(f=>f.step===undefined?{...f,step:steps[0].id}:f),next={...form,steps:order,fields};parseInternalForms([next]);return next;
+}
 function validateInternalValues(fields,values){
  if(!values||typeof values!=="object"||Array.isArray(values)||Object.keys(values).some(id=>!fields.some(f=>f.id===id)))return {ok:false,status:400,error:"Unexpected custom value"};const clean={};
  const primitives=fields.map(f=>({...f,kind:["file","repeater"].includes(f.kind)?"text":f.kind}));const answers={...values};for(const field of fields)if(["file","repeater"].includes(field.kind))answers[field.id]=values[field.id]===undefined||values[field.id]===""||Array.isArray(values[field.id])&&!values[field.id].length?"":"present";
@@ -23,4 +28,4 @@ function validateInternalValues(fields,values){
  else if(field.kind==="checkbox"){if(value===true||value===false)clean[field.id]=value;}else if(typeof value==="string"&&value.trim())clean[field.id]=value.trim();
  }return {ok:true,values:clean};
 }
-module.exports={internalFormSlug,internalFormResources,internalFileMimes,parseInternalForms,visibleInternalFields,validateInternalValues};
+module.exports={internalFormSlug,internalFormResources,internalFileMimes,parseInternalForms,visibleInternalFields,validateInternalValues,moveInternalFormStep};

@@ -9,5 +9,6 @@ export const internalFormSlug:"internal-forms";
 export const internalFormResources:InternalForm["resource"][];
 export const internalFileMimes:string[];
 export function parseInternalForms(value:unknown):InternalForm[];
+export function moveInternalFormStep(form:InternalForm,from:number,to:number):InternalForm;
 export function visibleInternalFields(form:InternalForm,isAdmin:boolean):InternalField[];
 export function validateInternalValues(fields:InternalField[],values:unknown):{ok:true;values:InternalValues}|{ok:false;status:number;error:string;fields?:Record<string,string>};
