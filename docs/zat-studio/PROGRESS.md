@@ -359,3 +359,10 @@ Local frontend/API/expanded-spec TypeScript, scoped lint and18plain config tests
 - Pausing retains definitions, execution history and schedule cursors; server execution/query guards and scheduler lock rechecks enforce published controls. Core CRM/accounting and native report permissions stay authoritative.
 - Add isolated PG17 pause/resume, retained cursor and duplicate guards, plus Chromium reviewed controls/dashboard acceptance. Local shared config tests (14), frontend/API/spec type checks, scoped lint and browser script syntax passed.
 - Full exact-commit CI acceptance remains pending. PR119 stays draft for the consolidated remaining-work batch; no production deployment or production test records.
+
+
+## PR119 consolidated acceptance and supplier custom fields candidate
+- Source947c78f0d8df4bfa896692035032c2ce62e0210e passed full CI53291986567/job165038389787: PostgreSQL17, actual quotation PDF formats, strict/negative query conditions, module pause/resume, packaged Chromium and both audits0. No production deployment.
+- Extend existing private internal form definitions, owner/file permission gates and record UI to supplier shared-master metadata. Existing lead/customer behavior retained, no supplier financial/core update. Deleted supplier owners fail closed. Existing table namespace check expanded transactionally, no new table/API/dependency.
+- Add shared config/transfer tests, PG17 supplier view/edit/admin-only/concurrent/stale/attachment/deleted-owner/core/finance invariance acceptance and real browser author/review/save/reload. Local9 shared tests, frontend/API/expanded-spec TypeScript, scoped lint and script syntax pass. Full exact-source CI pending.
+- Additive migration20270102120000_supplier_custom_field_records must be applied before supplier metadata writes at eventual consolidated deployment. Older code may run with expanded namespace; do not tighten constraint while supplier metadata exists. No production test records or configuration publications. Draft remains open; broad Studio requirements still partial.

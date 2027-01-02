@@ -4,7 +4,7 @@ export type InternalValue=PrimitiveValue|Record<string,PrimitiveValue>[];
 export type InternalValues=Record<string,InternalValue>;
 type ComplexBase=Pick<InquiryQuestion,"id"|"label"|"required"|"showWhen">;
 export type InternalField=(InquiryQuestion|(ComplexBase&{kind:"file"})|(ComplexBase&{kind:"repeater";maxRows:number;fields:InquiryQuestion[]}))&{adminOnly?:boolean;step?:string};
-export type InternalForm={resource:"leads"|"customers";title:string;fields:InternalField[];steps?:{id:string;title:string}[]};
+export type InternalForm={resource:"leads"|"customers"|"suppliers";title:string;fields:InternalField[];steps?:{id:string;title:string}[]};
 export const internalFormSlug:"internal-forms";
 export const internalFormResources:InternalForm["resource"][];
 export const internalFileMimes:string[];
