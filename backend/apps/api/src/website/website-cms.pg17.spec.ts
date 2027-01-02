@@ -5,7 +5,7 @@ import {runStudioQuery} from "../reports/studio-query";
 import {ReportsController} from "../reports/misc.controller";
 import {ReportsService} from "../reports/reports.service";
 import {AccountingService} from "../finance/accounting.service";
-import {defaultStudioBuilders,workflowExecutionShape} from "../../../../packages/config/studio-builders.cjs";
+import {defaultStudioBuilders,moveReportView,workflowExecutionShape} from "../../../../packages/config/studio-builders.cjs";
 import {InternalFieldsService} from "../management/internal-fields";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -643,6 +643,8 @@ test(
         }
         await assert.rejects(runStudioQuery(db as never,{run:async()=>({rows:[...rows,rows[0]],total:5001,totals})} as never,"r-precision",{}),/5000/);
         await assert.rejects(runStudioQuery(db as never,{run:async()=>({rows:[{account:"A",amount:"1000000000000000000000000000000"}],total:1,totals})} as never,"r-precision",{}),{status:400});
+        const orderSource=await cms.read(actor,"studio-builders"),orderContent=parseContent(orderSource.draft),first=orderContent.studioBuilders!.reports[0],pair=[first,{...first,id:"r-order-copy",title:"Order copy"}],ordered=moveReportView(pair,1,0),next:WebsiteContent={...orderContent,studioBuilders:{...orderContent.studioBuilders!,reports:ordered}};
+        row=await cms.save(actor,"studio-builders",{version:row.version,content:next});assert.deepEqual((await new StudioBuildersService(db as never).read(actor)).reports.map(r=>r.id),[first.id]);row=await cms.transition(actor,"studio-builders","review",{version:row.version});row=await cms.transition(actor,"studio-builders","publish",{version:row.version});assert.deepEqual((await new StudioBuildersService(db as never).read(actor)).reports,ordered);assert.deepEqual((await runStudioQuery(db as never,syntheticNative as never,first.id,{})).rows,(await runStudioQuery(db as never,syntheticNative as never,"r-order-copy",{})).rows);assert.deepEqual(await counts(),before);
         assert.equal(JSON.stringify(rows),snapshot);assert.equal(Prisma.Decimal.precision,precision);assert.deepEqual(await counts(),before);await cms.transition(actor,"studio-builders","unpublish",{version:row.version});
       });
 

@@ -333,3 +333,6 @@ Local frontend/API/expanded-spec types, scoped lint, CJS syntax and10 shared reg
 
 
 Form-step ordering candidate: stable implicit-first-step bindings, dependency guards, native drag/keyboard controls; eight shared tests and local TypeScript/lint passed. Isolated PG17 definition reorder/restore, unchanged metadata and file privacy and actual Chromium drag/keyboard/undo/reload/navigation acceptance added. Full CI pending. No production test records/publications/financial writes; broader Studio remains open.
+
+
+Saved report view ordering candidate: immutable bounded report moves and native drag/keyboard controls preserve report IDs, filters, query/chart definitions. Published order drives the existing report selector and dashboard charts. Eleven shared config tests, local frontend/API/expanded-spec TypeScript and scoped lint pass. Isolated PG17 acceptance adds draft/publication order, unchanged query results and unchanged record counts; Chromium acceptance covers native drag, keyboard, undo/redo, reload, dashboard chart order and report selector order. Full Linux CI pending; not merged/deployed. No production test records, files, configuration publications or financial entries. Broader ZAT Studio master remains open.
