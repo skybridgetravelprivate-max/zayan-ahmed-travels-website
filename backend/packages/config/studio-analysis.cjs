@@ -1,10 +1,11 @@
 "use strict";
+const queryOperators=["eq","neq","contains","notContains","gte","gt","lte","lt"];
 const dashboardReports=["trial-balance","voucher-activity","daily-sale","daily-cash-flow","daily-bank-flow","upcoming-flights","nearby-transport"];
 function object(v,keys){if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))throw Error("Unexpected query or trigger setting");return v;}
 function key(v){if(typeof v!=="string"||!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(v)||["constructor","prototype"].includes(v))throw Error("Use an existing report column key");return v;}
 function parseFilters(value,integerDigits){
  if(!Array.isArray(value)||value.length>8)throw Error("Use at most eight report conditions");
- return value.map(f=>{object(f,["column","op","value"]);if(!["eq","contains","gte","lte"].includes(f.op)||typeof f.value!=="string"||f.value.length>120||/[<>\u0000-\u001f]/.test(f.value))throw Error("Invalid report filter");if(["gte","lte"].includes(f.op)&&!new RegExp("^-?\\d{1,"+integerDigits+"}(\\.\\d{1,12})?$").test(f.value))throw Error("Numeric filters require bounded decimal values");return {column:key(f.column),op:f.op,value:f.value};});
+ return value.map(f=>{object(f,["column","op","value"]);if(!queryOperators.includes(f.op)||typeof f.value!=="string"||f.value.length>120||/[<>\u0000-\u001f]/.test(f.value))throw Error("Invalid report filter");if(["gte","gt","lte","lt"].includes(f.op)&&!new RegExp("^-?\\d{1,"+integerDigits+"}(\\.\\d{1,12})?$").test(f.value))throw Error("Numeric filters require bounded decimal values");return {column:key(f.column),op:f.op,value:f.value};});
 }
 function parseQuery(v){
  if(v&&v.match!==undefined&&!["all","any"].includes(v.match))throw Error("Choose all or any filter matching");object(v,["filters","groupBy","metrics","sort","direction","limit","match","having"]);if(!Array.isArray(v.metrics)||v.metrics.length>4||!Number.isInteger(v.limit)||v.limit<1||v.limit>500||!["asc","desc"].includes(v.direction))throw Error("Use bounded query controls");
@@ -20,4 +21,4 @@ function scheduledSlot(trigger,now){const t=parseTrigger(trigger);if(!["daily","
  const slot=new Date(now);slot.setUTCHours(t.hourUtc,0,0,0);if(t.kind==="weekly"){slot.setUTCDate(slot.getUTCDate()-(slot.getUTCDay()-t.weekdayUtc+7)%7);if(slot>now)slot.setUTCDate(slot.getUTCDate()-7);}return slot;
 }
 
-module.exports={dashboardReports,parseQuery,parseChart,parseTrigger,scheduledSlot};
+module.exports={queryOperators,dashboardReports,parseQuery,parseChart,parseTrigger,scheduledSlot};

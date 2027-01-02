@@ -11,7 +11,8 @@ const scalar=(v:unknown)=>v===null||v===undefined?"":typeof v==="string"||typeof
 const QueryDecimal=Prisma.Decimal.clone({precision:50});
 const sourceNumber=/^-?\d{1,30}(\.\d{1,12})?$/,outputNumber=/^-?\d{1,34}(\.\d{1,12})?$/;
 function decimal(v:unknown,output=false){const s=scalar(v);if(!(output?outputNumber:sourceNumber).test(s))throw new BadRequestException("Numeric filters, metrics and charts require bounded decimal columns");return new QueryDecimal(s);}
-function matchesFilter(row:Record<string,unknown>,f:StudioQuery["filters"][number],output=false){const value=scalar(row[f.column]);return f.op==="eq"?value===f.value:f.op==="contains"?value.toLocaleLowerCase("en-US").includes(f.value.toLocaleLowerCase("en-US")):f.op==="gte"?decimal(value,output).gte(decimal(f.value,output)):decimal(value,output).lte(decimal(f.value,output));}
+function matchesFilter(row:Record<string,unknown>,f:StudioQuery["filters"][number],output=false){const value=scalar(row[f.column]);if(f.op==="eq"||f.op==="neq")return f.op==="eq"?value===f.value:value!==f.value;if(f.op==="contains"||f.op==="notContains"){const matches=value.toLocaleLowerCase("en-US").includes(f.value.toLocaleLowerCase("en-US"));return f.op==="contains"?matches:!matches;}const comparison=decimal(value,output).cmp(decimal(f.value,output));switch(f.op){case "gte":return comparison>=0;case "gt":return comparison>0;case "lte":return comparison<=0;case "lt":return comparison<0;default:throw new BadRequestException("Choose an approved report condition operator");}}
+
 /** Bounded, complete native report rows only; no SQL, joins or user expressions. */
 export function transformReport(input:Record<string,unknown>[],q:StudioQuery){
  if(input.length>5000)throw new BadRequestException("Saved query exceeds 5000 source rows; narrow native filters");

@@ -30,3 +30,8 @@ test("invoice and receipt templates have independent mandatory blocks and backwa
 });
 
 test("all approved financial document families validate their own mandatory blocks",()=>{const {protectedDocumentFamilies}=require("./document-layout.cjs");for(const [family,order] of Object.entries(protectedDocumentFamilies)){const layout={...defaultDocumentLayout,[family]:{order,subheading:"Protected"}};assert.deepEqual(parseDocumentLayout(layout),layout);assert.throws(()=>parseDocumentLayout({...layout,[family]:{order:order.slice(1),subheading:""}}));}});
+
+test("quotation paper formats are bounded portable presentation and absent legacy settings remain unchanged",()=>{
+ const {exportWebsiteDraft,importWebsiteDraft}=require("../../../src/lib/website-draft.cjs");for(const size of ["A4","A5","LETTER"])for(const orientation of ["portrait","landscape"]){const layout={...defaultDocumentLayout,quotationPage:{size,orientation}},content={...page(),documentLayout:layout};assert.deepEqual(parseDocumentLayout(layout),layout);assert.deepEqual(importWebsiteDraft(exportWebsiteDraft(content,"document-layout"),"document-layout"),content);}
+ assert.deepEqual(parseDocumentLayout({...defaultDocumentLayout}),defaultDocumentLayout);for(const quotationPage of [null,[],{}, {size:"A3",orientation:"portrait"},{size:"A5",orientation:"auto"},{size:"A5",orientation:"landscape",width:120},{size:"A4"},{size:["A4"],orientation:"portrait"}])assert.throws(()=>parseDocumentLayout({...defaultDocumentLayout,quotationPage}));
+});
