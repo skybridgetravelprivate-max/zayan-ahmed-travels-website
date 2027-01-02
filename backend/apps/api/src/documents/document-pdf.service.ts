@@ -30,10 +30,10 @@ export class DocumentPdfService {
       website: co?.website?.trim() || agencyBrand.website,
       terms: co?.terms,
     };
-    const quotationPage=options.template==="quotation"?layout?.quotationPage:undefined;
-    const doc = new PDFDocument({ size: quotationPage?.size??"A4", layout:quotationPage?.orientation??"portrait", margins: { top: 166, bottom: 64, left: 42, right: 42 }, bufferPages: true, info: { Title: filename, Author: brand.name } });
+    const documentPage=options.template==="quotation"?layout?.quotationPage:options.template?layout?.documentPages?.[options.template]:undefined;
+    const doc = new PDFDocument({ size: documentPage?.size??"A4", layout:documentPage?.orientation??"portrait", margins: { top: 166, bottom: 64, left: 42, right: 42 }, bufferPages: true, info: { Title: filename, Author: brand.name } });
     const header = () => {
-      const right=quotationPage?doc.page.width-42:553,width=right-42;
+      const right=documentPage?doc.page.width-42:553,width=right-42;
       doc.save();
       doc.rect(0, 0, doc.page.width, 80).fill(palette.header);
       doc.roundedRect(42, 22, 38, 38, 8).lineWidth(1).strokeColor(palette.line).stroke();
@@ -57,7 +57,7 @@ export class DocumentPdfService {
       const signatureHeight = doc.currentLineHeight() * 2 + 44;
       if (doc.y + signatureHeight > doc.page.height - doc.page.margins.bottom) doc.addPage();
       doc.moveDown(2);
-      const y = doc.y,right=quotationPage?doc.page.width-42:553,leftEnd=quotationPage?42+(right-42)*0.4:232,rightStart=quotationPage?42+(right-42)*0.56:330;
+      const y = doc.y,right=documentPage?doc.page.width-42:553,leftEnd=documentPage?42+(right-42)*0.4:232,rightStart=documentPage?42+(right-42)*0.56:330;
       doc.moveTo(42, y + 25).lineTo(leftEnd, y + 25).strokeColor("#8998a6").lineWidth(0.6).stroke();
       doc.moveTo(rightStart, y + 25).lineTo(right, y + 25).stroke();
       doc.font("Helvetica").fontSize(8).fillColor(blue).text(layout?.agencySignature ?? "Authorized agency signatory", 42, y + 32, { width: leftEnd-42, height:22, ellipsis:true });
@@ -66,7 +66,7 @@ export class DocumentPdfService {
       const range = doc.bufferedPageRange();
       for (let i = 0; i < range.count; i++) {
         doc.switchToPage(range.start + i);
-        const bottom = doc.page.margins.bottom,right=quotationPage?doc.page.width-42:553,width=right-42;
+        const bottom = doc.page.margins.bottom,right=documentPage?doc.page.width-42:553,width=right-42;
         doc.page.margins.bottom = 0;
         doc.moveTo(42, doc.page.height - 47).lineTo(right, doc.page.height - 47).strokeColor(layout?palette.line:"#d9e2e9").stroke();
         doc.font("Helvetica").fontSize(7).fillColor("#617182").text(`${brand.name}  |  Page ${i + 1} of ${range.count}`, 42, doc.page.height - 35, { width, align: "center", lineBreak: false });
