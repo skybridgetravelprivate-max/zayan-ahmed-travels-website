@@ -1495,7 +1495,7 @@ export function ManagementWorkspace({
           )}
           <h2 className="mt-5 text-xl font-semibold">{rowLabel(row)}</h2>
           <RecordSummary fields={contract.fields} row={row} />
-          {["leads","customers"].includes(resource)&&<InternalFieldValues key={resource+":"+row.id} resource={resource} id={row.id}/>}
+          {["leads","customers","suppliers"].includes(resource)&&<InternalFieldValues key={resource+":"+row.id} resource={resource} id={row.id}/>}
           {resource==="leads"&&<StudioWorkflowRunner key={"workflow:"+row.id} leadId={row.id}/>}
           {["leads", "customers"].includes(resource) && (
             <CrmRelatedWork

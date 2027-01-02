@@ -20,13 +20,13 @@ export class StudioAutomationService implements OnModuleInit,OnModuleDestroy{
  /** At most 20 atomic candidates per poll, one turn per active plan per round. Failed/drained plans leave this poll; retained cursors resume next poll. */
  async tick(now=new Date()){
   if(this.running)return {processed:0,busy:true,failed:0};this.running=true;let processed=0,failed=0;
-  try{const selected=await studioDefinition(this.db);let active=selected.config.workflows.filter(plan=>plan.enabled!==false&&plan.trigger&&plan.trigger.kind!=="manual").map(plan=>plan.id);
+  try{const selected=await studioDefinition(this.db);let active=selected.config.workflows.filter(plan=>selected.config.modules?.workflows!==false&&plan.enabled!==false&&plan.trigger&&plan.trigger.kind!=="manual").map(plan=>plan.id);
    while(active.length&&processed<20){const next:string[]=[];for(const id of active){if(processed>=20)break;try{if(await this.one(id,now)){processed++;next.push(id);}}catch{failed++;}}active=next;}
    return {processed,failed,busy:false};
   }finally{this.running=false;}
  }
  private async one(workflowId:string,now:Date){return this.db.$transaction(async tx=>{
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CMS_LOCK})`;const selected=await studioDefinition(tx);const plan=selected.config.workflows.find(w=>w.id===workflowId);if(!selected.version||!selected.publisherId||!selected.publishedAt||!plan?.trigger||plan.enabled===false||plan.trigger.kind==="manual")return false;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CMS_LOCK})`;const selected=await studioDefinition(tx);const plan=selected.config.workflows.find(w=>w.id===workflowId);if(!selected.version||!selected.publisherId||!selected.publishedAt||selected.config.modules?.workflows===false||!plan?.trigger||plan.enabled===false||plan.trigger.kind==="manual")return false;
   const user=await automationPublisher(tx as PrismaService,selected.publisherId),trigger=plan.trigger,hash=createHash("sha256").update(JSON.stringify({...workflowExecutionShape(plan),trigger})).digest("hex"),key="studio.automation."+hash;
   const old=await tx.systemSetting.findUnique({where:{key},select:{value:true}});let cursor=(old?.value??{time:selected.publishedAt.toISOString(),id:""}) as Cursor;if(typeof cursor.time!=="string"||!Number.isFinite(Date.parse(cursor.time))||typeof cursor.id!=="string"||cursor.id.length>100)throw Error("Invalid automation cursor");
   let leadId:string|undefined,eventKey:string|undefined,at=now,next:Cursor;

@@ -1,7 +1,8 @@
 export type ProtectedDocumentFamily="serviceInvoice"|"receipt"|"ticketInvoice"|"ticketRefund"|"receiptBatch"|"financialAction"|"supplierForeignPartial"|"invoiceForeignRefund"|"umrahBooking"|"hotelVoucher"|"hotelReservation"|"transportVoucher"|"transportBooking"|"visaApplication"|"transportInvoice"|"ticketSeatBooking"|"salarySlip";
 export const protectedDocumentTitles:Record<ProtectedDocumentFamily,string>;
 export const protectedDocumentFamilies:Record<ProtectedDocumentFamily,QuotationBlock[]>;
-export type DocumentLayout=Partial<Record<ProtectedDocumentFamily,QuotationTemplate>>&{quotation?:QuotationTemplate;palette:"classic"|"ocean"|"forest";tagline:string;agencySignature:string;customerSignature:string};
+export type DocumentPage={size:"A4"|"A5"|"LETTER";orientation:"portrait"|"landscape"};
+export type DocumentLayout=Partial<Record<ProtectedDocumentFamily,QuotationTemplate>>&{quotationPage?:DocumentPage;documentPages?:Partial<Record<ProtectedDocumentFamily,DocumentPage>>;quotation?:QuotationTemplate;palette:"classic"|"ocean"|"forest";tagline:string;agencySignature:string;customerSignature:string};
 export const documentLayoutSlug:"document-layout";
 export const defaultDocumentLayout:DocumentLayout;
 export function parseDocumentLayout(value:unknown):DocumentLayout;

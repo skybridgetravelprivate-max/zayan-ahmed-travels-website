@@ -1,9 +1,9 @@
 "use strict";
 const {parseQuestions,validateQuestionAnswers,inquiryQuestionVisible}=require("./inquiry-forms.cjs");
-const internalFormSlug="internal-forms",internalFormResources=["leads","customers"],internalFileMimes=["application/pdf","image/jpeg","image/png"];
+const internalFormSlug="internal-forms",internalFormResources=["leads","customers","suppliers"],internalFileMimes=["application/pdf","image/jpeg","image/png"];
 const plain=(v,max)=>typeof v==="string"&&v.trim()&&v.length<=max&&!/[\u0000-\u001f<>]/.test(v);
 function parseInternalForms(value){
- if(!Array.isArray(value)||value.length>2)throw new Error("Choose lead and customer custom forms");const resources=new Set();
+ if(!Array.isArray(value)||value.length>internalFormResources.length)throw new Error("Choose lead, customer and supplier custom forms");const resources=new Set();
  return value.map(raw=>{
  if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).some(k=>!["resource","title","fields","steps"].includes(k))||!internalFormResources.includes(raw.resource)||resources.has(raw.resource)||!plain(raw.title,80)||!Array.isArray(raw.fields))throw new Error("Invalid internal form");resources.add(raw.resource);
  let steps;if(raw.steps!==undefined){if(!Array.isArray(raw.steps)||!raw.steps.length||raw.steps.length>8)throw new Error("Use one to eight form steps");const ids=new Set();steps=raw.steps.map(s=>{if(!s||typeof s!=="object"||Array.isArray(s)||Object.keys(s).some(k=>!["id","title"].includes(k))||typeof s.id!=="string"||!/^s-[a-z0-9-]{1,32}$/.test(s.id)||ids.has(s.id)||!plain(s.title,80))throw new Error("Invalid form step");ids.add(s.id);return {id:s.id,title:s.title.trim()};});}
