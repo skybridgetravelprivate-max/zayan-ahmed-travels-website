@@ -12,3 +12,5 @@ export function workflowMatches(plan:StudioWorkflow,lead:{status:string;assigned
 export function workflowExecutionShape(plan:StudioWorkflow):Pick<StudioWorkflow,"id"|"statuses"|"steps"|"assignment"|"priorities">;
 
 export function moveWorkflowStep(steps:StudioWorkflow["steps"],from:number,to:number):StudioWorkflow["steps"];
+
+export function moveReportView(reports:ReportPreset[],from:number,to:number):ReportPreset[];

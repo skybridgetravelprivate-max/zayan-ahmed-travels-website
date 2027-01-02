@@ -14,4 +14,7 @@ function moveWorkflowStep(steps,from,to){
  if(!Array.isArray(steps)||steps.length>5||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=steps.length||to>=steps.length)throw new Error("Choose existing workflow steps");
  const result=[...steps];result.splice(to,0,result.splice(from,1)[0]);return result;
 }
-module.exports={moveWorkflowStep,studioBuildersSlug,dashboardBlocks,workflowStatuses,workflowPriorities,defaultStudioBuilders,parseStudioBuilders,workflowMatches,workflowExecutionShape};
+function moveReportView(reports,from,to){
+ if(!Array.isArray(reports)||reports.length>12||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=reports.length||to>=reports.length)throw new Error("Choose existing saved report views");const next=[...reports];next.splice(to,0,next.splice(from,1)[0]);return next;
+}
+module.exports={moveReportView,moveWorkflowStep,studioBuildersSlug,dashboardBlocks,workflowStatuses,workflowPriorities,defaultStudioBuilders,parseStudioBuilders,workflowMatches,workflowExecutionShape};
